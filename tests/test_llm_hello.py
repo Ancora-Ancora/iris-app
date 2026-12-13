@@ -106,6 +106,17 @@ def test_unreadable_env_file_is_one_line(fake_provider, tmp_path, capsys):
     assert fake_provider.calls == []
 
 
+def test_unknown_provider_is_one_line(fake_provider, monkeypatch, capsys):
+    monkeypatch.setenv("IRIS_PROVIDER", "nope")
+    assert main(["Chi sei?"]) == 1
+    err = capsys.readouterr().err
+    assert "nope" in err
+    assert "openai" in err
+    assert len(err.strip().splitlines()) == 1
+    assert "Traceback" not in err
+    assert fake_provider.calls == []
+
+
 def test_second_provider_needs_no_caller_change(fake_provider, capsys):
     assert main(["Chi sei?"]) == 0
     assert capsys.readouterr().out == "Ciao\n"
