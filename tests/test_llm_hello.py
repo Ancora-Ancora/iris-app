@@ -43,6 +43,14 @@ def test_model_override(fake_provider):
     assert fake_provider.settings.model == "gpt-6.1-sol"
 
 
+def test_verbose_labels_show_overrides(fake_provider, capsys):
+    path = str(FIXTURES / "identity_b.md")
+    assert main(["--verbose", "--model", "gpt-6.1-sol", "--identity", path, "Chi sei?"]) == 0
+    err = capsys.readouterr().err
+    assert "model=gpt-6.1-sol" in err
+    assert f"identity={path}" in err
+
+
 def test_identity_override(fake_provider):
     path = FIXTURES / "identity_b.md"
     assert main(["--identity", str(path), "Chi sei?"]) == 0
@@ -65,10 +73,11 @@ def test_empty_answer_prints_empty_line(fake_provider, capsys):
     assert capsys.readouterr().out == "\n"
 
 
-def test_missing_question_is_usage_error(fake_provider):
+def test_missing_question_is_usage_error(fake_provider, capsys):
     with pytest.raises(SystemExit) as exc:
         main([])
     assert exc.value.code == 2
+    assert "usage:" in capsys.readouterr().err
 
 
 def test_provider_failure_is_one_line(fake_provider, capsys):
