@@ -94,6 +94,14 @@ def test_missing_identity_makes_no_call(fake_provider, capsys):
     assert fake_provider.calls == []
 
 
+def test_empty_identity_makes_no_call(fake_provider, tmp_path, capsys):
+    empty = tmp_path / "empty.md"
+    empty.write_text("  \n", encoding="utf-8")
+    assert main(["--identity", str(empty), "Chi sei?"]) == 1
+    assert "empty.md" in capsys.readouterr().err
+    assert fake_provider.calls == []
+
+
 def test_unreadable_identity_is_one_line(fake_provider, tmp_path, capsys):
     assert main(["--identity", str(tmp_path), "Chi sei?"]) == 1
     err = capsys.readouterr().err
