@@ -20,8 +20,16 @@ def clean_environment(request, monkeypatch):
 
 
 @pytest.fixture
-def fake_provider(monkeypatch):
+def registry_snapshot():
+    """Restore the gateway registry after a test that registers providers."""
     saved = dict(gateway._REGISTRY)
+    yield
+    gateway._REGISTRY.clear()
+    gateway._REGISTRY.update(saved)
+
+
+@pytest.fixture
+def fake_provider(monkeypatch, registry_snapshot):
     fake = FakeProvider()
 
     def factory(settings):
@@ -30,6 +38,4 @@ def fake_provider(monkeypatch):
 
     gateway.register_provider("fake", factory)
     monkeypatch.setenv("IRIS_PROVIDER", "fake")
-    yield fake
-    gateway._REGISTRY.clear()
-    gateway._REGISTRY.update(saved)
+    return fake

@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from iris.config import ConfigError, PROJECT_ROOT, Settings, load_settings, require_api_key
+from iris.config import ConfigError, PROJECT_ROOT, load_settings, require_api_key
 
 
 def load(tmp_path, environ, env_text=None, cli=None):

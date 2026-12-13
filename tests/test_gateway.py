@@ -21,14 +21,6 @@ def make_settings(provider: str) -> Settings:
     )
 
 
-@pytest.fixture
-def registry_snapshot():
-    saved = dict(gateway._REGISTRY)
-    yield
-    gateway._REGISTRY.clear()
-    gateway._REGISTRY.update(saved)
-
-
 def test_default_provider_is_openai_path():
     assert gateway._REGISTRY["openai"] == "iris.providers.openai_provider:OpenAIProvider"
 
