@@ -99,3 +99,10 @@ def test_require_api_key_names_both_places(tmp_path):
 
 def test_require_api_key_returns_key(tmp_path):
     assert require_api_key(load(tmp_path, {"OPENAI_API_KEY": "k"})) == "k"
+
+
+def test_env_file_that_is_a_directory_is_config_error(tmp_path):
+    (tmp_path / ".env").mkdir()
+    with pytest.raises(ConfigError) as exc:
+        load_settings(environ={}, env_file=tmp_path / ".env")
+    assert ".env" in str(exc.value)

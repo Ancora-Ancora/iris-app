@@ -95,6 +95,17 @@ def test_unreadable_identity_is_one_line(fake_provider, tmp_path, capsys):
     assert fake_provider.calls == []
 
 
+def test_unreadable_env_file_is_one_line(fake_provider, tmp_path, capsys):
+    (tmp_path / ".env").mkdir()
+    assert main(["Chi sei?"]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("iris: ")
+    assert ".env" in err
+    assert len(err.strip().splitlines()) == 1
+    assert "Traceback" not in err
+    assert fake_provider.calls == []
+
+
 def test_second_provider_needs_no_caller_change(fake_provider, capsys):
     assert main(["Chi sei?"]) == 0
     assert capsys.readouterr().out == "Ciao\n"
