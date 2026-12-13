@@ -25,7 +25,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         settings = load_settings({"model": args.model, "identity": args.identity})
         provider = create_provider(settings)
-        prompt = load_system_prompt(settings.identity_path)
+        prompt = load_system_prompt(str(settings.identity_path))
         response = provider.complete(
             [{"role": "system", "content": prompt}, {"role": "user", "content": question}]
         )

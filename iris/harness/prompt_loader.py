@@ -1,10 +1,9 @@
 """Load the identity file that becomes the system prompt."""
 
-import os
 from pathlib import Path
 
 
-def load_system_prompt(identity_path: str | os.PathLike[str]) -> str:
+def load_system_prompt(identity_path: str) -> str:
     """Read the identity file as UTF-8 (a BOM is dropped) on every call and return it stripped."""
     try:
         text = Path(identity_path).read_text(encoding="utf-8-sig")

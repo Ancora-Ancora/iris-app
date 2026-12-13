@@ -171,6 +171,13 @@ def test_edited_identity_picked_up(fake_provider, tmp_path):
     assert fake_provider.calls[1][0]["content"] == "second version"
 
 
+def test_identity_path_is_passed_as_str(fake_provider, monkeypatch):
+    received = []
+    monkeypatch.setattr(iris.llm_hello, "load_system_prompt", lambda path: received.append(path) or "S")
+    assert main(["Chi sei?"]) == 0
+    assert len(received) == 1 and type(received[0]) is str
+
+
 def test_two_identities_two_prompts(fake_provider):
     main(["--identity", str(FIXTURES / "identity_a.md"), "Chi sei?"])
     main(["--identity", str(FIXTURES / "identity_b.md"), "Chi sei?"])

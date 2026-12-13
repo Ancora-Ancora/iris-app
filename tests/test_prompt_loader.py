@@ -1,3 +1,4 @@
+import inspect
 import locale
 
 import pytest
@@ -60,3 +61,10 @@ def test_bom_is_not_in_the_prompt(tmp_path):
     f = tmp_path / "SOUL.md"
     f.write_bytes(b"\xef\xbb\xbfSei IRIS.\n")
     assert load_system_prompt(f) == "Sei IRIS."
+
+
+def test_signature_matches_the_course_contract():
+    signature = inspect.signature(load_system_prompt)
+    assert list(signature.parameters) == ["identity_path"]
+    assert signature.parameters["identity_path"].annotation is str
+    assert signature.return_annotation is str
