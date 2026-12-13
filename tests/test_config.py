@@ -106,3 +106,12 @@ def test_env_file_that_is_a_directory_is_config_error(tmp_path):
     with pytest.raises(ConfigError) as exc:
         load_settings(environ={}, env_file=tmp_path / ".env")
     assert ".env" in str(exc.value)
+
+
+def test_non_utf8_env_file_names_it(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_bytes(b"IRIS_MODEL=caff\xe8\xff\n")
+    with pytest.raises(ConfigError) as exc:
+        load_settings(environ={}, env_file=env_file)
+    assert str(env_file) in str(exc.value)
+    assert "UTF-8" in str(exc.value)

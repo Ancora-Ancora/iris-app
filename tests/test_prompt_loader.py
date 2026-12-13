@@ -45,3 +45,12 @@ def test_directory_as_identity_names_it(tmp_path):
     with pytest.raises(ValueError) as exc:
         load_system_prompt(tmp_path)
     assert str(tmp_path) in str(exc.value)
+
+
+def test_non_utf8_identity_names_it(tmp_path):
+    f = tmp_path / "SOUL.md"
+    f.write_bytes(b"caff\xe8 \xff")
+    with pytest.raises(ValueError) as exc:
+        load_system_prompt(f)
+    assert str(f) in str(exc.value)
+    assert "UTF-8" in str(exc.value)
