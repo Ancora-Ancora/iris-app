@@ -1,0 +1,101 @@
+import os
+from pathlib import Path
+
+import pytest
+
+from iris.config import ConfigError, PROJECT_ROOT, Settings, load_settings, require_api_key
+
+
+def load(tmp_path, environ, env_text=None, cli=None):
+    env_file = tmp_path / ".env"
+    if env_text is not None:
+        env_file.write_text(env_text, encoding="utf-8")
+    return load_settings(cli_overrides=cli, environ=environ, env_file=env_file)
+
+
+def test_defaults_apply_when_unset(tmp_path):
+    s = load(tmp_path, {"OPENAI_API_KEY": "k"})
+    assert s.model == "gpt-6-luna"
+    assert s.provider == "openai"
+    assert s.identity_label == "SOUL.md"
+    assert s.identity_path == PROJECT_ROOT / "SOUL.md"
+    assert s.api_key == "k"
+
+
+def test_env_file_provides_key_and_model(tmp_path):
+    s = load(tmp_path, {}, "OPENAI_API_KEY=from-file\nIRIS_MODEL=gpt-6-astra\n")
+    assert s.api_key == "from-file"
+    assert s.model == "gpt-6-astra"
+
+
+def test_environment_wins_over_env_file(tmp_path):
+    s = load(tmp_path, {"IRIS_MODEL": "env"}, "IRIS_MODEL=file\n")
+    assert s.model == "env"
+
+
+def test_command_line_wins_over_environment(tmp_path):
+    s = load(tmp_path, {"IRIS_MODEL": "a"}, cli={"model": "b"})
+    assert s.model == "b"
+
+
+def test_none_cli_value_means_not_given(tmp_path):
+    s = load(tmp_path, {"IRIS_MODEL": "a"}, cli={"model": None, "identity": None})
+    assert s.model == "a"
+
+
+def test_env_file_comments_blanks_and_quotes(tmp_path):
+    s = load(tmp_path, {}, "# comment\n\nIRIS_MODEL=\"gpt-6-astra\"\nIRIS_PROVIDER='x'\n")
+    assert s.model == "gpt-6-astra"
+    assert s.provider == "x"
+
+
+def test_value_keeps_text_after_first_equals(tmp_path):
+    s = load(tmp_path, {}, "OPENAI_API_KEY=abc=def\n")
+    assert s.api_key == "abc=def"
+
+
+def test_whitespace_stripped_and_empty_means_unset(tmp_path):
+    s = load(tmp_path, {"IRIS_MODEL": ""}, "IRIS_MODEL = gpt-6-astra\n")
+    assert s.model == "gpt-6-astra"
+    s = load(tmp_path, {}, "IRIS_MODEL=\n")
+    assert s.model == "gpt-6-luna"
+
+
+def test_no_env_file_is_not_an_error(tmp_path):
+    s = load_settings(environ={"OPENAI_API_KEY": "k"}, env_file=tmp_path / "missing")
+    assert s.api_key == "k"
+
+
+def test_env_file_does_not_touch_os_environ(tmp_path, monkeypatch):
+    monkeypatch.delenv("IRIS_MODEL", raising=False)
+    load(tmp_path, {}, "IRIS_MODEL=x\n")
+    assert "IRIS_MODEL" not in os.environ
+
+
+def test_default_identity_from_another_directory(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    s = load_settings(environ={}, env_file=tmp_path / ".env")
+    assert s.identity_path == PROJECT_ROOT / "SOUL.md"
+    assert (s.identity_path.parent / "pyproject.toml").exists()
+
+
+def test_explicit_relative_identity(tmp_path):
+    s = load(tmp_path, {}, cli={"identity": "ids/me.md"})
+    assert s.identity_path == Path("ids/me.md")
+    assert s.identity_label == "ids/me.md"
+    s = load(tmp_path, {"IRIS_IDENTITY": "ids/me.md"})
+    assert s.identity_path == Path("ids/me.md")
+    assert s.identity_label == "ids/me.md"
+
+
+def test_require_api_key_names_both_places(tmp_path):
+    s = load(tmp_path, {})
+    assert s.api_key is None
+    with pytest.raises(ConfigError) as e:
+        require_api_key(s)
+    msg = str(e.value)
+    assert "OPENAI_API_KEY" in msg and "environment" in msg and ".env" in msg
+
+
+def test_require_api_key_returns_key(tmp_path):
+    assert require_api_key(load(tmp_path, {"OPENAI_API_KEY": "k"})) == "k"

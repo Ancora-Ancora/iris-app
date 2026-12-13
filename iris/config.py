@@ -1,0 +1,91 @@
+"""Settings: command line > environment > .env file > default."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+import iris
+
+PROJECT_ROOT: Path = Path(iris.__file__).resolve().parent.parent
+
+DEFAULT_MODEL = "gpt-6-luna"
+DEFAULT_IDENTITY = "SOUL.md"
+DEFAULT_PROVIDER = "openai"
+
+
+class ConfigError(Exception):
+    """Configuration is missing or invalid."""
+
+
+@dataclass(frozen=True)
+class Settings:
+    api_key: str | None
+    model: str
+    identity_path: Path
+    identity_label: str
+    provider: str
+
+
+def parse_env_file(path: Path) -> dict[str, str]:
+    """Parse KEY=VALUE lines; a missing file gives an empty dict."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    values: dict[str, str] = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key, value = key.strip(), value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        values[key] = value
+    return values
+
+
+def _first(*candidates: str | None) -> str | None:
+    for value in candidates:
+        if value:
+            return value
+    return None
+
+
+def load_settings(
+    cli_overrides: Mapping[str, str | None] | None = None,
+    environ: Mapping[str, str] | None = None,
+    env_file: Path | None = None,
+) -> Settings:
+    cli = cli_overrides or {}
+    env = os.environ if environ is None else environ
+    file_values = parse_env_file(Path(".env") if env_file is None else env_file)
+
+    def pick(name: str, cli_key: str | None = None) -> str | None:
+        return _first(cli.get(cli_key) if cli_key else None, env.get(name), file_values.get(name))
+
+    identity = pick("IRIS_IDENTITY", "identity")
+    if identity:
+        identity_path, identity_label = Path(identity), identity
+    else:
+        identity_path, identity_label = PROJECT_ROOT / DEFAULT_IDENTITY, DEFAULT_IDENTITY
+
+    return Settings(
+        api_key=pick("OPENAI_API_KEY"),
+        model=pick("IRIS_MODEL", "model") or DEFAULT_MODEL,
+        identity_path=identity_path,
+        identity_label=identity_label,
+        provider=pick("IRIS_PROVIDER") or DEFAULT_PROVIDER,
+    )
+
+
+def require_api_key(settings: Settings) -> str:
+    if settings.api_key is None:
+        raise ConfigError(
+            "OPENAI_API_KEY is not set: set it in the environment or in a .env file "
+            "in the current directory (see .env.example)"
+        )
+    return settings.api_key
