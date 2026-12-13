@@ -97,7 +97,9 @@ def test_entry_point_references_no_vendor():
         if isinstance(node, ast.Import):
             modules += [alias.name for alias in node.names]
         elif isinstance(node, ast.ImportFrom):
-            modules.append(node.module or "")
+            base = node.module or ""
+            modules.append(base)
+            modules += [f"{base}.{alias.name}" for alias in node.names]
     for module in modules:
         assert module != "openai"
         assert not module.startswith("openai.")
@@ -139,6 +141,9 @@ def test_starts_from_env_file(fake_provider, tmp_path, monkeypatch):
 
 def test_no_key_anywhere(capsys, monkeypatch):
     import openai
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("IRIS_PROVIDER", raising=False)
 
     def forbidden(*args, **kwargs):
         raise AssertionError("no client may be built without a key")
