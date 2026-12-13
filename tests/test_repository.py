@@ -1,0 +1,33 @@
+import re
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _active_lines(path: Path) -> list[str]:
+    return [
+        line
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+
+
+def test_env_is_git_ignored():
+    result = subprocess.run(["git", "check-ignore", "-q", ".env"], cwd=ROOT)
+    assert result.returncode == 0
+
+
+def test_env_example_holds_only_placeholders():
+    example = ROOT / ".env.example"
+    assert example.exists()
+    lines = _active_lines(example)
+    assert "OPENAI_API_KEY=your-openai-api-key" in lines
+    secret = re.compile(r"sk-[A-Za-z0-9_-]{16,}")
+    assert not any(secret.search(line) for line in lines)
+
+
+def test_env_example_keeps_identity_commented():
+    example = ROOT / ".env.example"
+    assert example.exists()
+    assert not any(line.startswith("IRIS_IDENTITY=") for line in _active_lines(example))
