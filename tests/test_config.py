@@ -115,3 +115,9 @@ def test_non_utf8_env_file_names_it(tmp_path):
         load_settings(environ={}, env_file=env_file)
     assert str(env_file) in str(exc.value)
     assert "UTF-8" in str(exc.value)
+
+
+def test_bom_does_not_hide_first_env_key(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_bytes(b"\xef\xbb\xbfOPENAI_API_KEY=x\n")
+    assert load_settings(environ={}, env_file=env_file).api_key == "x"

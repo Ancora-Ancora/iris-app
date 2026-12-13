@@ -54,3 +54,9 @@ def test_non_utf8_identity_names_it(tmp_path):
         load_system_prompt(f)
     assert str(f) in str(exc.value)
     assert "UTF-8" in str(exc.value)
+
+
+def test_bom_is_not_in_the_prompt(tmp_path):
+    f = tmp_path / "SOUL.md"
+    f.write_bytes(b"\xef\xbb\xbfSei IRIS.\n")
+    assert load_system_prompt(f) == "Sei IRIS."

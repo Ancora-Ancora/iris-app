@@ -32,7 +32,7 @@ class Settings:
 def parse_env_file(path: Path) -> dict[str, str]:
     """Parse KEY=VALUE lines; a missing file gives an empty dict."""
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8-sig")
     except FileNotFoundError:
         return {}
     except UnicodeDecodeError:
