@@ -21,6 +21,9 @@ instead of the first command:
 uv venv --seed .venv
 ```
 
+As an alternative to the editable install, `pip install -r requirements.txt` installs the
+dependencies (`openai`, `pytest`).
+
 Runtime dependency: `openai`. Dev dependency: `pytest`. Nothing else.
 
 ## Configuration
@@ -33,7 +36,7 @@ cp .env.example .env     # then edit .env; it is git-ignored, never commit it
 |---|---|---|
 | `OPENAI_API_KEY` | none (required) | API key of the OpenAI provider |
 | `IRIS_MODEL` | `gpt-6-luna` | model name |
-| `IRIS_IDENTITY` | the project's `SOUL.md` | identity file; an explicit relative path is resolved against the current directory |
+| `IRIS_IDENTITY` | the project's `SOUL.md`, whatever the current directory | identity file; an explicit relative path is resolved against the current directory |
 | `IRIS_PROVIDER` | `openai` | provider name in the gateway registry |
 
 Precedence, highest first: command-line option > environment variable > `.env` > default.
@@ -41,7 +44,8 @@ An empty value counts as unset (the next source applies).
 
 `.env` format: `KEY=VALUE` lines; `#` comments and blank lines are ignored; matching single or
 double quotes around a value are stripped; no variable expansion. The value keeps everything
-after the first `=`. The `.env` file is read from the current directory and never alters
+after the first `=`. Not supported: an `export ` prefix (the line `export KEY=x` does not set
+`KEY`) and inline comments (`KEY=x # note` has the value `x # note`). The `.env` file is read from the current directory and never alters
 `os.environ`. No credential is ever stored in the repo: `.env.example` holds placeholders only.
 
 ## Usage

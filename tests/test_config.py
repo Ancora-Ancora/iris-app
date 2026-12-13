@@ -121,3 +121,9 @@ def test_bom_does_not_hide_first_env_key(tmp_path):
     env_file = tmp_path / ".env"
     env_file.write_bytes(b"\xef\xbb\xbfOPENAI_API_KEY=x\n")
     assert load_settings(environ={}, env_file=env_file).api_key == "x"
+
+
+def test_export_and_inline_comments_are_not_supported(tmp_path):
+    s = load(tmp_path, {}, "export OPENAI_API_KEY=x\nIRIS_MODEL=x # note\n")
+    assert s.api_key is None
+    assert s.model == "x # note"
