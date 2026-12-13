@@ -138,6 +138,7 @@ def test_entry_point_references_no_vendor():
         if isinstance(node, ast.Import):
             modules += [alias.name for alias in node.names]
         elif isinstance(node, ast.ImportFrom):
+            assert node.level == 0, "relative import in llm_hello.py"
             base = node.module or ""
             modules.append(base)
             modules += [f"{base}.{alias.name}" for alias in node.names]
