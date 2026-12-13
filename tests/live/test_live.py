@@ -27,16 +27,20 @@ def _run(*args: str) -> subprocess.CompletedProcess:
     )
 
 
+def _output(*results: subprocess.CompletedProcess) -> str:
+    return "\n".join(f"stdout:\n{r.stdout}\nstderr:\n{r.stderr}" for r in results)
+
+
 def test_ac1_answer():
     result = _run("--verbose")
     print(result.stderr)
-    assert result.returncode == 0
-    assert result.stdout.strip()
+    assert result.returncode == 0, _output(result)
+    assert result.stdout.strip(), _output(result)
 
 
 def test_ac5_markers():
     first = _run("--identity", "tests/fixtures/identity_a.md")
     second = _run("--identity", "tests/fixtures/identity_b.md")
-    assert first.returncode == 0 and second.returncode == 0
-    assert "PERSONALE" in first.stdout
-    assert "UFFICIO" in second.stdout
+    assert first.returncode == 0 and second.returncode == 0, _output(first, second)
+    assert "PERSONALE" in first.stdout, _output(first)
+    assert "UFFICIO" in second.stdout, _output(second)
