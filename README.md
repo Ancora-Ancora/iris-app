@@ -1,2 +1,88 @@
 # iris-app
-IRIS: Python agent harness (code repo)
+
+IRIS is a personal and office agentic assistant, built one step at a time. At this step
+(`00-first-contact`) it does one thing: you ask one question on the command line, IRIS sends it
+to a language model through a provider-neutral gateway, with its identity (`SOUL.md`) as system
+prompt, and prints one answer.
+
+## Setup
+
+Python 3.12 or newer.
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -e '.[dev]'
+```
+
+Where `ensurepip` is missing (as on some Debian/Ubuntu hosts), create the environment with uv
+instead of the first command:
+
+```bash
+uv venv --seed .venv
+```
+
+Runtime dependency: `openai`. Dev dependency: `pytest`. Nothing else.
+
+## Configuration
+
+```bash
+cp .env.example .env     # then edit .env; it is git-ignored, never commit it
+```
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `OPENAI_API_KEY` | none (required) | API key of the OpenAI provider |
+| `IRIS_MODEL` | `gpt-6-luna` | model name |
+| `IRIS_IDENTITY` | the project's `SOUL.md` | identity file; an explicit relative path is resolved against the current directory |
+| `IRIS_PROVIDER` | `openai` | provider name in the gateway registry |
+
+Precedence, highest first: command-line option > environment variable > `.env` > default.
+An empty value counts as unset (the next source applies).
+
+`.env` format: `KEY=VALUE` lines; `#` comments and blank lines are ignored; matching single or
+double quotes around a value are stripped; no variable expansion. The value keeps everything
+after the first `=`. The `.env` file is read from the current directory and never alters
+`os.environ`. No credential is ever stored in the repo: `.env.example` holds placeholders only.
+
+## Usage
+
+```bash
+.venv/bin/python -m iris.llm_hello "Chi sei?"
+.venv/bin/python -m iris.llm_hello --verbose "Chi sei?"      # model, identity and tokens on stderr
+.venv/bin/python -m iris.llm_hello --model gpt-6.1-sol "Chi sei?"
+.venv/bin/python -m iris.llm_hello --identity tests/fixtures/identity_a.md "Chi sei?"
+.venv/bin/python -m iris.llm_hello --identity tests/fixtures/identity_b.md "Chi sei?"
+```
+
+The two fixture identities make the same question answered differently: A declares the marker
+`PERSONALE`, B declares `UFFICIO`. An unquoted question is joined with spaces. On a configuration
+or provider error the command prints one `iris: ...` line on stderr and exits 1. Without a key it
+fails before any network call.
+
+## Tests
+
+```bash
+.venv/bin/python -m pytest -q
+```
+
+Tests never hit the network. Live tests (marked `live`, in `tests/live/test_live.py`) call the
+real model, are excluded by default, and run only on request:
+
+```bash
+.venv/bin/python -m pytest -m live
+```
+
+Every live run is recorded in `docs/live-runs.md`, failures included.
+
+## Requirement map
+
+Course spec: `spec-00_first_contact.md` (change `00-first-contact`).
+
+| Id | Requirement | Code | Tests |
+|---|---|---|---|
+| R1 / AC1 | entry point answers a question from the command line | `iris/llm_hello.py` | `tests/test_llm_hello.py::test_answer_printed`, `::test_unquoted_question_is_joined`; live: `tests/live/test_live.py::test_ac1_answer` |
+| R2 / AC2 | common provider interface; the caller names no vendor | `iris/harness/gateway.py`, `iris/providers/openai_provider.py` | `tests/test_gateway.py` (`test_llm_provider_is_abstract`, `test_registered_provider_is_created_with_settings`, `test_importing_gateway_does_not_import_openai`), `tests/test_llm_hello.py::test_entry_point_references_no_vendor`, `::test_second_provider_needs_no_caller_change`, `tests/test_openai_provider.py::test_created_through_registry` |
+| R3 / AC3 | canonical response: content, tool calls, usage, finish reason | `iris/schemas/llm.py`, translation in `iris/providers/openai_provider.py` | `tests/test_schemas.py::test_response_holds_content_usage_and_finish`, `tests/test_openai_provider.py::test_completed_answer_normalized`, `::test_truncated_maps_to_length`, `::test_filtered_maps_to_content_filter`, `::test_unknown_status_maps_to_other` |
+| R4 / AC4 | identity from a versioned file into the system prompt | `iris/harness/prompt_loader.py`, `SOUL.md` | `tests/test_prompt_loader.py`, `tests/test_identity_files.py`, `tests/test_llm_hello.py::test_identity_content_in_system_prompt` |
+| R5 / AC5 | replacing the identity changes behaviour, same code (PERSONALE vs UFFICIO) | `tests/fixtures/identity_a.md`, `identity_b.md` | `tests/test_llm_hello.py::test_two_identities_two_prompts`, `::test_edited_identity_picked_up`, `::test_identity_override`; live: `tests/live/test_live.py::test_ac5_markers` |
+| R6 / AC6 | credentials and settings from configuration, none in the repo | `iris/config.py`, `.env.example`, `.gitignore` | `tests/test_config.py`, `tests/test_repository.py`, `tests/test_llm_hello.py::test_starts_from_env_file`, `::test_no_key_anywhere`, `tests/test_openai_provider.py::test_missing_key_fails_before_client` |
