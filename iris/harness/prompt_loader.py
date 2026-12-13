@@ -10,6 +10,8 @@ def load_system_prompt(identity_path: str | os.PathLike[str]) -> str:
         text = Path(identity_path).read_text(encoding="utf-8")
     except FileNotFoundError:
         raise FileNotFoundError(f"identity file not found: {identity_path}") from None
+    except OSError as exc:
+        raise ValueError(f"cannot read identity file {identity_path}: {exc.strerror}") from None
     text = text.strip()
     if not text:
         raise ValueError(f"identity file is empty: {identity_path}")

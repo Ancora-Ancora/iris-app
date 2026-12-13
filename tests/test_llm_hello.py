@@ -85,6 +85,16 @@ def test_missing_identity_makes_no_call(fake_provider, capsys):
     assert fake_provider.calls == []
 
 
+def test_unreadable_identity_is_one_line(fake_provider, tmp_path, capsys):
+    assert main(["--identity", str(tmp_path), "Chi sei?"]) == 1
+    err = capsys.readouterr().err
+    assert str(tmp_path) in err
+    assert err.startswith("iris: ")
+    assert len(err.strip().splitlines()) == 1
+    assert "Traceback" not in err
+    assert fake_provider.calls == []
+
+
 def test_second_provider_needs_no_caller_change(fake_provider, capsys):
     assert main(["Chi sei?"]) == 0
     assert capsys.readouterr().out == "Ciao\n"

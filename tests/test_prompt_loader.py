@@ -39,3 +39,9 @@ def test_utf8_accents_regardless_of_locale(tmp_path, monkeypatch):
     f.write_text("Perché è così", encoding="utf-8")
     monkeypatch.setattr(locale, "getpreferredencoding", lambda *a, **k: "ascii")
     assert load_system_prompt(f) == "Perché è così"
+
+
+def test_directory_as_identity_names_it(tmp_path):
+    with pytest.raises(ValueError) as exc:
+        load_system_prompt(tmp_path)
+    assert str(tmp_path) in str(exc.value)
