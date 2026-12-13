@@ -1,0 +1,151 @@
+import ast
+from pathlib import Path
+
+import pytest
+
+import iris.llm_hello
+from iris.config import PROJECT_ROOT
+from iris.harness.gateway import ProviderError
+from iris.llm_hello import main
+from iris.schemas.llm import LLMResponse, Usage
+
+FIXTURES = Path(__file__).parent / "fixtures"
+SOUL = (PROJECT_ROOT / "SOUL.md").read_text(encoding="utf-8").strip()
+
+
+@pytest.fixture(autouse=True)
+def in_empty_dir(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+
+def test_answer_printed(fake_provider, capsys):
+    assert main(["Chi sei?"]) == 0
+    assert capsys.readouterr().out == "Ciao\n"
+    assert fake_provider.calls == [
+        [{"role": "system", "content": SOUL}, {"role": "user", "content": "Chi sei?"}]
+    ]
+
+
+def test_unquoted_question_is_joined(fake_provider):
+    assert main(["Chi", "sei?"]) == 0
+    assert fake_provider.calls[0][1] == {"role": "user", "content": "Chi sei?"}
+
+
+def test_verbose_line(fake_provider, capsys):
+    assert main(["--verbose", "Chi sei?"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "Ciao\n"
+    assert captured.err == "[model=gpt-6-luna identity=SOUL.md tokens in=12 out=5 finish=stop]\n"
+
+
+def test_model_override(fake_provider):
+    assert main(["--model", "gpt-6.1-sol", "Chi sei?"]) == 0
+    assert fake_provider.settings.model == "gpt-6.1-sol"
+
+
+def test_identity_override(fake_provider):
+    path = FIXTURES / "identity_b.md"
+    assert main(["--identity", str(path), "Chi sei?"]) == 0
+    assert fake_provider.calls[0][0]["content"] == path.read_text(encoding="utf-8").strip()
+
+
+def test_truncated_answer_is_not_an_error(fake_provider, capsys):
+    fake_provider.response = LLMResponse(
+        content="Ciao tron", usage=Usage(12, 5), finish_reason="length"
+    )
+    assert main(["--verbose", "Chi sei?"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "Ciao tron\n"
+    assert "finish=length" in captured.err
+
+
+def test_empty_answer_prints_empty_line(fake_provider, capsys):
+    fake_provider.response = LLMResponse(content="", usage=Usage(0, 0), finish_reason="other")
+    assert main(["Chi sei?"]) == 0
+    assert capsys.readouterr().out == "\n"
+
+
+def test_missing_question_is_usage_error(fake_provider):
+    with pytest.raises(SystemExit) as exc:
+        main([])
+    assert exc.value.code == 2
+
+
+def test_provider_failure_is_one_line(fake_provider, capsys):
+    fake_provider.error = ProviderError("boom")
+    assert main(["Chi sei?"]) == 1
+    captured = capsys.readouterr()
+    assert captured.err == "iris: boom\n"
+    assert "Traceback" not in captured.err
+
+
+def test_missing_identity_makes_no_call(fake_provider, capsys):
+    assert main(["--identity", "missing.md", "Chi sei?"]) == 1
+    assert "missing.md" in capsys.readouterr().err
+    assert fake_provider.calls == []
+
+
+def test_second_provider_needs_no_caller_change(fake_provider, capsys):
+    assert main(["Chi sei?"]) == 0
+    assert capsys.readouterr().out == "Ciao\n"
+
+
+def test_entry_point_references_no_vendor():
+    tree = ast.parse(Path(iris.llm_hello.__file__).read_text(encoding="utf-8"))
+    modules = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules += [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            modules.append(node.module or "")
+    for module in modules:
+        assert module != "openai"
+        assert not module.startswith("openai.")
+        assert not module.startswith("iris.providers")
+
+
+def test_identity_content_in_system_prompt(fake_provider):
+    main(["Chi sei?"])
+    assert fake_provider.calls[0][0]["content"] == SOUL
+
+
+def test_edited_identity_picked_up(fake_provider, tmp_path):
+    identity = tmp_path / "me.md"
+    identity.write_text("first version\n", encoding="utf-8")
+    main(["--identity", str(identity), "Chi sei?"])
+    identity.write_text("second version\n", encoding="utf-8")
+    main(["--identity", str(identity), "Chi sei?"])
+    assert fake_provider.calls[0][0]["content"] == "first version"
+    assert fake_provider.calls[1][0]["content"] == "second version"
+
+
+def test_two_identities_two_prompts(fake_provider):
+    main(["--identity", str(FIXTURES / "identity_a.md"), "Chi sei?"])
+    main(["--identity", str(FIXTURES / "identity_b.md"), "Chi sei?"])
+    assert "PERSONALE" in fake_provider.calls[0][0]["content"]
+    assert "UFFICIO" in fake_provider.calls[1][0]["content"]
+
+
+def test_starts_from_env_file(fake_provider, tmp_path, monkeypatch):
+    monkeypatch.delenv("IRIS_PROVIDER")
+    (tmp_path / ".env").write_text(
+        "OPENAI_API_KEY=from-file\nIRIS_MODEL=gpt-6-astra\nIRIS_PROVIDER=fake\n",
+        encoding="utf-8",
+    )
+    assert main(["Chi sei?"]) == 0
+    assert fake_provider.settings.api_key == "from-file"
+    assert fake_provider.settings.model == "gpt-6-astra"
+
+
+def test_no_key_anywhere(capsys, monkeypatch):
+    import openai
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("no client may be built without a key")
+
+    monkeypatch.setattr(openai, "OpenAI", forbidden)
+    assert main(["Chi sei?"]) == 1
+    err = capsys.readouterr().err
+    assert "OPENAI_API_KEY" in err
+    assert "environment" in err
+    assert ".env" in err
