@@ -211,3 +211,56 @@ def test_no_key_anywhere(capsys, monkeypatch):
     assert "OPENAI_API_KEY" in err
     assert "environment" in err
     assert ".env" in err
+
+
+@pytest.fixture
+def claude_client(monkeypatch):
+    from types import SimpleNamespace
+
+    import iris.providers.anthropic_provider as anthropic_provider
+
+    class FakeClaudeClient:
+        def __init__(self):
+            self.calls = []
+            self.error = None
+            self.response = SimpleNamespace(
+                content=[SimpleNamespace(type="text", text="Ciao")],
+                usage=SimpleNamespace(input_tokens=12, output_tokens=5),
+                stop_reason="end_turn",
+            )
+            self.messages = SimpleNamespace(create=self._create)
+
+        def _create(self, **kwargs):
+            self.calls.append(kwargs)
+            if self.error:
+                raise self.error
+            return self.response
+
+    client = FakeClaudeClient()
+    monkeypatch.setenv("IRIS_PROVIDER", "anthropic")
+    monkeypatch.setattr(anthropic_provider.anthropic, "Anthropic", lambda **kwargs: client)
+    return client
+
+
+def test_answer_printed_through_claude(claude_client, capsys):
+    assert main(["Chi sei?"]) == 0
+    assert capsys.readouterr().out == "Ciao\n"
+    (request,) = claude_client.calls
+    assert request["system"] == SOUL
+    assert request["messages"] == [{"role": "user", "content": "Chi sei?"}]
+    assert request["model"] == "claude-opus-5-5"
+
+
+def test_no_claude_credentials_is_one_line(claude_client, capsys):
+    claude_client.error = TypeError(
+        'Could not resolve authentication method. Expected one of api_key, auth_token, '
+        "or credentials to be set."
+    )
+    assert main(["Chi sei?"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("iris: ")
+    assert len(captured.err.strip().splitlines()) == 1
+    assert "ANTHROPIC_API_KEY" in captured.err
+    assert "ant auth login" in captured.err
+    assert "Traceback" not in captured.err
