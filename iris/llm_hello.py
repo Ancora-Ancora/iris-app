@@ -12,7 +12,11 @@ from iris.harness.prompt_loader import load_system_prompt
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="iris.llm_hello", description="Ask IRIS one question.")
-    parser.add_argument("--verbose", action="store_true", help="print model and token usage to stderr")
+    parser.add_argument(
+        "--verbose",
+        action="store_true",
+        help="print provider, model, identity and token usage to stderr",
+    )
     parser.add_argument("--model", help="model name (overrides IRIS_MODEL)")
     parser.add_argument("--identity", help="identity file (overrides IRIS_IDENTITY)")
     parser.add_argument("question", nargs="+", help="the question")

@@ -42,6 +42,14 @@ def test_verbose_line(registry_snapshot, capsys):
     assert captured.err == "[provider=openai model=gpt-6-luna identity=SOUL.md tokens in=12 out=5 finish=stop]\n"
 
 
+def test_verbose_help_names_the_provider(capsys):
+    with pytest.raises(SystemExit) as exit_info:
+        main(["--help"])
+    assert exit_info.value.code == 0
+    out = " ".join(capsys.readouterr().out.split())
+    assert "print provider, model, identity and token usage to stderr" in out
+
+
 def test_model_override(fake_provider):
     assert main(["--model", "gpt-6.1-sol", "Chi sei?"]) == 0
     assert fake_provider.settings.model == "gpt-6.1-sol"
