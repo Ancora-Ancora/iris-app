@@ -2,6 +2,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
+from tests.live.credentials import PROVIDERS, has_credentials
+
 ROOT = Path(__file__).resolve().parent.parent
 
 NOTHING_COLLECTED = 5
@@ -31,3 +35,36 @@ def test_live_tests_collected_with_marker():
     assert result.returncode == 0, _output(result)
     assert "test_ac1_answer" in result.stdout, _output(result)
     assert "test_ac5_markers" in result.stdout, _output(result)
+    for name in ("test_ac1_answer", "test_ac5_markers"):
+        for provider in ("openai", "anthropic"):
+            assert f"{name}[{provider}]" in result.stdout, _output(result)
+
+
+@pytest.mark.parametrize(
+    ("provider", "environ", "env_text", "make_profile_dir", "expected"),
+    [
+        ("openai", {"OPENAI_API_KEY": "k"}, "", False, True),
+        ("openai", {}, "OPENAI_API_KEY=k\n", False, True),
+        ("openai", {}, "", False, False),
+        ("anthropic", {"ANTHROPIC_API_KEY": "k"}, "", False, True),
+        ("anthropic", {"ANTHROPIC_AUTH_TOKEN": "t"}, "", False, True),
+        ("anthropic", {}, "ANTHROPIC_API_KEY=k\n", False, True),
+        ("anthropic", {}, "", True, True),
+        ("anthropic", {}, "", False, False),
+        ("anthropic", {}, "ANTHROPIC_API_KEY=\n", False, False),
+        ("other", {"OPENAI_API_KEY": "k"}, "", True, False),
+    ],
+)
+def test_has_credentials(tmp_path, provider, environ, env_text, make_profile_dir, expected):
+    home = tmp_path / "home"
+    home.mkdir()
+    if make_profile_dir:
+        (home / ".config" / "anthropic").mkdir(parents=True)
+    env_file = tmp_path / ".env"
+    if env_text:
+        env_file.write_text(env_text, encoding="utf-8")
+    assert has_credentials(provider, environ, env_file, home) is expected
+
+
+def test_providers():
+    assert PROVIDERS == ("openai", "anthropic")
