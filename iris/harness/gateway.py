@@ -42,5 +42,8 @@ def create_provider(settings: Settings) -> LLMProvider:
     entry = _REGISTRY[name]
     if isinstance(entry, str):
         module_name, _, attr = entry.partition(":")
-        entry = getattr(importlib.import_module(module_name), attr)
+        try:
+            entry = getattr(importlib.import_module(module_name), attr)
+        except (ImportError, AttributeError) as exc:
+            raise ValueError(f"provider '{name}' cannot be loaded: {exc}") from exc
     return entry(settings)

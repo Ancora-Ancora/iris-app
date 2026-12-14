@@ -5,6 +5,7 @@ import pytest
 
 import iris.llm_hello
 from iris.config import PROJECT_ROOT
+from iris.harness import gateway
 from iris.harness.gateway import ProviderError
 from iris.llm_hello import main
 from iris.schemas.llm import LLMResponse, Usage
@@ -132,6 +133,19 @@ def test_unknown_provider_is_one_line(fake_provider, monkeypatch, capsys):
     assert len(err.strip().splitlines()) == 1
     assert "Traceback" not in err
     assert fake_provider.calls == []
+
+
+@pytest.mark.parametrize(
+    "entry", ["iris.providers.no_such_module:Provider", "iris.providers.openai_provider:NoSuchClass"]
+)
+def test_unloadable_provider_is_one_line(entry, registry_snapshot, monkeypatch, capsys):
+    gateway._REGISTRY["broken"] = entry
+    monkeypatch.setenv("IRIS_PROVIDER", "broken")
+    assert main(["Chi sei?"]) == 1
+    err = capsys.readouterr().err
+    assert "broken" in err
+    assert len(err.strip().splitlines()) == 1
+    assert "Traceback" not in err
 
 
 def test_second_provider_needs_no_caller_change(fake_provider, capsys):
