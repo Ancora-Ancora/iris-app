@@ -34,8 +34,9 @@ cp .env.example .env     # then edit .env; it is git-ignored, never commit it
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `OPENAI_API_KEY` | none (required) | API key of the OpenAI provider |
-| `IRIS_MODEL` | `gpt-6-luna` | model name |
+| `OPENAI_API_KEY` | none (required for `openai`) | API key of the OpenAI provider |
+| `ANTHROPIC_API_KEY` | none | API key of the Anthropic provider; if unset, the Anthropic SDK's own credential chain applies (`ANTHROPIC_AUTH_TOKEN`, or a sign-in made with `ant auth login`) |
+| `IRIS_MODEL` | per provider: `gpt-6-luna` for `openai`, `claude-opus-5-5` for `anthropic` | model name |
 | `IRIS_IDENTITY` | the project's `SOUL.md`, whatever the current directory | identity file; an explicit relative path is resolved against the current directory |
 | `IRIS_PROVIDER` | `openai` | provider name in the gateway registry |
 
@@ -47,6 +48,15 @@ double quotes around a value are stripped; no variable expansion. The value keep
 after the first `=`. Not supported: an `export ` prefix (the line `export KEY=x` does not set
 `KEY`) and inline comments (`KEY=x # note` has the value `x # note`). The `.env` file is read from the current directory and never alters
 `os.environ`. No credential is ever stored in the repo: `.env.example` holds placeholders only.
+
+### Using Claude
+
+Set `IRIS_PROVIDER=anthropic` (in `.env`, the environment, or the `.env.example` comment). Credentials:
+`ANTHROPIC_API_KEY` in `.env` or the environment, or a sign-in made with `ant auth login`, using
+Anthropic's `ant` CLI (installed per https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart).
+With none of them, the command prints one `iris: ...` line naming `ANTHROPIC_API_KEY` and
+`ant auth login`. When switching provider, leave `IRIS_MODEL` unset (the provider's default
+applies) or pass `--model`: a model name of one vendor is not valid for the other.
 
 ## Usage
 
@@ -70,7 +80,8 @@ fails before any network call.
 ```
 
 Tests never hit the network. Live tests (marked `live`, in `tests/live/test_live.py`) call the
-real model, are excluded by default, and run only on request:
+real model, run once per provider (`openai`, `anthropic`), skip a provider without credentials,
+are excluded by default, and run only on request:
 
 ```bash
 .venv/bin/python -m pytest -m live
@@ -90,3 +101,4 @@ Course spec: `spec-00_first_contact.md` (change `00-first-contact`).
 | R4 / AC4 | identity from a versioned file into the system prompt | `iris/harness/prompt_loader.py`, `SOUL.md` | `tests/test_prompt_loader.py`, `tests/test_identity_files.py`, `tests/test_llm_hello.py::test_identity_content_in_system_prompt` |
 | R5 / AC5 | replacing the identity changes behaviour, same code (PERSONALE vs UFFICIO) | `tests/fixtures/identity_a.md`, `identity_b.md` | `tests/test_llm_hello.py::test_two_identities_two_prompts`, `::test_edited_identity_picked_up`, `::test_identity_override`; live: `tests/live/test_live.py::test_ac5_markers` |
 | R6 / AC6 | credentials and settings from configuration, none in the repo | `iris/config.py`, `.env.example`, `.gitignore` | `tests/test_config.py`, `tests/test_repository.py`, `tests/test_llm_hello.py::test_starts_from_env_file`, `::test_no_key_anywhere`, `tests/test_openai_provider.py::test_missing_key_fails_before_client` |
+| `anthropic-provider` | Anthropic provider, per-provider settings, live runs per provider | `iris/providers/anthropic_provider.py`, `iris/config.py`, `tests/live/` | `tests/test_anthropic_provider.py`, `tests/test_config.py`, `tests/test_llm_hello.py`, `tests/test_live_collection.py` |

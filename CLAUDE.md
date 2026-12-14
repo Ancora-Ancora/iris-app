@@ -10,7 +10,7 @@ python3 -m venv .venv                  # where ensurepip is missing: uv venv --s
 .venv/bin/pip install -e '.[dev]'
 .venv/bin/python -m pytest -q          # unit tests, no network
 .venv/bin/python -m pytest -m live     # live tests, real model: only on request
-.venv/bin/python -m iris.llm_hello "Chi sei?"    # run (needs OPENAI_API_KEY); --verbose, --model, --identity
+.venv/bin/python -m iris.llm_hello "Chi sei?"    # run (needs OPENAI_API_KEY, or for IRIS_PROVIDER=anthropic ANTHROPIC_API_KEY / an `ant auth login` sign-in); --verbose, --model, --identity
 ```
 
 Configuration: `OPENAI_API_KEY` (or `ANTHROPIC_API_KEY`, or an `ant auth login` sign-in, for

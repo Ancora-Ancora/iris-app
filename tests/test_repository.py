@@ -31,3 +31,13 @@ def test_env_example_keeps_identity_commented():
     example = ROOT / ".env.example"
     assert example.exists()
     assert not any(line.startswith("IRIS_IDENTITY=") for line in _active_lines(example))
+
+
+def test_env_example_keeps_model_and_provider_commented():
+    example = ROOT / ".env.example"
+    assert example.exists()
+    prefixes = ("IRIS_MODEL=", "IRIS_PROVIDER=", "ANTHROPIC_API_KEY=")
+    assert not any(line.startswith(prefixes) for line in _active_lines(example))
+    text = example.read_text()
+    assert "ANTHROPIC_API_KEY" in text
+    assert "ant auth login" in text
