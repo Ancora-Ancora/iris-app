@@ -78,7 +78,5 @@ def _normalize(response: Any) -> LLMResponse:
         content=text,
         tool_calls=tool_calls,
         usage=Usage(usage.input_tokens, usage.output_tokens) if usage else Usage(0, 0),
-        finish_reason="tool_calls"
-        if tool_calls
-        else _FINISH_REASONS.get(getattr(response, "stop_reason", None), "other"),
+        finish_reason=_FINISH_REASONS.get(getattr(response, "stop_reason", None), "other"),
     )

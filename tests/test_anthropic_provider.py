@@ -131,6 +131,13 @@ def test_tool_use_blocks_become_tool_calls():
     assert result.finish_reason == "tool_calls"
 
 
+def test_truncated_tool_call_maps_to_length():
+    content = [SimpleNamespace(type="tool_use", id="tu_1", name="lookup", input={})]
+    result, _ = complete(make_response(content=content, stop_reason="max_tokens"))
+    assert result.tool_calls == [ToolCall("tu_1", "lookup", "{}")]
+    assert result.finish_reason == "length"
+
+
 def test_refusal_is_returned_not_rerouted():
     result, client = complete(make_response(stop_reason="refusal"))
     assert len(client.calls) == 1
