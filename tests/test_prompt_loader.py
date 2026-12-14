@@ -1,5 +1,6 @@
 import inspect
 import locale
+from pathlib import Path
 
 import pytest
 
@@ -68,3 +69,13 @@ def test_signature_matches_the_course_contract():
     assert list(signature.parameters) == ["identity_path"]
     assert signature.parameters["identity_path"].annotation is str
     assert signature.return_annotation is str
+
+
+def test_identity_error_without_errno_keeps_its_message(tmp_path, monkeypatch):
+    def fail(self, *args, **kwargs):
+        raise OSError("device detached")
+
+    monkeypatch.setattr(Path, "read_text", fail)
+    with pytest.raises(ValueError) as excinfo:
+        load_system_prompt(str(tmp_path / "SOUL.md"))
+    assert str(excinfo.value).endswith("device detached")

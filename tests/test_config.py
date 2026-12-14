@@ -160,3 +160,13 @@ def test_other_provider_keeps_openai_defaults(tmp_path):
     s = load(tmp_path, {"IRIS_PROVIDER": "fake", "OPENAI_API_KEY": "k"})
     assert s.api_key == "k"
     assert s.model == "gpt-6-luna"
+
+
+def test_env_file_error_without_errno_keeps_its_message(tmp_path, monkeypatch):
+    def fail(self, *args, **kwargs):
+        raise OSError("device detached")
+
+    monkeypatch.setattr(Path, "read_text", fail)
+    with pytest.raises(ConfigError) as excinfo:
+        load(tmp_path, {})
+    assert str(excinfo.value).endswith("device detached")

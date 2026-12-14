@@ -40,7 +40,7 @@ def parse_env_file(path: Path) -> dict[str, str]:
     except UnicodeDecodeError:
         raise ConfigError(f"{path} is not valid UTF-8") from None
     except OSError as exc:
-        raise ConfigError(f"cannot read {path}: {exc.strerror}") from None
+        raise ConfigError(f"cannot read {path}: {exc.strerror or exc}") from None
     values: dict[str, str] = {}
     for raw in text.splitlines():
         line = raw.strip()

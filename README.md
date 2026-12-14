@@ -46,8 +46,9 @@ An empty value counts as unset (the next source applies).
 `.env` format: `KEY=VALUE` lines; `#` comments and blank lines are ignored; matching single or
 double quotes around a value are stripped; no variable expansion. The value keeps everything
 after the first `=`. Not supported: an `export ` prefix (the line `export KEY=x` does not set
-`KEY`) and inline comments (`KEY=x # note` has the value `x # note`). The `.env` file is read from the current directory and never alters
-`os.environ`. No credential is ever stored in the repo: `.env.example` holds placeholders only.
+`KEY`) and inline comments (`KEY=x # note` has the value `x # note`). The `.env` file is read
+from the current directory and never alters `os.environ`. No credential is ever stored in the
+repo: `.env.example` holds placeholders only.
 
 ### Using Claude
 

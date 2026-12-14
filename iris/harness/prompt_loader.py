@@ -12,7 +12,7 @@ def load_system_prompt(identity_path: str) -> str:
     except UnicodeDecodeError:
         raise ValueError(f"identity file is not valid UTF-8: {identity_path}") from None
     except OSError as exc:
-        raise ValueError(f"cannot read identity file {identity_path}: {exc.strerror}") from None
+        raise ValueError(f"cannot read identity file {identity_path}: {exc.strerror or exc}") from None
     text = text.strip()
     if not text:
         raise ValueError(f"identity file is empty: {identity_path}")
