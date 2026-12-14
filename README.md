@@ -35,7 +35,7 @@ cp .env.example .env     # then edit .env; it is git-ignored, never commit it
 | Setting | Default | Meaning |
 |---|---|---|
 | `OPENAI_API_KEY` | none (required for `openai`) | API key of the OpenAI provider |
-| `ANTHROPIC_API_KEY` | none | API key of the Anthropic provider; if unset, the Anthropic SDK's own credential chain applies (`ANTHROPIC_AUTH_TOKEN`, or a sign-in made with `ant auth login`) |
+| `ANTHROPIC_API_KEY` | none | API key of the Anthropic provider; if unset, the Anthropic SDK's own credential chain applies (`ANTHROPIC_AUTH_TOKEN` in the environment, not in `.env`, or a sign-in made with `ant auth login`) |
 | `IRIS_MODEL` | per provider: `gpt-6-luna` for `openai`, `claude-opus-5-5` for `anthropic` | model name |
 | `IRIS_IDENTITY` | the project's `SOUL.md`, whatever the current directory | identity file; an explicit relative path is resolved against the current directory |
 | `IRIS_PROVIDER` | `openai` | provider name in the gateway registry |

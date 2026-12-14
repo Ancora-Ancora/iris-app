@@ -9,8 +9,11 @@ PROVIDERS = ("openai", "anthropic")
 
 _KEYS = {
     "openai": ("OPENAI_API_KEY",),
-    "anthropic": ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"),
+    "anthropic": ("ANTHROPIC_API_KEY",),
 }
+# Read by the vendor library from the process environment only: `.env` never
+# reaches it, so a value there does not count.
+_ENVIRONMENT_ONLY_KEYS = {"anthropic": ("ANTHROPIC_AUTH_TOKEN",)}
 
 
 def has_credentials(
@@ -21,6 +24,8 @@ def has_credentials(
         return False
     file_values = parse_env_file(env_file)
     if any(environ.get(key) or file_values.get(key) for key in keys):
+        return True
+    if any(environ.get(key) for key in _ENVIRONMENT_ONLY_KEYS.get(provider, ())):
         return True
     # Existence only: the profile directory is never listed or read.
     return provider == "anthropic" and (home / ".config" / "anthropic").is_dir()

@@ -48,6 +48,7 @@ def test_live_tests_collected_with_marker():
         ("openai", {}, "", False, False),
         ("anthropic", {"ANTHROPIC_API_KEY": "k"}, "", False, True),
         ("anthropic", {"ANTHROPIC_AUTH_TOKEN": "t"}, "", False, True),
+        ("anthropic", {}, "ANTHROPIC_AUTH_TOKEN=t\n", False, False),
         ("anthropic", {}, "ANTHROPIC_API_KEY=k\n", False, True),
         ("anthropic", {}, "", True, True),
         ("anthropic", {}, "", False, False),
