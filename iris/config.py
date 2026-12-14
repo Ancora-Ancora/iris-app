@@ -12,6 +12,8 @@ import iris
 PROJECT_ROOT: Path = Path(iris.__file__).resolve().parent.parent
 
 DEFAULT_MODEL = "gpt-6-luna"
+DEFAULT_MODELS: dict[str, str] = {"openai": "gpt-6-luna", "anthropic": "claude-opus-5-5"}
+API_KEY_VARIABLES: dict[str, str] = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
 DEFAULT_IDENTITY = "SOUL.md"
 DEFAULT_PROVIDER = "openai"
 
@@ -77,12 +79,14 @@ def load_settings(
     else:
         identity_path, identity_label = PROJECT_ROOT / DEFAULT_IDENTITY, DEFAULT_IDENTITY
 
+    provider = pick("IRIS_PROVIDER") or DEFAULT_PROVIDER
+
     return Settings(
-        api_key=pick("OPENAI_API_KEY"),
-        model=pick("IRIS_MODEL", "model") or DEFAULT_MODEL,
+        api_key=pick(API_KEY_VARIABLES.get(provider, "OPENAI_API_KEY")),
+        model=pick("IRIS_MODEL", "model") or DEFAULT_MODELS.get(provider, DEFAULT_MODEL),
         identity_path=identity_path,
         identity_label=identity_label,
-        provider=pick("IRIS_PROVIDER") or DEFAULT_PROVIDER,
+        provider=provider,
     )
 
 

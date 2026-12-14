@@ -127,3 +127,36 @@ def test_export_and_inline_comments_are_not_supported(tmp_path):
     s = load(tmp_path, {}, "export OPENAI_API_KEY=x\nIRIS_MODEL=x # note\n")
     assert s.api_key is None
     assert s.model == "x # note"
+
+
+def test_claude_default_model(tmp_path):
+    s = load(tmp_path, {"IRIS_PROVIDER": "anthropic"})
+    assert s.model == "claude-opus-5-5"
+    assert s.provider == "anthropic"
+
+
+def test_configured_model_wins_over_provider_default(tmp_path):
+    environ = {"IRIS_PROVIDER": "anthropic", "IRIS_MODEL": "claude-sonnet-5-5"}
+    assert load(tmp_path, environ).model == "claude-sonnet-5-5"
+    assert load(tmp_path, environ, cli={"model": "m"}).model == "m"
+
+
+def test_anthropic_key_from_env_file(tmp_path):
+    text = "IRIS_PROVIDER=anthropic\nANTHROPIC_API_KEY=a-key\nOPENAI_API_KEY=o-key\n"
+    assert load(tmp_path, {}, text).api_key == "a-key"
+
+
+def test_anthropic_without_key_has_no_key(tmp_path):
+    s = load(tmp_path, {"IRIS_PROVIDER": "anthropic", "OPENAI_API_KEY": "o-key"})
+    assert s.api_key is None
+
+
+def test_empty_anthropic_key_counts_as_unset(tmp_path):
+    s = load(tmp_path, {"IRIS_PROVIDER": "anthropic"}, "ANTHROPIC_API_KEY=\n")
+    assert s.api_key is None
+
+
+def test_other_provider_keeps_openai_defaults(tmp_path):
+    s = load(tmp_path, {"IRIS_PROVIDER": "fake", "OPENAI_API_KEY": "k"})
+    assert s.api_key == "k"
+    assert s.model == "gpt-6-luna"
