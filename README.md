@@ -63,7 +63,7 @@ applies) or pass `--model`: a model name of one vendor is not valid for the othe
 
 ```bash
 .venv/bin/python -m iris.llm_hello "Chi sei?"
-.venv/bin/python -m iris.llm_hello --verbose "Chi sei?"      # model, identity and tokens on stderr
+.venv/bin/python -m iris.llm_hello --verbose "Chi sei?"      # provider, model, identity and tokens on stderr
 .venv/bin/python -m iris.llm_hello --model gpt-6.1-sol "Chi sei?"
 .venv/bin/python -m iris.llm_hello --identity tests/fixtures/identity_a.md "Chi sei?"
 .venv/bin/python -m iris.llm_hello --identity tests/fixtures/identity_b.md "Chi sei?"

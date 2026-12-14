@@ -35,7 +35,7 @@ def main(argv: list[str] | None = None) -> int:
     print(response.content)
     if args.verbose:
         print(
-            f"[model={settings.model} identity={settings.identity_label} "
+            f"[provider={settings.provider} model={settings.model} identity={settings.identity_label} "
             f"tokens in={response.usage.input_tokens} out={response.usage.output_tokens} "
             f"finish={response.finish_reason}]",
             file=sys.stderr,

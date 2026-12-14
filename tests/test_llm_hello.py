@@ -9,6 +9,7 @@ from iris.harness import gateway
 from iris.harness.gateway import ProviderError
 from iris.llm_hello import main
 from iris.schemas.llm import LLMResponse, Usage
+from tests.fakes import FakeProvider
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SOUL = (PROJECT_ROOT / "SOUL.md").read_text(encoding="utf-8").strip()
@@ -32,11 +33,13 @@ def test_unquoted_question_is_joined(fake_provider):
     assert fake_provider.calls[0][1] == {"role": "user", "content": "Chi sei?"}
 
 
-def test_verbose_line(fake_provider, capsys):
+def test_verbose_line(registry_snapshot, capsys):
+    fake = FakeProvider()
+    gateway.register_provider("openai", lambda settings: fake)
     assert main(["--verbose", "Chi sei?"]) == 0
     captured = capsys.readouterr()
     assert captured.out == "Ciao\n"
-    assert captured.err == "[model=gpt-6-luna identity=SOUL.md tokens in=12 out=5 finish=stop]\n"
+    assert captured.err == "[provider=openai model=gpt-6-luna identity=SOUL.md tokens in=12 out=5 finish=stop]\n"
 
 
 def test_model_override(fake_provider):
@@ -254,6 +257,11 @@ def claude_client(monkeypatch):
     monkeypatch.setenv("IRIS_PROVIDER", "anthropic")
     monkeypatch.setattr(anthropic_provider.anthropic, "Anthropic", lambda **kwargs: client)
     return client
+
+
+def test_verbose_line_names_claude(claude_client, capsys):
+    assert main(["--verbose", "Chi sei?"]) == 0
+    assert capsys.readouterr().err.startswith("[provider=anthropic model=claude-opus-5-5 ")
 
 
 def test_answer_printed_through_claude(claude_client, capsys):
