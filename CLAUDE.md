@@ -13,8 +13,10 @@ python3 -m venv .venv                  # where ensurepip is missing: uv venv --s
 .venv/bin/python -m iris.llm_hello "Chi sei?"    # run (needs OPENAI_API_KEY); --verbose, --model, --identity
 ```
 
-Configuration: `OPENAI_API_KEY`, `IRIS_MODEL` (default `gpt-6-luna`), `IRIS_IDENTITY` (default
-`SOUL.md`), `IRIS_PROVIDER` (default `openai`); precedence CLI > environment > `.env` > default;
+Configuration: `OPENAI_API_KEY` (or `ANTHROPIC_API_KEY`, or an `ant auth login` sign-in, for
+`IRIS_PROVIDER=anthropic`), `IRIS_MODEL` (defaults per provider: `gpt-6-luna` for `openai`,
+`claude-opus-5-5` for `anthropic`), `IRIS_IDENTITY` (default `SOUL.md`), `IRIS_PROVIDER` (default
+`openai`); precedence CLI > environment > `.env` > default;
 an empty value counts as unset. See `README.md`.
 
 ## Rules
@@ -22,7 +24,8 @@ an empty value counts as unset. See `README.md`.
 - Tests never hit the network. Use `tests/fakes.py` (`FakeProvider`) or an injected fake client.
 - Live runs only on request. Record every run in `docs/live-runs.md`, failures included; never
   retry a failed run until it passes (a new attempt is a new row).
-- Dependencies are limited to `openai` (runtime) and `pytest` (dev). No dotenv, pydantic or agent
+- Dependencies are limited to `openai` and `anthropic` (runtime; `anthropic` per ADR-0003 in the
+  orchestrator) and `pytest` (dev). No dotenv, pydantic or agent
   framework.
 - Fixed course contracts, never rename or change signatures: `LLMProvider.complete(messages,
   tools=None) -> LLMResponse` (`iris/harness/gateway.py`); `LLMResponse`, `ToolCall`, `Usage`

@@ -3,7 +3,15 @@ import pytest
 from iris.harness import gateway
 from tests.fakes import FakeProvider
 
-ENVIRONMENT_VARIABLES = ("OPENAI_API_KEY", "IRIS_MODEL", "IRIS_IDENTITY", "IRIS_PROVIDER")
+ENVIRONMENT_VARIABLES = (
+    "OPENAI_API_KEY",
+    "IRIS_MODEL",
+    "IRIS_IDENTITY",
+    "IRIS_PROVIDER",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_PROFILE",
+)
 
 
 def _should_clean(node) -> bool:

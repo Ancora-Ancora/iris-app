@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "iris"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["openai>=3.68,<4"]
+dependencies = ["openai>=3.68,<4", "anthropic>=2.20,<3"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]

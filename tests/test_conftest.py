@@ -20,7 +20,8 @@ def test_other_tests_get_a_clean_environment():
 
 def test_environment_variables_are_absent_in_a_normal_test():
     assert set(ENVIRONMENT_VARIABLES) == {
-        "OPENAI_API_KEY", "IRIS_MODEL", "IRIS_IDENTITY", "IRIS_PROVIDER"
+        "OPENAI_API_KEY", "IRIS_MODEL", "IRIS_IDENTITY", "IRIS_PROVIDER",
+        "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE",
     }
     for name in ENVIRONMENT_VARIABLES:
         assert name not in os.environ
