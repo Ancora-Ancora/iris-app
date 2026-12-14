@@ -45,6 +45,7 @@ def test_unknown_provider_lists_known_ones(registry_snapshot):
         create_provider(make_settings("nope"))
     assert "nope" in str(excinfo.value)
     assert "openai" in str(excinfo.value)
+    assert "anthropic" in str(excinfo.value)
     assert fake.calls == []
 
 
@@ -53,11 +54,20 @@ def test_llm_provider_is_abstract():
         LLMProvider()
 
 
-def test_importing_gateway_does_not_import_openai():
-    result = subprocess.run(
-        [sys.executable, "-c", "import sys, iris.harness.gateway; assert 'openai' not in sys.modules"]
+def test_importing_gateway_imports_no_vendor():
+    code = (
+        "import sys, iris.harness.gateway; "
+        "assert 'openai' not in sys.modules; assert 'anthropic' not in sys.modules"
     )
+    result = subprocess.run([sys.executable, "-c", code])
     assert result.returncode == 0
+
+
+def test_anthropic_entry_is_lazy():
+    assert (
+        gateway._REGISTRY["anthropic"]
+        == "iris.providers.anthropic_provider:AnthropicProvider"
+    )
 
 
 def test_fake_provider_records_messages_and_tools():

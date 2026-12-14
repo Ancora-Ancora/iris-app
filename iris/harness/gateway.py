@@ -26,6 +26,7 @@ ProviderFactory = Callable[[Settings], LLMProvider]
 
 _REGISTRY: dict[str, str | ProviderFactory] = {
     "openai": "iris.providers.openai_provider:OpenAIProvider",
+    "anthropic": "iris.providers.anthropic_provider:AnthropicProvider",
 }
 
 
