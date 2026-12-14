@@ -67,7 +67,7 @@ def test_fake_provider_records_messages_and_tools():
     messages.append({"role": "user", "content": "later"})
     assert fake.calls == [[{"role": "user", "content": "hi"}]]
     assert fake.tools_seen == [[{"name": "t"}]]
-    assert response == LLMResponse(content="Ciao", usage=Usage(12, 5), finish_reason="stop")
+    assert response == LLMResponse(content="Ciao", tool_calls=[], usage=Usage(12, 5), finish_reason="stop")
 
 
 def test_fake_provider_raises_configured_error():

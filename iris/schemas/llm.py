@@ -1,6 +1,6 @@
 """Canonical, vendor-neutral LLM response schemas."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 FINISH_REASONS: tuple[str, ...] = ("stop", "length", "tool_calls", "content_filter", "other")
 
@@ -18,9 +18,9 @@ class ToolCall:
     arguments: str  # raw JSON string as returned by the model
 
 
-@dataclass(frozen=True, kw_only=True)
+@dataclass(frozen=True)
 class LLMResponse:
     content: str
-    tool_calls: list[ToolCall] = field(default_factory=list)
+    tool_calls: list[ToolCall]
     usage: Usage
     finish_reason: str

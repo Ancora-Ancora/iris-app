@@ -59,7 +59,7 @@ def test_identity_override(fake_provider):
 
 def test_truncated_answer_is_not_an_error(fake_provider, capsys):
     fake_provider.response = LLMResponse(
-        content="Ciao tron", usage=Usage(12, 5), finish_reason="length"
+        content="Ciao tron", tool_calls=[], usage=Usage(12, 5), finish_reason="length"
     )
     assert main(["--verbose", "Chi sei?"]) == 0
     captured = capsys.readouterr()
@@ -68,7 +68,7 @@ def test_truncated_answer_is_not_an_error(fake_provider, capsys):
 
 
 def test_empty_answer_prints_empty_line(fake_provider, capsys):
-    fake_provider.response = LLMResponse(content="", usage=Usage(0, 0), finish_reason="other")
+    fake_provider.response = LLMResponse(content="", tool_calls=[], usage=Usage(0, 0), finish_reason="other")
     assert main(["Chi sei?"]) == 0
     assert capsys.readouterr().out == "\n"
 
