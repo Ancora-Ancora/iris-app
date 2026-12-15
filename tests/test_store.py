@@ -143,6 +143,13 @@ def test_contacts_by_name():
     assert names.index("alberto") < names.index("Luca Bianchi")
 
 
+def test_contacts_with_the_same_name_keep_insertion_order():
+    s = Store()
+    added = [s.add_contact("Anna", "phone", address).id for address in ("3", "1", "2")]
+    added.append(s.add_contact("ANNA", "email", "0").id)
+    assert [c.id for c in s.list_contacts()][:4] == added
+
+
 def test_search_notes():
     s = Store()
     new = s.add_note("Buy flowers", ["marta"])

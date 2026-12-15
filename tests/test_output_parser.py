@@ -121,6 +121,10 @@ def test_schema_instructions():
     for word in ("message", "actions", "needs_approval", "proposed"):
         assert word in text
     assert json.dumps(AgentResponse.model_json_schema(), ensure_ascii=False) in text
+    assert "exactly one JSON object and nothing else" in text
+    for name, field in AgentResponse.model_fields.items():
+        assert field.description, name
+        assert field.description in text
     note = schema_instructions(Note)
     assert "created_at" in note
     assert "needs_approval" not in note

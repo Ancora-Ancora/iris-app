@@ -9,7 +9,7 @@ import pytest
 import iris.structured_hello
 from iris.config import PROJECT_ROOT
 from iris.harness.gateway import ProviderError
-from iris.harness.output_parser import schema_instructions
+from iris.harness.output_parser import parse, schema_instructions
 from iris.schemas.domain import AgentResponse
 from iris.schemas.llm import LLMResponse, Usage
 from iris.structured_hello import _now, build_messages, main
@@ -64,6 +64,15 @@ def test_messages():
     assert messages[1] == {"role": "user", "content": "Che giorno è?"}
 
 
+@pytest.mark.parametrize(("day", "weekday"), [
+    (14, "Monday"), (15, "Tuesday"), (16, "Wednesday"), (17, "Thursday"),
+    (18, "Friday"), (19, "Saturday"), (20, "Sunday"),
+])
+def test_weekday(day, weekday):
+    system = build_messages(SOUL, "Ciao", NOW.replace(day=day))[0]["content"]
+    assert f"{weekday} 2026-12-{day}T22:00:00+01:00" in system
+
+
 def test_messages_sent_to_the_provider(fake_provider):
     fake_provider.responses = [reply(GOOD)]
     assert main(["Chiama", "Marta"]) == 0
@@ -98,7 +107,10 @@ def test_exhausted(fake_provider, capsys):
     assert captured.out == ""
     lines = captured.err.splitlines()
     assert len(lines) == 1
-    assert lines[0].startswith("iris: no valid AgentResponse after 2 attempts (tokens in=24 out=10): ")
+    last_error = parse(BAD, AgentResponse)[1]
+    assert lines[0] == (
+        f"iris: no valid AgentResponse after 2 attempts (tokens in=24 out=10): {last_error}"
+    )
 
 
 def test_refused_answer_names_the_finish_reason(fake_provider, capsys):
