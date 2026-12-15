@@ -93,6 +93,10 @@ def test_invalid_element_changes_nothing():
     with pytest.raises(ValueError):
         s.add_note("ok", [" "])
     with pytest.raises(ValueError):
+        s.add_note("ok", "work")
+    with pytest.raises(ValueError):
+        s.add_note("ok", None)
+    with pytest.raises(ValueError):
         s.add_reminder("r", datetime(2026, 3, 1))
     with pytest.raises(ValueError):
         s.add_contact("Fax Guy", "fax", "1")
@@ -100,6 +104,8 @@ def test_invalid_element_changes_nothing():
     n = s.add_note("ok", [])
     assert n.id == "note-3"
     assert n.created_at == datetime(2026, 1, 15, 9, 1, tzinfo=UTC)
+    assert s.add_reminder("r", datetime(2026, 3, 1, tzinfo=UTC)).id == "reminder-4"
+    assert s.add_contact("Zed", "phone", "1").id == "contact-4"
 
 
 def test_reminders_by_instant():

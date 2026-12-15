@@ -51,8 +51,8 @@ class Store:
     def add_note(self, content: str, tags: list[str]) -> Note:
         now = self._tick()
         note = Note(
-            id=f"note-{self._next['note']}", content=content, tags=list(tags), created_at=now
-        )
+            id=f"note-{self._next['note']}", content=content, tags=tags, created_at=now
+        ).model_copy(deep=True)
         self._next["note"] += 1
         self._clock = now
         self._notes.append(note)
