@@ -6,10 +6,16 @@ from iris.schemas.llm import LLMResponse, Usage
 
 
 class FakeProvider(LLMProvider):
-    def __init__(self, response: LLMResponse | None = None, error: Exception | None = None):
+    def __init__(
+        self,
+        response: LLMResponse | None = None,
+        error: Exception | None = None,
+        responses: list[LLMResponse] | None = None,
+    ):
         self.response = response or LLMResponse(
             content="Ciao", tool_calls=[], usage=Usage(12, 5), finish_reason="stop"
         )
+        self.responses = responses
         self.error = error
         self.calls: list[list[dict[str, str]]] = []
         self.tools_seen: list = []
@@ -20,4 +26,7 @@ class FakeProvider(LLMProvider):
         self.tools_seen.append(tools)
         if self.error is not None:
             raise self.error
+        if self.responses:
+            index = min(len(self.calls), len(self.responses)) - 1
+            return self.responses[index]
         return self.response

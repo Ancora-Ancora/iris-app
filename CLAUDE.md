@@ -30,7 +30,8 @@ an empty value counts as unset. See `README.md`.
   tools=None) -> LLMResponse` (`iris/harness/gateway.py`); `LLMResponse`, `ToolCall`, `Usage`
   (`iris/schemas/llm.py`); `load_system_prompt(identity_path: str) -> str`
   (`iris/harness/prompt_loader.py`); `iris/llm_hello.py`; `SOUL.md`; `Schema`, `Note`, `Reminder`, `Contact`, `AgentResponse`
-  (`iris/schemas/domain.py`) and `VALID` (`tests/examples.py`).
+  (`iris/schemas/domain.py`), `parse`, `parse_with_retry`, `OutputValidationError`
+  (`iris/harness/output_parser.py`) and `VALID` (`tests/examples.py`).
 - Callers (`iris/llm_hello.py`) never name a vendor; vendor code and translation stay in
   `iris/providers/`.
 - No credential in any versioned file; `.env` is git-ignored.
