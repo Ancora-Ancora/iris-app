@@ -27,7 +27,8 @@ def _unfence(text: str) -> str:
 
 
 def _one_line(text: str) -> str:
-    return " ".join(text.split())
+    printable = "".join(c if c.isprintable() else " " for c in text)
+    return " ".join(printable.split())
 
 
 def parse(raw: str, schema: type[Schema]) -> tuple[object | None, str | None]:

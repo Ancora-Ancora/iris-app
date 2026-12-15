@@ -49,6 +49,12 @@ def test_unknown_field():
     assert error and "\n" not in error
 
 
+def test_control_characters_stay_out_of_errors():
+    _, error = parse(_dump(**{"\x1b[31mx": 1}), AgentResponse)
+    assert error and error.isprintable()
+    assert "[31mx" in error and "Extra inputs" in error
+
+
 def test_nested_position():
     _, error = parse(_dump(actions=["ok", " "]), AgentResponse)
     assert "actions.1" in error
