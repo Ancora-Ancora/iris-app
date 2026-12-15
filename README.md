@@ -77,6 +77,12 @@ Structured output (`01-structured-output`): the correction loop demo needs no ke
 .venv/bin/python -m iris.demo_recupero esaurito   # every attempt fails: OutputValidationError
 ```
 
+Mock backend: the same operations give the same results, no key needed.
+
+```bash
+.venv/bin/python -m iris.mock_backend             # runs a fixed sequence twice; prints "Identical results: True"
+```
+
 The two fixture identities make the same question answered differently: A declares the marker
 `PERSONALE`, B declares `UFFICIO`. An unquoted question is joined with spaces. On a configuration
 or provider error the command prints one `iris: ...` line on stderr and exits 1. Without a key it
