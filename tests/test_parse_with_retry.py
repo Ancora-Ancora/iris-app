@@ -102,6 +102,20 @@ def test_invalid_limit(limit):
     assert provider.calls == []
 
 
+@pytest.mark.parametrize(
+    ("reason", "ending"),
+    [("length", ", finish=length"), ("content_filter", ", finish=content_filter"), ("stop", "")],
+)
+def test_error_names_the_last_finish_reason(reason, ending):
+    provider = FakeProvider(responses=[reply(BAD, "length"), reply(BAD, reason)])
+    with pytest.raises(OutputValidationError) as info:
+        parse_with_retry(provider, MESSAGES, AgentResponse)
+    assert str(info.value) == (
+        f"no valid AgentResponse after 2 attempts (tokens in=24 out=10{ending}): "
+        f"{info.value.last_error}"
+    )
+
+
 def test_history():
     provider = FakeProvider(
         responses=[reply(BAD, "stop", Usage(12, 5)), reply("Ciao", "length", Usage(20, 7))]
@@ -119,7 +133,8 @@ def test_history():
     assert error.usage == Usage(32, 12)
     assert error.last_error == error.attempts[-1].error
     assert str(error) == (
-        f"no valid AgentResponse after 2 attempts (tokens in=32 out=12): {error.last_error}"
+        f"no valid AgentResponse after 2 attempts (tokens in=32 out=12, finish=length): "
+        f"{error.last_error}"
     )
 
     provider = FakeProvider(responses=[reply(BAD)])

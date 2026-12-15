@@ -101,6 +101,15 @@ def test_exhausted(fake_provider, capsys):
     assert lines[0].startswith("iris: no valid AgentResponse after 2 attempts (tokens in=24 out=10): ")
 
 
+def test_refused_answer_names_the_finish_reason(fake_provider, capsys):
+    refused = LLMResponse(content=BAD, tool_calls=[], usage=Usage(12, 5), finish_reason="content_filter")
+    fake_provider.responses = [refused]
+    assert main(["Ciao"]) == 1
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 1
+    assert lines[0].startswith("iris: ") and "finish=content_filter)" in lines[0]
+
+
 def test_verbose(fake_provider, capsys):
     parser_logger = logging.getLogger("iris.harness.output_parser")
     handlers, level = list(parser_logger.handlers), parser_logger.level

@@ -76,9 +76,11 @@ class OutputValidationError(Exception):
         self.last_error = self.attempts[-1].error
         count = len(self.attempts)
         noun = "attempt" if count == 1 else "attempts"
+        finish = self.attempts[-1].finish_reason
+        reason = "" if finish == "stop" else f", finish={finish}"
         super().__init__(
             f"no valid {schema_name} after {count} {noun} "
-            f"(tokens in={self.usage.input_tokens} out={self.usage.output_tokens}): "
+            f"(tokens in={self.usage.input_tokens} out={self.usage.output_tokens}{reason}): "
             f"{self.last_error}"
         )
 
