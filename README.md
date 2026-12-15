@@ -69,6 +69,14 @@ applies) or pass `--model`: a model name of one vendor is not valid for the othe
 .venv/bin/python -m iris.llm_hello --identity tests/fixtures/identity_b.md "Chi sei?"
 ```
 
+Structured output (`01-structured-output`): the correction loop demo needs no key and no network.
+
+```bash
+.venv/bin/python -m iris.demo_recupero            # one bad answer, then a valid one
+.venv/bin/python -m iris.demo_recupero esempi     # 12 answers: which the parser accepts or refuses
+.venv/bin/python -m iris.demo_recupero esaurito   # every attempt fails: OutputValidationError
+```
+
 The two fixture identities make the same question answered differently: A declares the marker
 `PERSONALE`, B declares `UFFICIO`. An unquoted question is joined with spaces. On a configuration
 or provider error the command prints one `iris: ...` line on stderr and exits 1. Without a key it
