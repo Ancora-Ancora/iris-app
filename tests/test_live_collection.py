@@ -33,9 +33,9 @@ def test_live_tests_not_collected_by_default():
 def test_live_tests_collected_with_marker():
     result = _collect("-m", "live")
     assert result.returncode == 0, _output(result)
-    assert "test_ac1_answer" in result.stdout, _output(result)
-    assert "test_ac5_markers" in result.stdout, _output(result)
-    for name in ("test_ac1_answer", "test_ac5_markers"):
+    names = ("test_ac1_answer", "test_ac5_markers", "test_structured_answer", "test_forced_correction")
+    for name in names:
+        assert name in result.stdout, _output(result)
         for provider in ("openai", "anthropic"):
             assert f"{name}[{provider}]" in result.stdout, _output(result)
 

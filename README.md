@@ -126,6 +126,12 @@ are excluded by default, and run only on request:
 .venv/bin/python -m pytest -m live
 ```
 
+Two live tests cover the structured output (`spec-01`): `test_structured_answer` runs
+`python -m iris.structured_hello --verbose` on a real question and checks that stdout validates as
+an `AgentResponse`; `test_forced_correction` forces a non-conforming first answer, then checks that
+the real model corrects it on the retry (exactly one real call), printing model, tokens and finish
+reason for the run log.
+
 Every live run is recorded in `docs/live-runs.md`, failures included.
 
 ## Requirement map
@@ -143,13 +149,13 @@ Course spec: `spec-00_first_contact.md` (change `00-first-contact`).
 | `anthropic-provider` | Anthropic provider, per-provider settings, live runs per provider | `iris/providers/anthropic_provider.py`, `iris/config.py`, `tests/live/` | `tests/test_anthropic_provider.py`, `tests/test_config.py`, `tests/test_llm_hello.py`, `tests/test_live_collection.py` |
 
 Course spec: `spec-01_structured_output.md` (change `01-structured-output`). The acceptance
-criteria proven only against a real model are not listed here yet.
+criteria proven against a real model cite the live tests.
 
 | Id | Requirement | Code | Tests |
 |---|---|---|---|
 | R1 / AC6 | declared domain schemas (notes, reminders, contacts, the agent's answer); no mandatory field left unset | `iris/schemas/domain.py` | `tests/test_domain.py` (`test_valid_example_is_accepted`, `test_every_field_is_mandatory`, `test_null_is_refused`, `test_unknown_field_is_refused`) |
-| R2 / AC1, AC2 | model text converted to the declared form; a non-conforming text gives a descriptive error, never an unhandled exception | `iris/harness/output_parser.py` (`parse`, `schema_instructions`) | `tests/test_output_parser.py` (`test_conforming_output`, `test_malformed_text_returns_an_error`, `test_parse_never_raises`, `test_schema_instructions`) |
-| R3 / AC3 | retry with the error message in the context sent to the model | `iris/harness/output_parser.py` (`parse_with_retry`), `iris/structured_hello.py` | `tests/test_parse_with_retry.py` (`test_corrected_at_the_second_attempt`, `test_earlier_errors_stay_in_context`), `tests/test_structured_hello.py::test_corrected_answer`, `tests/test_demo_recupero.py::test_default` |
+| R2 / AC1, AC2 | model text converted to the declared form; a non-conforming text gives a descriptive error, never an unhandled exception | `iris/harness/output_parser.py` (`parse`, `schema_instructions`) | `tests/test_output_parser.py` (`test_conforming_output`, `test_malformed_text_returns_an_error`, `test_parse_never_raises`, `test_schema_instructions`); live: `tests/live/test_live.py::test_structured_answer` |
+| R3 / AC3 | retry with the error message in the context sent to the model | `iris/harness/output_parser.py` (`parse_with_retry`), `iris/structured_hello.py` | `tests/test_parse_with_retry.py` (`test_corrected_at_the_second_attempt`, `test_earlier_errors_stay_in_context`), `tests/test_structured_hello.py::test_corrected_answer`, `tests/test_demo_recupero.py::test_default`; live: `tests/live/test_live.py::test_forced_correction` |
 | R4 / AC4 | attempts limited and configurable; the failure propagates | `iris/harness/output_parser.py` (`OutputValidationError`), `iris/structured_hello.py` (`--max-attempts`) | `tests/test_parse_with_retry.py` (`test_limit`, `test_default_limit`, `test_invalid_limit`), `tests/test_structured_hello.py` (`test_max_attempts`, `test_invalid_max_attempts`, `test_exhausted`), `tests/test_demo_recupero.py::test_exhausted` |
 | R5 | local store of notes, reminders and contacts, starting from a known state | `iris/mock_backend/store.py`, `iris/mock_backend/seed.py` | `tests/test_store.py` (`test_initial_content`, `test_new_note`, `test_new_reminder`, `test_new_contact`) |
 | R6 / AC5 | same initial state and operations, same results | `iris/mock_backend/store.py`, `iris/mock_backend/__main__.py` | `tests/test_store.py` (`test_repeated_sequence`, `test_reset`), `tests/test_mock_backend_main.py::test_identical` |
