@@ -81,7 +81,7 @@ class Store:
         return reminder.model_copy(deep=True)
 
     def list_reminders(self) -> list[Reminder]:
-        ordered = sorted(self._reminders, key=lambda r: r.due_at)
+        ordered = sorted(self._reminders, key=lambda r: r.due_at - seed.CLOCK_START)
         return [r.model_copy(deep=True) for r in ordered]
 
     def complete_reminder(self, reminder_id: str) -> Reminder:

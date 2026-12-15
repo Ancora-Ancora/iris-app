@@ -1,4 +1,5 @@
 import json
+from zoneinfo import ZoneInfo
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -115,6 +116,15 @@ def test_reminders_by_instant():
     ids = [r.id for r in s.list_reminders()]
     assert ids.index(b.id) < ids.index(a.id)
     assert "reminder-3" in ids
+
+
+def test_reminders_by_instant_across_a_clock_change():
+    rome = ZoneInfo("Europe/Rome")
+    s = Store()
+    later = s.add_reminder("later", datetime(2026, 10, 25, 2, 15, tzinfo=rome, fold=1))
+    earlier = s.add_reminder("earlier", datetime(2026, 10, 25, 2, 30, tzinfo=rome, fold=0))
+    ids = [r.id for r in s.list_reminders() if r.id in (later.id, earlier.id)]
+    assert ids == [earlier.id, later.id]
 
 
 def test_ties_keep_insertion_order():
