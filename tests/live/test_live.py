@@ -103,11 +103,13 @@ def test_forced_correction(provider):
     wrapper = _FirstAnswerForced(create_provider(settings))
     identity = load_system_prompt(str(settings.identity_path))
     messages = build_messages(identity, "Ricordami di chiamare Marta domani alle 10", _now())
-    answer = parse_with_retry(wrapper, messages, AgentResponse, max_attempts=2)
-    for response in wrapper.real_responses:
-        print(
-            f"model={settings.model} tokens in={response.usage.input_tokens} "
-            f"out={response.usage.output_tokens} finish={response.finish_reason}"
-        )
+    try:
+        answer = parse_with_retry(wrapper, messages, AgentResponse, max_attempts=2)
+    finally:
+        for response in wrapper.real_responses:
+            print(
+                f"model={settings.model} tokens in={response.usage.input_tokens} "
+                f"out={response.usage.output_tokens} finish={response.finish_reason}"
+            )
     assert isinstance(answer, AgentResponse)
     assert len(wrapper.real_responses) == 1
