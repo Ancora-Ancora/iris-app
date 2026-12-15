@@ -65,6 +65,12 @@ def test_truncated_answer():
     assert "truncated" not in provider.calls[1][3]["content"]
 
 
+def test_filtered_answer_is_not_called_truncated():
+    provider = FakeProvider(responses=[reply(BAD, "content_filter"), reply(GOOD)])
+    parse_with_retry(provider, MESSAGES, AgentResponse)
+    assert "truncated" not in provider.calls[1][3]["content"]
+
+
 def test_truncated_but_valid_is_accepted():
     provider = FakeProvider(responses=[reply(GOOD, "length")])
     assert isinstance(parse_with_retry(provider, MESSAGES, AgentResponse), AgentResponse)

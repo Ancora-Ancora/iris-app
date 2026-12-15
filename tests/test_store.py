@@ -140,8 +140,18 @@ def test_search_notes():
     assert s.search_notes("zzz") == []
 
 
+def test_search_notes_by_content_only():
+    assert [n.id for n in Store().search_notes("DELIVERY")] == ["note-2"]
+
+
 def test_find_contacts():
     assert [c.id for c in Store().find_contacts("ross")] == ["contact-1"]
+
+
+def test_find_contacts_shared_name_fragment():
+    s = Store()
+    other = s.add_contact("Anna Rossi", "email", "anna@example.com")
+    assert [c.id for c in s.find_contacts("ROSS")] == [other.id, "contact-1"]
 
 
 def test_blank_search():
