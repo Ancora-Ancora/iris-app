@@ -9,7 +9,12 @@ from datetime import datetime
 
 from iris.config import ConfigError, load_settings
 from iris.harness.gateway import ProviderError, create_provider
-from iris.harness.output_parser import OutputValidationError, parse_with_retry, schema_instructions
+from iris.harness.output_parser import (
+    OutputValidationError,
+    one_line,
+    parse_with_retry,
+    schema_instructions,
+)
 from iris.harness.prompt_loader import load_system_prompt
 from iris.schemas.domain import AgentResponse
 
@@ -90,7 +95,7 @@ def main(argv: list[str] | None = None) -> int:
             max_attempts=args.max_attempts,
         )
     except (ConfigError, FileNotFoundError, ValueError, ProviderError, OutputValidationError) as error:
-        print(f"iris: {error}", file=sys.stderr)
+        print(f"iris: {one_line(str(error))}", file=sys.stderr)
         return 1
     finally:
         if handler is not None:

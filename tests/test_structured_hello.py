@@ -160,6 +160,12 @@ def test_errors_are_one_line(fake_provider, monkeypatch, capsys):
     _one_line_error(capsys)
 
 
+def test_multi_line_provider_error_is_one_line(fake_provider, capsys):
+    fake_provider.error = ProviderError("<html>\r\n<h1>502 Bad Gateway</h1>\n\x1b[31m</html>")
+    assert main(["Ciao"]) == 1
+    assert capsys.readouterr().err == "iris: <html> <h1>502 Bad Gateway</h1> [31m</html>\n"
+
+
 def test_references_no_vendor():
     tree = ast.parse(Path(iris.structured_hello.__file__).read_text(encoding="utf-8"))
     modules = []

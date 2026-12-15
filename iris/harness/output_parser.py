@@ -26,7 +26,8 @@ def _unfence(text: str) -> str:
     return match.group(1) if match else text
 
 
-def _one_line(text: str) -> str:
+def one_line(text: str) -> str:
+    """The text on one line, without control characters: safe to print as an error."""
     printable = "".join(c if c.isprintable() else " " for c in text)
     return " ".join(printable.split())
 
@@ -40,9 +41,9 @@ def parse(raw: str, schema: type[Schema]) -> tuple[object | None, str | None]:
         for item in exc.errors(include_input=False, include_url=False):
             where = ".".join(str(part) for part in item["loc"])
             problems.append(f"{where}: {item['msg']}" if where else item["msg"])
-        return None, _one_line("; ".join(problems))
+        return None, one_line("; ".join(problems))
     except Exception as exc:
-        return None, _one_line(f"{type(exc).__name__}: {exc}")
+        return None, one_line(f"{type(exc).__name__}: {exc}")
 
 
 def schema_instructions(schema: type[Schema]) -> str:
