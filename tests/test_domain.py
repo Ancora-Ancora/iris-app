@@ -94,6 +94,30 @@ def test_not_a_date(value):
     assert "due_at" in error_fields(Reminder, {**VALID[Reminder], "due_at": value})[0]
 
 
+@pytest.mark.parametrize("value", [
+    "2026-12-16x10:00:00+01:00",
+    "2026-12-16 10:00:00+01:00",
+    "2026-12-16T10:00:00+01:00:30",
+    "2026-12-16",
+])
+def test_not_iso_8601(value):
+    fields, exc = error_fields(Reminder, {**VALID[Reminder], "due_at": value})
+    assert "due_at" in fields
+    assert "not an ISO 8601 date and time" in str(exc)
+
+
+@pytest.mark.parametrize("value", [
+    "2026-12-16T10:00+01:00",
+    "2026-12-16T10:00:00.000+01:00",
+    "2026-12-16T09:00:00Z",
+    "20261216T100000+0100",
+    "2026-12-16T04:00:00-05:00",
+])
+def test_iso_8601_forms(value):
+    expected = datetime(2026, 12, 16, 9, 0, tzinfo=timezone.utc)
+    assert load(Reminder, {**VALID[Reminder], "due_at": value}).due_at == expected
+
+
 @pytest.mark.parametrize("cls", CLASSES)
 def test_unknown_field_is_refused(cls):
     assert "extra" in error_fields(cls, {**VALID[cls], "extra": 1})[0]

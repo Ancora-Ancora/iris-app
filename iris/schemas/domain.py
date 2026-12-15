@@ -1,5 +1,6 @@
 """Strict domain schemas: what the model's text must become before the program uses it."""
 
+import re
 from datetime import datetime
 from typing import Annotated, Literal
 
@@ -23,10 +24,17 @@ class Schema(BaseModel):
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
+# `fromisoformat` also takes any character in place of "T", and an offset with seconds. A missing
+# offset passes here: AwareDatetime reports it with its own message.
+_ISO_SHAPE = re.compile(r"[0-9W-]+T[0-9:.,]+(?:Z|[+-][0-9]{2}(?::?[0-9]{2})?)?")
+
+
 def _parse_iso(value: object, info: ValidationInfo) -> object:
     """Strict mode alone would also accept a numeric string as a timestamp."""
     if info.mode == "json" and isinstance(value, str):
         try:
+            if not _ISO_SHAPE.fullmatch(value):
+                raise ValueError
             return datetime.fromisoformat(value)
         except ValueError:
             raise ValueError("not an ISO 8601 date and time") from None
