@@ -1,9 +1,15 @@
 # iris-app
 
-IRIS is a personal and office agentic assistant, built one step at a time. At this step
-(`00-first-contact`) it does one thing: you ask one question on the command line, IRIS sends it
-to a language model through a provider-neutral gateway, with its identity (`SOUL.md`) as system
-prompt, and prints one answer.
+IRIS is a personal and office agentic assistant, built one step at a time. At the first step
+(`00-first-contact`) you ask one question on the command line, IRIS sends it to a language model
+through a provider-neutral gateway, with its identity (`SOUL.md`) as system prompt, and prints
+one answer.
+
+At this step (`01-structured-output`) IRIS can also answer with data other code can use: the
+model's text is validated against a declared schema (`AgentResponse`: a message, the actions it
+proposes and whether they need approval), and when it does not conform the model is told what was
+wrong and asked again, up to a limit. The `actions` are only proposals: nothing executes them.
+A deterministic mock backend (notes, reminders, contacts) is the store the next steps will act on.
 
 ## Setup
 
@@ -69,7 +75,30 @@ applies) or pass `--model`: a model name of one vendor is not valid for the othe
 .venv/bin/python -m iris.llm_hello --identity tests/fixtures/identity_b.md "Chi sei?"
 ```
 
-Structured output (`01-structured-output`): the correction loop demo needs no key and no network.
+The two fixture identities make the same question answered differently: A declares the marker
+`PERSONALE`, B declares `UFFICIO`. An unquoted question is joined with spaces. On a configuration
+or provider error the command prints one `iris: ...` line on stderr and exits 1. Without a key it
+fails before any network call.
+
+Structured answer (`01-structured-output`): like `llm_hello`, it needs a provider and its key.
+
+```bash
+.venv/bin/python -m iris.structured_hello "Ricordami di chiamare Marta domani alle 10"
+.venv/bin/python -m iris.structured_hello --verbose --max-attempts 3 "Ricordami di chiamare Marta"
+```
+
+It prints one JSON object on stdout and nothing else: `message`, `actions` (what IRIS proposes to
+do, never done by the command) and `needs_approval`. The system message holds the identity, the
+instructions for the answer's shape and the current local date and time with its UTC offset and
+weekday, so relative dates ("domani") can be resolved. If the answer does not conform, the model is
+asked again with the error, up to `--max-attempts` attempts in total (2 by default; a value below 1
+or not a number is a usage error, exit 2, and sends no request). `--model` and `--identity` work
+as for `llm_hello`; `--verbose` prints on stderr the provider, model and identity, then one line
+per attempt. When no valid answer comes within the limit, the command prints one `iris: no valid
+AgentResponse after N attempts (tokens ...): <last error>` line on stderr, nothing on stdout, and
+exits 1; other errors behave as for `llm_hello`.
+
+The correction loop demo needs no key and no network.
 
 ```bash
 .venv/bin/python -m iris.demo_recupero            # one bad answer, then a valid one
@@ -82,11 +111,6 @@ Mock backend: the same operations give the same results, no key needed.
 ```bash
 .venv/bin/python -m iris.mock_backend             # runs a fixed sequence twice; prints "Identical results: True"
 ```
-
-The two fixture identities make the same question answered differently: A declares the marker
-`PERSONALE`, B declares `UFFICIO`. An unquoted question is joined with spaces. On a configuration
-or provider error the command prints one `iris: ...` line on stderr and exits 1. Without a key it
-fails before any network call.
 
 ## Tests
 
@@ -117,3 +141,16 @@ Course spec: `spec-00_first_contact.md` (change `00-first-contact`).
 | R5 / AC5 | replacing the identity changes behaviour, same code (PERSONALE vs UFFICIO) | `tests/fixtures/identity_a.md`, `identity_b.md` | `tests/test_llm_hello.py::test_two_identities_two_prompts`, `::test_edited_identity_picked_up`, `::test_identity_override`; live: `tests/live/test_live.py::test_ac5_markers` |
 | R6 / AC6 | credentials and settings from configuration, none in the repo | `iris/config.py`, `.env.example`, `.gitignore` | `tests/test_config.py`, `tests/test_repository.py`, `tests/test_llm_hello.py::test_starts_from_env_file`, `::test_no_key_anywhere`, `tests/test_openai_provider.py::test_missing_key_fails_before_client` |
 | `anthropic-provider` | Anthropic provider, per-provider settings, live runs per provider | `iris/providers/anthropic_provider.py`, `iris/config.py`, `tests/live/` | `tests/test_anthropic_provider.py`, `tests/test_config.py`, `tests/test_llm_hello.py`, `tests/test_live_collection.py` |
+
+Course spec: `spec-01_structured_output.md` (change `01-structured-output`). The acceptance
+criteria proven only against a real model are not listed here yet.
+
+| Id | Requirement | Code | Tests |
+|---|---|---|---|
+| R1 / AC6 | declared domain schemas (notes, reminders, contacts, the agent's answer); no mandatory field left unset | `iris/schemas/domain.py` | `tests/test_domain.py` (`test_valid_example_is_accepted`, `test_every_field_is_mandatory`, `test_null_is_refused`, `test_unknown_field_is_refused`) |
+| R2 / AC1, AC2 | model text converted to the declared form; a non-conforming text gives a descriptive error, never an unhandled exception | `iris/harness/output_parser.py` (`parse`, `schema_instructions`) | `tests/test_output_parser.py` (`test_conforming_output`, `test_malformed_text_returns_an_error`, `test_parse_never_raises`, `test_schema_instructions`) |
+| R3 / AC3 | retry with the error message in the context sent to the model | `iris/harness/output_parser.py` (`parse_with_retry`), `iris/structured_hello.py` | `tests/test_parse_with_retry.py` (`test_corrected_at_the_second_attempt`, `test_earlier_errors_stay_in_context`), `tests/test_structured_hello.py::test_corrected_answer`, `tests/test_demo_recupero.py::test_default` |
+| R4 / AC4 | attempts limited and configurable; the failure propagates | `iris/harness/output_parser.py` (`OutputValidationError`), `iris/structured_hello.py` (`--max-attempts`) | `tests/test_parse_with_retry.py` (`test_limit`, `test_default_limit`, `test_invalid_limit`), `tests/test_structured_hello.py` (`test_max_attempts`, `test_invalid_max_attempts`, `test_exhausted`), `tests/test_demo_recupero.py::test_exhausted` |
+| R5 | local store of notes, reminders and contacts, starting from a known state | `iris/mock_backend/store.py`, `iris/mock_backend/seed.py` | `tests/test_store.py` (`test_initial_content`, `test_new_note`, `test_new_reminder`, `test_new_contact`) |
+| R6 / AC5 | same initial state and operations, same results | `iris/mock_backend/store.py`, `iris/mock_backend/__main__.py` | `tests/test_store.py` (`test_repeated_sequence`, `test_reset`), `tests/test_mock_backend_main.py::test_identical` |
+| structured command | `iris.structured_hello` prints the validated answer as JSON | `iris/structured_hello.py` | `tests/test_structured_hello.py` |

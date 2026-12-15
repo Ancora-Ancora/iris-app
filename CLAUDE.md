@@ -11,6 +11,9 @@ python3 -m venv .venv                  # where ensurepip is missing: uv venv --s
 .venv/bin/python -m pytest -q          # unit tests, no network
 .venv/bin/python -m pytest -m live     # live tests, real model: only on request
 .venv/bin/python -m iris.llm_hello "Chi sei?"    # run (needs OPENAI_API_KEY, or for IRIS_PROVIDER=anthropic ANTHROPIC_API_KEY / an `ant auth login` sign-in); --verbose, --model, --identity
+.venv/bin/python -m iris.structured_hello "Ricordami di chiamare Marta"   # validated JSON answer (same credentials); --verbose, --model, --identity, --max-attempts
+.venv/bin/python -m iris.demo_recupero  # correction loop demo, no key, no network; also: esempi, esaurito
+.venv/bin/python -m iris.mock_backend   # mock store determinism check, no key
 ```
 
 Configuration: `OPENAI_API_KEY` (or `ANTHROPIC_API_KEY`, or an `ant auth login` sign-in, for
@@ -33,6 +36,6 @@ an empty value counts as unset. See `README.md`.
   (`iris/schemas/domain.py`), `parse`, `parse_with_retry`, `OutputValidationError`
   (`iris/harness/output_parser.py`) and `VALID` (`tests/examples.py`), `Store`, `NotFoundError`
   (`iris/mock_backend/store.py`) and the seed (`iris/mock_backend/seed.py`).
-- Callers (`iris/llm_hello.py`) never name a vendor; vendor code and translation stay in
+- Callers (`iris/llm_hello.py`, `iris/structured_hello.py`) never name a vendor; vendor code and translation stay in
   `iris/providers/`.
 - No credential in any versioned file; `.env` is git-ignored.
