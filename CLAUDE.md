@@ -32,10 +32,13 @@ an empty value counts as unset. See `README.md`.
 - Fixed course contracts, never rename or change signatures: `LLMProvider.complete(messages,
   tools=None) -> LLMResponse` (`iris/harness/gateway.py`); `LLMResponse`, `ToolCall`, `Usage`
   (`iris/schemas/llm.py`); `load_system_prompt(identity_path: str) -> str`
-  (`iris/harness/prompt_loader.py`); `iris/llm_hello.py`; `SOUL.md`; `Schema`, `Note`, `Reminder`, `Contact`, `AgentResponse`
-  (`iris/schemas/domain.py`), `parse`, `parse_with_retry`, `OutputValidationError`
-  (`iris/harness/output_parser.py`) and `VALID` (`tests/examples.py`), `Store`, `NotFoundError`
+  (`iris/harness/prompt_loader.py`); `iris/llm_hello.py`; `SOUL.md`; `Note`, `Reminder`,
+  `Contact`, `AgentResponse` (`iris/schemas/domain.py`), `parse`, `parse_with_retry`,
+  `OutputValidationError` (`iris/harness/output_parser.py`), `Store`
   (`iris/mock_backend/store.py`) and the seed (`iris/mock_backend/seed.py`).
+- Our own names, not fixed by the course but relied on by later steps: `Schema`
+  (`iris/schemas/domain.py`), `VALID` (`tests/examples.py`) and `NotFoundError`
+  (`iris/mock_backend/store.py`).
 - Callers (`iris/llm_hello.py`, `iris/structured_hello.py`) never name a vendor; vendor code and translation stay in
   `iris/providers/`.
 - No credential in any versioned file; `.env` is git-ignored.
