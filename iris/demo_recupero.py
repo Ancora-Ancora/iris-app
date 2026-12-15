@@ -20,7 +20,7 @@ from iris.schemas.domain import AgentResponse, Contact, Reminder
 from iris.schemas.llm import LLMResponse, Usage
 
 _VALID = (
-    '{"message": "Done: I will remind you tomorrow at 9.", '
+    '{"message": "I can remind you tomorrow at 9.", '
     '"actions": ["Create a reminder for tomorrow at 9"], "needs_approval": false}'
 )
 _VALID_CONTACT = '{"id": "c1", "name": "Anna", "channel": "email", "address": "anna@example.com"}'
@@ -35,6 +35,8 @@ class _ScriptedProvider(LLMProvider):
 
     def complete(self, messages, tools=None):
         self._count += 1
+        if len(messages) > 2:
+            print(f"  correction sent: {messages[-1]['content']}")
         roles = ", ".join(m["role"] for m in messages)
         print(f"request {self._count}: {len(messages)} messages ({roles})")
         text = self._answers[min(self._count, len(self._answers)) - 1]
@@ -44,17 +46,17 @@ class _ScriptedProvider(LLMProvider):
 
 EXAMPLES: tuple[tuple[str, str, type], ...] = (
     ("prose", "Sure, I will remind you tomorrow.", AgentResponse),
-    ("truncated JSON", '{"message": "Done", "actions": ["Create a rem', AgentResponse),
+    ("truncated JSON", '{"message": "I can do that", "actions": ["Create a rem', AgentResponse),
     ("sentence before the JSON", "Here is the answer: " + _VALID, AgentResponse),
-    ("missing field", '{"message": "Done", "actions": []}', AgentResponse),
+    ("missing field", '{"message": "I can do that", "actions": []}', AgentResponse),
     (
         "unknown field",
-        '{"message": "Done", "actions": [], "needs_approval": false, "mood": "happy"}',
+        '{"message": "I can do that", "actions": [], "needs_approval": false, "mood": "happy"}',
         AgentResponse,
     ),
     (
         "wrong type",
-        '{"message": "Done", "actions": "none", "needs_approval": false}',
+        '{"message": "I can do that", "actions": "none", "needs_approval": false}',
         AgentResponse,
     ),
     (
@@ -91,8 +93,6 @@ def _messages() -> list[dict[str, str]]:
 
 def _demo_default() -> None:
     provider = _ScriptedProvider(["Sure, I will remind you tomorrow at 9.", _VALID])
-    _, error = parse("Sure, I will remind you tomorrow at 9.", AgentResponse)
-    print(f"first answer is refused with: {error}")
     result = parse_with_retry(provider, _messages(), AgentResponse)
     print(result.model_dump_json())
 

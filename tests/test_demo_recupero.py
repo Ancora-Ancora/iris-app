@@ -1,5 +1,3 @@
-import json
-
 import pytest
 
 from iris.demo_recupero import EXAMPLES, main
@@ -12,10 +10,12 @@ def test_default(capsys):
     out = capsys.readouterr().out
     assert "request 1: 2 messages (system, user)" in out
     assert "request 2: 4 messages (system, user, assistant, user)" in out
-    assert "first answer is refused with:" in out
+    first = out.index("request 1:")
+    error = out.index("Your previous answer is not valid:")
+    assert first < error < out.index("request 2:")
+    assert "Done" not in out
     last = out.strip().splitlines()[-1]
     AgentResponse.model_validate_json(last)
-    assert json.loads(last)
 
 
 def test_examples(capsys):
@@ -24,6 +24,7 @@ def test_examples(capsys):
     accepted = [label for label, (_, error) in results if error is None]
     assert accepted == ["valid JSON", "JSON in a code block"]
     assert sum(1 for _, (_, error) in results if error is not None) == 10
+    assert all("Done" not in raw for _, raw, _ in EXAMPLES)
     assert main(["esempi"]) == 0
     out = capsys.readouterr().out
     for label, _, _ in EXAMPLES:
