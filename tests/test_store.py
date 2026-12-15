@@ -189,3 +189,12 @@ def test_stores_are_separate():
     a, b = Store(), Store()
     a.add_note("n", [])
     assert len(b.list_notes()) == 2
+
+
+def test_clock_moves_only_for_notes():
+    s = Store()
+    s.add_reminder("r", datetime(2026, 3, 1, tzinfo=UTC))
+    s.add_contact("Zed", "phone", "1")
+    n = s.add_note("n", [])
+    assert n.id == "note-3"
+    assert n.created_at == datetime(2026, 1, 15, 9, 1, tzinfo=UTC)

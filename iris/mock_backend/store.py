@@ -1,7 +1,7 @@
 """In-memory mock store for notes, reminders and contacts.
 
 The data is fictitious (see `seed.py`) and the clock is not the real one: it starts at
-`seed.CLOCK_START` and moves one minute for every element created. The store never reads the
+`seed.CLOCK_START` and moves one minute for every note added. The store never reads the
 real time, files, network or environment, so the same calls always give the same results.
 Methods map one to one onto the tools of a later lesson.
 """
@@ -77,7 +77,6 @@ class Store:
             id=f"reminder-{self._next['reminder']}", text=text, due_at=due_at, done=False
         )
         self._next["reminder"] += 1
-        self._clock = self._tick()
         self._reminders.append(reminder)
         return reminder.model_copy(deep=True)
 
@@ -102,7 +101,6 @@ class Store:
             id=f"contact-{self._next['contact']}", name=name, channel=channel, address=address
         )
         self._next["contact"] += 1
-        self._clock = self._tick()
         self._contacts.append(contact)
         return contact.model_copy(deep=True)
 
