@@ -101,6 +101,8 @@ def _demo_examples() -> None:
     for label, raw, schema in EXAMPLES:
         _, error = parse(raw, schema)
         print(f"{label}: accepted" if error is None else f"{label}: refused: {error}")
+        for line in raw.splitlines():
+            print(f"  {line}")
 
 
 def _demo_exhausted() -> None:

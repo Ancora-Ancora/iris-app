@@ -37,6 +37,15 @@ def test_examples(capsys):
             assert f"{label}: refused: {error}" in lines
 
 
+def test_examples_show_raw_text(capsys):
+    assert main(["esempi"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    for label, raw, _ in EXAMPLES:
+        shown = ["  " + line for line in raw.splitlines()]
+        start = next(i for i, line in enumerate(lines) if line.startswith(f"{label}: "))
+        assert lines[start + 1 : start + 1 + len(shown)] == shown, label
+
+
 def test_exhausted(capsys):
     assert main(["esaurito"]) == 0
     out = capsys.readouterr().out
