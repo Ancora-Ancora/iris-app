@@ -22,9 +22,9 @@ uv venv --seed .venv
 ```
 
 As an alternative to the editable install, `pip install -r requirements.txt` installs the
-dependencies (`openai`, `anthropic`, `pytest`).
+dependencies (`openai`, `anthropic`, `pydantic`, `pytest`).
 
-Runtime dependencies: `openai`, `anthropic`. Dev dependency: `pytest`. Nothing else.
+Runtime dependencies: `openai`, `anthropic`, `pydantic`. Dev dependency: `pytest`. Nothing else.
 
 ## Configuration
 

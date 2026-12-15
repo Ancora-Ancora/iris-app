@@ -24,12 +24,13 @@ an empty value counts as unset. See `README.md`.
 - Tests never hit the network. Use `tests/fakes.py` (`FakeProvider`) or an injected fake client.
 - Live runs only on request. Record every run in `docs/live-runs.md`, failures included; never
   retry a failed run until it passes (a new attempt is a new row).
-- Dependencies are limited to `openai` and `anthropic` (runtime; `anthropic` per ADR-0003 in the
-  orchestrator) and `pytest` (dev). No dotenv, pydantic or agent framework.
+- Dependencies are limited to `openai`, `anthropic` (ADR-0003) and `pydantic` v2 (ADR-0004: domain
+  schemas and output validation), all runtime, and `pytest` (dev). No dotenv or agent framework.
 - Fixed course contracts, never rename or change signatures: `LLMProvider.complete(messages,
   tools=None) -> LLMResponse` (`iris/harness/gateway.py`); `LLMResponse`, `ToolCall`, `Usage`
   (`iris/schemas/llm.py`); `load_system_prompt(identity_path: str) -> str`
-  (`iris/harness/prompt_loader.py`); `iris/llm_hello.py`; `SOUL.md`.
+  (`iris/harness/prompt_loader.py`); `iris/llm_hello.py`; `SOUL.md`; `Schema`, `Note`, `Reminder`, `Contact`, `AgentResponse`
+  (`iris/schemas/domain.py`) and `VALID` (`tests/examples.py`).
 - Callers (`iris/llm_hello.py`) never name a vendor; vendor code and translation stay in
   `iris/providers/`.
 - No credential in any versioned file; `.env` is git-ignored.
