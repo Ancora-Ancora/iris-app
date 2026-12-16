@@ -6,7 +6,7 @@ Everything written here (code, comments, docs, commits) is in English.
 ## Commands
 
 ```bash
-python3 -m venv .venv                  # where ensurepip is missing: uv venv --seed .venv
+python3 -m venv .venv                  # where ensurepip is missing or python3 is 3.14 (3.14.4 crashes at random on the dev host): uv venv --seed --python 3.13 .venv
 .venv/bin/pip install -e '.[dev]'
 .venv/bin/python -m pytest -q          # unit tests, no network
 .venv/bin/python -m pytest -m live     # live tests, real model: only on request

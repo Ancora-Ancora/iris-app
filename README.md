@@ -20,12 +20,15 @@ python3 -m venv .venv
 .venv/bin/pip install -e '.[dev]'
 ```
 
-Where `ensurepip` is missing (as on some Debian/Ubuntu hosts), create the environment with uv
-instead of the first command:
+Where `ensurepip` is missing (as on some Debian/Ubuntu hosts) or `python3` is 3.14, create the
+environment with uv instead of the first command:
 
 ```bash
-uv venv --seed .venv
+uv venv --seed --python 3.13 .venv
 ```
+
+On our development host Python 3.14.4 crashes at random (segmentation fault in the garbage
+collector, with or without IRIS code); the same suite on 3.13 does not.
 
 As an alternative to the editable install, `pip install -r requirements.txt` installs the
 dependencies (`openai`, `anthropic`, `pydantic`, `pytest`).
