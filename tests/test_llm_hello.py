@@ -100,6 +100,14 @@ def test_provider_failure_is_one_line(fake_provider, capsys):
     assert "Traceback" not in captured.err
 
 
+def test_multi_line_provider_error_is_one_line(fake_provider, capsys):
+    fake_provider.error = ProviderError("<html>\r\n<h1>502 Bad Gateway</h1>\n\x1b[31m</html>")
+    assert main(["Ciao"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "iris: <html> <h1>502 Bad Gateway</h1> [31m</html>\n"
+
+
 def test_missing_identity_makes_no_call(fake_provider, capsys):
     assert main(["--identity", "missing.md", "Chi sei?"]) == 1
     assert "missing.md" in capsys.readouterr().err

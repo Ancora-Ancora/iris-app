@@ -7,6 +7,7 @@ import sys
 
 from iris.config import ConfigError, load_settings
 from iris.harness.gateway import ProviderError, create_provider
+from iris.harness.output_parser import one_line
 from iris.harness.prompt_loader import load_system_prompt
 
 
@@ -34,7 +35,7 @@ def main(argv: list[str] | None = None) -> int:
             [{"role": "system", "content": prompt}, {"role": "user", "content": question}]
         )
     except (ConfigError, FileNotFoundError, ValueError, ProviderError) as error:
-        print(f"iris: {error}", file=sys.stderr)
+        print(f"iris: {one_line(str(error))}", file=sys.stderr)
         return 1
     print(response.content)
     if args.verbose:
