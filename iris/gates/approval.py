@@ -7,7 +7,7 @@ from collections.abc import Callable
 
 try:
     import termios
-except ImportError:  # no terminal control on this platform
+except ImportError:  # e.g. Windows: no terminal control, so nothing typed early is discarded
     termios = None  # type: ignore[assignment]
 
 from iris.schemas.llm import ToolCall
@@ -30,14 +30,23 @@ def _is_terminal(stream: object) -> bool:
         return False
 
 
-def _discard_pending_input(stdin: object) -> None:
-    """Drop what was typed before the question: the person has not seen it yet."""
+def _discard_pending_input(stdin: object) -> bool:
+    """Drop what was typed before the question: the person has not seen it yet.
+
+    False when the terminal refuses: then early input could answer the question, so deny.
+    A stream without a file descriptor has nothing to drop.
+    """
     if termios is None:
-        return
+        return True
     try:
-        termios.tcflush(stdin.fileno(), termios.TCIFLUSH)  # type: ignore[attr-defined]
+        fd = stdin.fileno()  # type: ignore[attr-defined]
     except (AttributeError, OSError, ValueError):
-        pass
+        return True
+    try:
+        termios.tcflush(fd, termios.TCIFLUSH)
+    except (termios.error, OSError, ValueError):
+        return False
+    return True
 
 
 def ask_on_terminal(description: str) -> bool:
@@ -54,7 +63,8 @@ def ask_on_terminal(description: str) -> bool:
             pass
         return False
     try:
-        _discard_pending_input(stdin)
+        if not _discard_pending_input(stdin):
+            return False
         print(description, file=sys.stderr)
         print(_PROMPT, end="", file=sys.stderr, flush=True)
         line = stdin.readline()

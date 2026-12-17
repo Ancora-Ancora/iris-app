@@ -126,15 +126,21 @@ def test_terminal_denies_anything_else_after_one_read(monkeypatch, err, line):
 
 
 def test_terminal_denies_end_of_input(monkeypatch, err):
-    assert ask_with(monkeypatch, FakeStdin(""), err=err) is False
+    stdin = FakeStdin("")
+    assert ask_with(monkeypatch, stdin, err=err) is False
+    assert stdin.reads == 1
 
 
 def test_terminal_denies_an_interruption(monkeypatch, err):
-    assert ask_with(monkeypatch, FakeStdin(error=KeyboardInterrupt())) is False
+    stdin = FakeStdin(error=KeyboardInterrupt())
+    assert ask_with(monkeypatch, stdin, err=err) is False
+    assert stdin.reads == 1
 
 
 def test_terminal_denies_a_read_error(monkeypatch, err):
-    assert ask_with(monkeypatch, FakeStdin(error=OSError("gone"))) is False
+    stdin = FakeStdin(error=OSError("gone"))
+    assert ask_with(monkeypatch, stdin, err=err) is False
+    assert stdin.reads == 1
 
 
 def test_question_goes_to_standard_error_only(monkeypatch, capsys, err):
@@ -192,8 +198,23 @@ def test_standard_error_not_a_terminal_denies_without_reading(monkeypatch, capsy
     assert "approval needs a terminal" in capsys.readouterr().err
 
 
+def test_denies_when_pending_input_cannot_be_discarded(monkeypatch, err):
+    termios = pytest.importorskip("termios")
+
+    def refuse(fd, queue):
+        raise termios.error(5, "Input/output error")
+
+    monkeypatch.setattr(termios, "tcflush", refuse)
+    stdin = FakeStdin("y\n")
+    stdin.fileno = lambda: 0
+    assert ask_with(monkeypatch, stdin, err=err) is False
+    assert stdin.reads == 0
+
+
 def test_line_without_newline_denies(monkeypatch, err):
-    assert ask_with(monkeypatch, FakeStdin("y"), err=err) is False
+    stdin = FakeStdin("y")
+    assert ask_with(monkeypatch, stdin, err=err) is False
+    assert stdin.reads == 1
 
 
 class InterruptedErr(TtyErr):
