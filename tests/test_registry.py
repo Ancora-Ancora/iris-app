@@ -86,6 +86,21 @@ def test_invalid_arguments_do_not_run(registry, recorder, arguments, expected):
     assert registry.check(call(arguments)) == result
 
 
+@pytest.mark.parametrize(
+    ("arguments", "position"),
+    [
+        ("", "line 1 column 0"),
+        ('{"text": }', "line 1 column 10"),
+        ('{"text": "a",\n "tags": oops}', "line 2 column 10"),
+        ('{"text": NaN}', "line 1 column 10"),
+    ],
+)
+def test_bad_json_names_its_position(registry, arguments, position):
+    error = registry.execute(call(arguments)).error
+    assert "not valid JSON" in error and position in error
+    assert "oops" not in error
+
+
 def test_error_does_not_repeat_the_received_value(registry):
     result = registry.execute(call('{"text": "a", "channel": "fax"}'))
     assert "fax" not in result.error

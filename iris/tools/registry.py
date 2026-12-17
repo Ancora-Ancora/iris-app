@@ -7,6 +7,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError, ValidationError as SchemaValidationError
 from pydantic import ValidationError
+from pydantic_core import from_json
 
 from iris.harness.problems import describe, duplicate_keys, validation_problems
 from iris.schemas.llm import ToolCall
@@ -83,6 +84,15 @@ def _decode(raw: str) -> Any:
     return json.loads(raw, parse_constant=_refuse_constant)
 
 
+def _json_problem(raw: str) -> str:
+    """Why the text is not JSON and where, in the words `parse` uses; never the text itself."""
+    try:
+        from_json(raw.encode("utf-8", "replace"), allow_inf_nan=False)
+    except ValueError as exc:
+        return f"arguments are not valid JSON: {exc}"
+    return "arguments are not valid JSON"
+
+
 def _arguments_problems(raw: str, validator: Draft202012Validator) -> list[str]:
     """Why the raw arguments are refused, in order: duplicates, schema, text."""
     try:
@@ -90,7 +100,7 @@ def _arguments_problems(raw: str, validator: Draft202012Validator) -> list[str]:
     except RecursionError:
         return ["arguments are nested too deeply"]
     except ValueError:
-        return ["arguments are not valid JSON"]
+        return [_json_problem(raw)]
     if not isinstance(decoded, dict):
         return ["arguments must be a JSON object"]
     problems = [f"duplicate key: {key}" for key in duplicate_keys(raw)]
