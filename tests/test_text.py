@@ -31,3 +31,9 @@ def test_blank(text):
 
 def test_invisible_is_checked_before_blank():
     assert text_problem("\u202e") == "holds the invisible character U+202E"
+
+
+@pytest.mark.parametrize("text", ["\u200b", "\ufeff", "\u2060", "\x00", " \u200b\x00 "])
+def test_refused_characters_alone_are_blank(text):
+    assert is_blank(text)
+    assert text_problem(text) == f"holds the invisible character {invisible(text)}"

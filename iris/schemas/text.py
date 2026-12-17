@@ -34,9 +34,9 @@ def visible_only(text: str) -> str:
 
 
 def is_blank(text: str) -> bool:
-    """True if nothing in the text can be seen."""
+    """True if nothing in the text can be seen; refused characters are not seen either."""
     return all(
-        char.isspace() or char in _KEPT_FORMATS or char in _BLANK_EXTRA or _is_selector(char)
+        char.isspace() or _refused(char) or char in _KEPT_FORMATS or char in _BLANK_EXTRA or _is_selector(char)
         for char in text
     )
 

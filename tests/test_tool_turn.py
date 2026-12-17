@@ -280,3 +280,12 @@ def test_ninth_call_of_a_truncated_answer_names_the_incomplete_request():
     result = run_turn(provider, USER, registry, gate)
     expected = "not handled: the request was incomplete (finish reason length)"
     assert {o.result.error for o in result.outcomes} == {expected}
+
+
+@pytest.mark.parametrize("blank", ["\u200b", "\ufeff", "\u2060", "\x00"])
+def test_second_answer_of_refused_characters_gives_the_fallback(blank):
+    c = call(1, "set_reminder", REMINDER)
+    store, registry, ask, provider, gate = setup([reply("", [c]), reply(blank)])
+    result = run_turn(provider, USER, registry, gate)
+    assert result.answer.startswith("The model gave no answer text.")
+    assert "set_reminder: done" in result.answer
