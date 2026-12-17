@@ -144,6 +144,20 @@ The correction loop demo needs no key and no network.
 .venv/bin/python -m iris.demo_recupero esaurito   # every attempt fails: OutputValidationError
 ```
 
+The tools demo needs no key and no network: a scripted model asks for one call, and the Turn
+runs for real on a new mock store. It prints the tools offered at each request, the roles of the
+messages, each `tool` message's content, the answer and `messages sent: <n>`. Except for `chiedi`,
+the answer to the approval question is simulated and shown (`simulated answer: n` or `y`).
+
+```bash
+.venv/bin/python -m iris.demo_strumenti             # a message to Marta: denied, 0 messages sent
+.venv/bin/python -m iris.demo_strumenti approva     # the same message, approved: 1 message sent
+.venv/bin/python -m iris.demo_strumenti lettura     # a search: read-only, nobody is asked
+.venv/bin/python -m iris.demo_strumenti errore      # a reminder due "domani": the tool's error
+.venv/bin/python -m iris.demo_strumenti segnaposto  # recall, the placeholder: []
+.venv/bin/python -m iris.demo_strumenti chiedi      # you are really asked on the terminal (s/y)
+```
+
 Mock backend: the same operations give the same results, no key needed.
 
 ```bash
@@ -217,3 +231,4 @@ Course spec: `spec-02_tools_approval.md` (change `02-tools-approval`).
 | AC5 | an error while running a tool returns to the model as an outcome and does not stop the Turn | `iris/harness/tool_turn.py`, `iris/tools/registry.py` | `tests/test_tool_turn.py::test_raising_tool_goes_to_the_model`, `tests/test_registry.py::test_failing_function` |
 | AC6 | `recall` is registered, can be called and returns an empty result: a declared placeholder | `iris/tools/recall.py` | `tests/test_tools.py::test_recall_returns_nothing_even_when_a_note_matches` |
 | tools command | `iris.tools_hello` runs one Turn and shows the effects | `iris/tools_hello.py`, `iris/harness/now.py` | `tests/test_tools_hello.py` |
+| tools demo | `iris.demo_strumenti` shows a Turn with a scripted model: denied, approved, read-only, error, placeholder, asked | `iris/demo_strumenti.py` | `tests/test_demo_strumenti.py` |
