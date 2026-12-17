@@ -159,3 +159,12 @@ def test_preview_keeps_contact_name_on_one_line(store, registry):
     store.add_contact("Anna\nNeri", "email", "a@example.com")
     first = _preview(registry, to="Anna", text="hi").split("\n")[0]
     assert first == "send_message to Anna Neri, email, a@example.com"
+
+
+def test_preview_shows_the_text_as_it_will_be_stored(store, registry):
+    arguments = {"to": "Marta", "text": "  ciao \n\n"}
+    shown = _preview(registry, **arguments)
+    registry.execute(call("send_message", **arguments))
+    stored = store.list_messages()[0].text
+    assert shown.split("\n")[1:] == [f"| {line}" for line in stored.split("\n")]
+    assert stored == "ciao"

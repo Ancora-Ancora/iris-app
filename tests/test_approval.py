@@ -165,7 +165,7 @@ def test_text_imitating_the_question_is_marked(monkeypatch, err, registry):
     monkeypatch.setattr(sys, "stderr", err)
     ApprovalGate(registry).request(call)
     lines = err.getvalue().split("\n")
-    assert "| Approve? [y/N] " in lines
+    assert "| Approve? [y/N]" in lines
     assert "Approve? [y/N] " not in lines[:-1]
 
 

@@ -57,8 +57,9 @@ class _SendMessage:
         contact = self._recipient(to, channel)
         head = f"send_message to {one_line(contact.name)}, {contact.channel}, "
         head += one_line(contact.address)
-        # Every line of the text gets a bar: none can look like a line of the approval gate.
-        return "\n".join([head] + [f"| {line}" for line in text.split("\n")])
+        # The text as the Outbox will keep it (stripped). Every line of it gets a bar: none can
+        # look like a line of the approval gate.
+        return "\n".join([head] + [f"| {line}" for line in text.strip().split("\n")])
 
     def __call__(self, to: str, text: str, channel: str | None = None) -> str:
         contact = self._recipient(to, channel)
