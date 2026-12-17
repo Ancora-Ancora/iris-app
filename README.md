@@ -19,6 +19,13 @@ a person has seen what it would really do and said yes; a denial, a failure or a
 comes back to the model as an outcome, never as a crash. Nothing is delivered or kept: effects
 are simulated.
 
+Tool arguments and the texts they carry follow three rules. Invisible characters (zero-width,
+bidirectional and other control characters) are refused, and a text with no visible character
+counts as blank: `iris/schemas/text.py`. A repeated key in the arguments is an error, and at most
+10 problems of 200 characters are reported, never repeating the received value:
+`iris/harness/problems.py`. At most 8 calls of one answer are handled; the others get an error
+outcome.
+
 ## Setup
 
 Python 3.12 or newer.
@@ -230,10 +237,10 @@ Course spec: `spec-02_tools_approval.md` (change `02-tools-approval`).
 | R5 | a critical call needs explicit human confirmation; without it nothing runs | `iris/gates/approval.py`, `iris/harness/tool_turn.py` | `tests/test_approval.py` (`test_request_passes_the_preview_and_returns_the_answer`, `test_terminal_approves_explicit_yes`, `test_terminal_denies_anything_else_after_one_read`, `test_no_terminal_denies_without_reading`), `tests/test_tools_hello.py::test_deny_without_asking` |
 | R6 | on a denial the agent goes on and reports the real outcome | `iris/harness/tool_turn.py` | `tests/test_tool_turn.py` (`test_denied_message`, `test_reminder_then_denied_message`), `tests/test_tools_hello.py::test_message_denied` |
 | R7 | the outcome of every run, successful or failed, returns to the model in one uniform form | `iris/harness/tool_turn.py`, `iris/tools/registry.py` | `tests/test_tool_turn.py` (`test_raising_tool_goes_to_the_model`, `test_outcome_status_values`), `tests/test_registry.py` (`test_failing_function`, `test_tool_error_keeps_problems`) |
-| AC1 | a request that needs a tool gets a call with valid arguments | `iris/harness/tool_turn.py`, `iris/tools_hello.py` | `tests/test_tool_turn.py::test_one_reminder_two_requests`, `tests/test_tools_hello.py::test_reminder_asked_for` |
+| AC1 | a request that needs a tool gets a call with valid arguments | `iris/harness/tool_turn.py`, `iris/tools_hello.py` | `tests/test_tool_turn.py::test_one_reminder_two_requests`, `tests/test_tools_hello.py::test_reminder_asked_for`; live: `tests/live/test_live.py::test_tool_asked_for` (not yet run) |
 | AC2 | each registered tool has a risk level coherent with its effect | `iris/tools/` | `tests/test_tools.py` (`test_order_and_risks`, `test_only_declared_part_of_the_store_changes`) |
 | AC3 | a critical tool never runs without explicit approval | `iris/harness/tool_turn.py`, `iris/gates/approval.py` | `tests/test_tool_turn.py` (`test_denied_message`, `test_ambiguous_recipient_is_not_asked`, `test_only_the_turn_executes_tools`), `tests/test_approval.py::test_request_denies_without_asking_when_the_preview_fails` |
-| AC4 | after a denial the agent completes the Turn saying the action was not done | `iris/harness/tool_turn.py` | `tests/test_tool_turn.py::test_denied_message`, `tests/test_tools_hello.py::test_message_denied` |
+| AC4 | after a denial the agent completes the Turn saying the action was not done | `iris/harness/tool_turn.py` | `tests/test_tool_turn.py::test_denied_message`, `tests/test_tools_hello.py::test_message_denied`; live: `tests/live/test_live.py::test_denied_message` (not yet run) |
 | AC5 | an error while running a tool returns to the model as an outcome and does not stop the Turn | `iris/harness/tool_turn.py`, `iris/tools/registry.py` | `tests/test_tool_turn.py::test_raising_tool_goes_to_the_model`, `tests/test_registry.py::test_failing_function` |
 | AC6 | `recall` is registered, can be called and returns an empty result: a declared placeholder | `iris/tools/recall.py` | `tests/test_tools.py::test_recall_returns_nothing_even_when_a_note_matches` |
 | tools command | `iris.tools_hello` runs one Turn and shows the effects | `iris/tools_hello.py`, `iris/harness/now.py` | `tests/test_tools_hello.py` |

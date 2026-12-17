@@ -48,6 +48,11 @@ an empty value counts as unset. See `README.md`.
   (`iris/schemas/domain.py`), `VALID` (`tests/examples.py`) and `NotFoundError`
   (`iris/mock_backend/store.py`); `ToolRegistry.check`, `.preview`, `.risk`
   (`iris/tools/registry.py`), `run_turn` and `TurnResult` (`iris/harness/tool_turn.py`).
+- Text rules, kept in one place each: invisible characters are refused and a text with no visible
+  character is blank (`iris/schemas/text.py`); a duplicate key in tool arguments is an error, and an
+  error text has at most 10 problems of 200 characters, never repeating the received value
+  (`iris/harness/problems.py`); a Turn handles at most 8 calls (`MAX_CALLS`,
+  `iris/harness/tool_turn.py`).
 - Only `run_turn` calls `registry.execute`: the order of its checks keeps a critical call from
   running without approval. A critical tool must have a `preview` (what it would really do),
   which is what the person sees; the registry refuses to register one without.

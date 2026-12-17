@@ -3,7 +3,7 @@
 The data is fictitious (see `seed.py`) and the clock is not the real one: it starts at
 `seed.CLOCK_START` and moves one minute for every note added. The store never reads the
 real time, files, network or environment, so the same calls always give the same results.
-Methods map one to one onto the tools of a later lesson.
+Its methods are what the tools of `iris/tools/` read and write.
 """
 
 from datetime import datetime, timedelta
