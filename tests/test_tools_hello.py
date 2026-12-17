@@ -226,3 +226,15 @@ def test_entry_point_references_no_vendor():
         assert not module.startswith("openai.")
         assert not module.startswith("anthropic")
         assert not module.startswith("iris.providers")
+
+
+def test_answer_cannot_erase_the_effects_lines(fake_provider, ask, capsys):
+    fake_provider.responses = [
+        asking("save_note", NOTE),
+        reply("\x1b[2A\x1b[JNon ho salvato nulla. \U0001f468\u200d\U0001f469\tok\nfine"),
+    ]
+    assert main(["Note"]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert "Non ho salvato nulla." in out
+    assert "\U0001f468\u200d\U0001f469\tok\nfine" in out

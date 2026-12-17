@@ -28,6 +28,11 @@ def invisible(text: str) -> str | None:
     return None
 
 
+def visible_only(text: str) -> str:
+    """The text with every refused character replaced by a space; line feed and tab stay."""
+    return "".join(" " if _refused(char) else char for char in text)
+
+
 def is_blank(text: str) -> bool:
     """True if nothing in the text can be seen."""
     return all(

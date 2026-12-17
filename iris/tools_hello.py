@@ -15,6 +15,7 @@ from iris.harness.problems import one_line
 from iris.harness.prompt_loader import load_system_prompt
 from iris.harness.tool_turn import run_turn
 from iris.mock_backend.store import Store
+from iris.schemas.text import visible_only
 from iris.tools import build_registry
 
 _TURN_LOGGER = "iris.harness.tool_turn"
@@ -110,7 +111,7 @@ def main(argv: list[str] | None = None) -> int:
     except (ConfigError, FileNotFoundError, ValueError, ProviderError) as error:
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
         return 1
-    print(result.answer)
+    print(visible_only(result.answer))
     return 0
 
 
