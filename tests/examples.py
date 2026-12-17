@@ -1,6 +1,6 @@
 """One JSON-ready valid example per domain schema, shared by the tests."""
 
-from iris.schemas.domain import AgentResponse, Contact, Note, Reminder, Schema
+from iris.schemas.domain import AgentResponse, Contact, Message, Note, Reminder, Schema
 
 VALID: dict[type[Schema], dict] = {
     Note: {
@@ -20,6 +20,13 @@ VALID: dict[type[Schema], dict] = {
         "name": "Marta",
         "channel": "telegram",
         "address": "@marta",
+    },
+    Message: {
+        "id": "message-1",
+        "name": "Marta",
+        "channel": "telegram",
+        "address": "@marta",
+        "text": "Arrivo alle 8",
     },
     AgentResponse: {
         "message": "Va bene, è fatta così",

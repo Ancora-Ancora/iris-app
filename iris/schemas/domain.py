@@ -94,6 +94,14 @@ class Contact(Schema):
     address: Text
 
 
+class Message(Schema):
+    id: Text
+    name: Text
+    channel: Literal["email", "telegram", "phone"]
+    address: Text
+    text: Text
+
+
 class AgentResponse(Schema):
     message: Text = Field(description="what to say to the person")
     actions: list[Text] = Field(

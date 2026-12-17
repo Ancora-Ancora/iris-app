@@ -1,4 +1,4 @@
-"""In-memory mock store for notes, reminders and contacts.
+"""In-memory mock store for notes, reminders, contacts and the Outbox.
 
 The data is fictitious (see `seed.py`) and the clock is not the real one: it starts at
 `seed.CLOCK_START` and moves one minute for every note added. The store never reads the
@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 
 from iris.mock_backend import seed
-from iris.schemas.domain import Contact, Note, Reminder
+from iris.schemas.domain import Contact, Message, Note, Reminder
 
 
 class NotFoundError(LookupError):
@@ -18,7 +18,7 @@ class NotFoundError(LookupError):
 
 
 def _next_number(items: list) -> int:
-    return max(int(i.id.rsplit("-", 1)[1]) for i in items) + 1
+    return max((int(i.id.rsplit("-", 1)[1]) for i in items), default=0) + 1
 
 
 def _check_query(query: str) -> str:
@@ -36,10 +36,12 @@ class Store:
         self._notes = [n.model_copy(deep=True) for n in seed.NOTES]
         self._reminders = [r.model_copy(deep=True) for r in seed.REMINDERS]
         self._contacts = [c.model_copy(deep=True) for c in seed.CONTACTS]
+        self._messages: list[Message] = []
         self._next = {
             "note": _next_number(self._notes),
             "reminder": _next_number(self._reminders),
             "contact": _next_number(self._contacts),
+            "message": 1,
         }
         self._clock = seed.CLOCK_START
 
@@ -112,6 +114,26 @@ class Store:
         q = _check_query(name)
         return [c for c in self.list_contacts() if q in c.name.casefold()]
 
+    # outbox: messages are only recorded, never delivered
+
+    def add_message(self, contact_id: str, text: str) -> Message:
+        for c in self._contacts:
+            if c.id == contact_id:
+                message = Message(
+                    id=f"message-{self._next['message']}",
+                    name=c.name,
+                    channel=c.channel,
+                    address=c.address,
+                    text=text,
+                )
+                self._next["message"] += 1
+                self._messages.append(message)
+                return message.model_copy(deep=True)
+        raise NotFoundError(f"no contact with id {contact_id!r}")
+
+    def list_messages(self) -> list[Message]:
+        return [m.model_copy(deep=True) for m in self._messages]
+
     # whole state
 
     def snapshot(self) -> dict:
@@ -119,4 +141,5 @@ class Store:
             "notes": [n.model_dump(mode="json") for n in self.list_notes()],
             "reminders": [r.model_dump(mode="json") for r in self.list_reminders()],
             "contacts": [c.model_dump(mode="json") for c in self.list_contacts()],
+            "messages": [m.model_dump(mode="json") for m in self.list_messages()],
         }

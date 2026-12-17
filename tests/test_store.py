@@ -215,7 +215,7 @@ def test_snapshot():
     assert Store().snapshot() == Store().snapshot()
     snap = Store().snapshot()
     assert json.loads(json.dumps(snap)) == snap
-    assert set(snap) == {"notes", "reminders", "contacts"}
+    assert set(snap) == {"notes", "reminders", "contacts", "messages"}
 
 
 def test_stores_are_separate():
@@ -231,3 +231,57 @@ def test_clock_moves_only_for_notes():
     n = s.add_note("n", [])
     assert n.id == "note-3"
     assert n.created_at == datetime(2026, 1, 15, 9, 1, tzinfo=UTC)
+
+
+def test_outbox_starts_empty():
+    s = Store()
+    assert s.list_messages() == []
+    assert s.snapshot()["messages"] == []
+
+
+def test_add_message():
+    s = Store()
+    m = s.add_message("contact-1", "Arrivo alle 8")
+    assert (m.id, m.name, m.channel, m.address, m.text) == (
+        "message-1", "Marta Rossi", "telegram", "@marta_rossi", "Arrivo alle 8"
+    )
+    second = s.add_message("contact-1", "Ciao")
+    assert [x.id for x in s.list_messages()] == ["message-1", "message-2"]
+    assert s.list_messages()[1] == second
+    assert s.snapshot()["messages"] == [x.model_dump(mode="json") for x in s.list_messages()]
+
+
+def test_outbox_reset():
+    s = Store()
+    s.add_message("contact-1", "a")
+    s.reset()
+    assert s.list_messages() == []
+    assert s.snapshot() == Store().snapshot()
+    assert s.add_message("contact-1", "b").id == "message-1"
+
+
+def test_invalid_message_changes_nothing():
+    s = Store()
+    before = s.snapshot()
+    with pytest.raises(NotFoundError, match="contact-99"):
+        s.add_message("contact-99", "hi")
+    with pytest.raises(ValueError):
+        s.add_message("contact-1", "  ")
+    assert s.snapshot() == before
+    assert s.add_message("contact-1", "ok").id == "message-1"
+
+
+def test_message_lists_are_copies():
+    s = Store()
+    added = s.add_message("contact-1", "hi")
+    assert added is not s.list_messages()[0]
+    assert s.list_messages()[0] is not s.list_messages()[0]
+    s.list_messages().clear()
+    s.snapshot()["messages"].clear()
+    assert len(s.list_messages()) == 1
+
+
+def test_message_does_not_advance_the_clock():
+    s = Store()
+    s.add_message("contact-1", "hi")
+    assert s.add_note("n", []).created_at == datetime(2026, 1, 15, 9, 1, tzinfo=UTC)
