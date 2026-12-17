@@ -50,10 +50,10 @@ class FakeClient:
 MESSAGES = [{"role": "system", "content": "S"}, {"role": "user", "content": "Q"}]
 
 
-def complete(response=None, messages=MESSAGES, settings=None):
+def complete(response=None, messages=MESSAGES, settings=None, tools=None):
     client = FakeClient(response or make_response())
     provider = AnthropicProvider(settings or make_settings(), client=client)
-    return provider.complete(messages), client
+    return provider.complete(messages, tools), client
 
 
 def test_system_messages_become_the_system_prompt():
@@ -177,6 +177,114 @@ def test_other_type_error_propagates():
     )
     with pytest.raises(TypeError):
         provider.complete(MESSAGES)
+
+
+TOOLS = [
+    {"name": "save_note", "description": "Save a note", "parameters": {"type": "object"}},
+    {"name": "recall", "description": "Recall", "parameters": {"type": "object"}},
+]
+CALLS = [ToolCall("c1", "save_note", '{"content": "x"}'), ToolCall("c2", "recall", "{}")]
+CONVERSATION = [
+    {"role": "system", "content": "S"},
+    {"role": "user", "content": "Q"},
+    {"role": "assistant", "content": "One moment", "tool_calls": CALLS},
+    {"role": "tool", "tool_call_id": "c1", "content": "ok"},
+    {"role": "tool", "tool_call_id": "c2", "content": "[]"},
+]
+
+
+def test_tools_offered():
+    _, client = complete(tools=TOOLS)
+    assert client.calls[0]["tools"] == [
+        {"name": t["name"], "description": t["description"], "input_schema": t["parameters"]}
+        for t in TOOLS
+    ]
+    assert "tool_choice" not in client.calls[0]
+
+
+def test_only_name_description_and_parameters_reach_the_vendor():
+    tool = {**TOOLS[0], "risk": "side_effect", "strict": True}
+    _, client = complete(tools=[tool])
+    assert set(client.calls[0]["tools"][0]) == {"name", "description", "input_schema"}
+
+
+@pytest.mark.parametrize("tools", [None, []])
+def test_no_tools_and_no_calls_sends_neither_tools_nor_choice(tools):
+    _, client = complete(tools=tools)
+    assert "tools" not in client.calls[0]
+    assert "tool_choice" not in client.calls[0]
+
+
+def test_calls_and_outcomes_in_the_messages():
+    _, client = complete(messages=CONVERSATION)
+    assert client.calls[0]["messages"] == [
+        {"role": "user", "content": "Q"},
+        {"role": "assistant", "content": [
+            {"type": "text", "text": "One moment"},
+            {"type": "tool_use", "id": "c1", "name": "save_note", "input": {"content": "x"}},
+            {"type": "tool_use", "id": "c2", "name": "recall", "input": {}}]},
+        {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "c1", "content": "ok"},
+            {"type": "tool_result", "tool_use_id": "c2", "content": "[]"}]},
+    ]
+
+
+def test_second_request_declares_only_the_called_names():
+    _, client = complete(messages=CONVERSATION)
+    request = client.calls[0]
+    assert [t["name"] for t in request["tools"]] == ["save_note", "recall"]
+    assert all(t["input_schema"] == {"type": "object"} for t in request["tools"])
+    assert request["tool_choice"] == {"type": "none"}
+
+
+def test_a_name_called_twice_is_declared_once():
+    messages = [
+        {"role": "user", "content": "Q"},
+        {"role": "assistant", "content": "", "tool_calls": [
+            ToolCall("c1", "recall", "{}"), ToolCall("c2", "recall", "{}")]},
+        {"role": "tool", "tool_call_id": "c1", "content": "a"},
+        {"role": "tool", "tool_call_id": "c2", "content": "b"},
+    ]
+    _, client = complete(messages=messages)
+    assert [t["name"] for t in client.calls[0]["tools"]] == ["recall"]
+
+
+@pytest.mark.parametrize("text", ["", "  "])
+def test_blank_assistant_text_with_calls_gives_no_text_block(text):
+    messages = [
+        {"role": "user", "content": "Q"},
+        {"role": "assistant", "content": text, "tool_calls": CALLS[:1]},
+    ]
+    _, client = complete(messages=messages)
+    blocks = client.calls[0]["messages"][1]["content"]
+    assert [b["type"] for b in blocks] == ["tool_use"]
+
+
+@pytest.mark.parametrize("arguments", ["{", "[1]", ""])
+def test_arguments_that_are_not_an_object_become_empty_input(arguments):
+    messages = [
+        {"role": "user", "content": "Q"},
+        {"role": "assistant", "content": "", "tool_calls": [ToolCall("c1", "recall", arguments)]},
+    ]
+    _, client = complete(messages=messages)
+    assert client.calls[0]["messages"][1]["content"][0]["input"] == {}
+
+
+def test_offered_tools_win_over_the_rebuilt_ones():
+    _, client = complete(messages=CONVERSATION, tools=TOOLS)
+    request = client.calls[0]
+    assert request["tools"] == [
+        {"name": t["name"], "description": t["description"], "input_schema": t["parameters"]}
+        for t in TOOLS
+    ]
+    assert "tool_choice" not in request
+
+
+def test_truncated_tool_use_answer_keeps_the_call():
+    content = [SimpleNamespace(type="tool_use", id="c9", name="recall", input={"a": 1})]
+    result, _ = complete(make_response(content=content, stop_reason="max_tokens"))
+    assert result.finish_reason == "length"
+    assert result.tool_calls == [ToolCall("c9", "recall", '{"a": 1}')]
 
 
 @pytest.fixture

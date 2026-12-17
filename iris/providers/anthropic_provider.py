@@ -33,19 +33,27 @@ class AnthropicProvider(LLMProvider):
         self._client = client
 
     def complete(
-        self, messages: list[dict[str, str]], tools: list[dict] | None = None
+        self, messages: list[dict[str, Any]], tools: list[dict] | None = None
     ) -> LLMResponse:
-        # `tools` is accepted for the contract and ignored in this step.
         system = [m["content"] for m in messages if m["role"] == "system"]
         request: dict[str, Any] = {
             "model": self._settings.model,
             "max_tokens": MAX_TOKENS,
-            "messages": [
-                {"role": m["role"], "content": m["content"]}
-                for m in messages
-                if m["role"] != "system"
-            ],
+            "messages": _vendor_messages(messages),
         }
+        if tools:
+            request["tools"] = [
+                {"name": t["name"], "description": t["description"],
+                 "input_schema": t["parameters"]}
+                for t in tools
+            ]
+        else:
+            called = _called_names(messages)
+            if called:
+                # Claude rejects tool_use blocks without declared tools; declare the
+                # minimum and switch them off.
+                request["tools"] = [{"name": n, "input_schema": {"type": "object"}} for n in called]
+                request["tool_choice"] = {"type": "none"}
         if system:
             request["system"] = "\n\n".join(system)
         try:
@@ -61,6 +69,51 @@ class AnthropicProvider(LLMProvider):
                 "`ant auth login`"
             ) from None
         return _normalize(response)
+
+
+def _called_names(messages: list[dict[str, Any]]) -> list[str]:
+    names = (c.name for m in messages for c in m.get("tool_calls") or [])
+    return list(dict.fromkeys(names))
+
+
+def _tool_input(arguments: str) -> dict:
+    try:
+        value = json.loads(arguments)
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _vendor_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for m in messages:
+        role = m["role"]
+        if role == "system":
+            continue
+        if role == "tool":
+            block = {"type": "tool_result", "tool_use_id": m["tool_call_id"],
+                     "content": m["content"]}
+            previous = out[-1] if out else None
+            if previous and previous["role"] == "user" and previous.get("_results"):
+                previous["content"].append(block)
+            else:
+                out.append({"role": "user", "content": [block], "_results": True})
+            continue
+        calls = m.get("tool_calls") or []
+        if not calls:
+            out.append({"role": role, "content": m["content"]})
+            continue
+        blocks: list[dict[str, Any]] = []
+        if m["content"].strip():
+            blocks.append({"type": "text", "text": m["content"]})
+        blocks.extend(
+            {"type": "tool_use", "id": c.id, "name": c.name, "input": _tool_input(c.arguments)}
+            for c in calls
+        )
+        out.append({"role": role, "content": blocks})
+    for m in out:
+        m.pop("_results", None)
+    return out
 
 
 def _normalize(response: Any) -> LLMResponse:
