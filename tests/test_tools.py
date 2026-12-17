@@ -63,7 +63,8 @@ def test_only_declared_part_of_the_store_changes(store, registry, name):
     assert {k for k in before if before[k] != after[k]} == CHANGED[name]
 
 
-def test_recall_returns_nothing_even_when_a_note_matches(registry):
+def test_recall_returns_nothing_even_when_a_note_matches(store, registry):
+    assert any("Marta" in note.content for note in store.list_notes())
     result = registry.execute(call("recall", query="Marta"))
     assert (result.content, result.error) == ("[]", None)
 
@@ -135,7 +136,7 @@ def test_unknown_recipient_and_channel(store, registry):
     unknown = registry.execute(call("send_message", to="Paolo", text="hi"))
     assert "Paolo" in unknown.error
     phone = registry.execute(call("send_message", to="Marta", text="hi", channel="phone"))
-    assert phone.error
+    assert phone.error == "no contact matches 'Marta' on phone"
     assert registry.check(call("send_message", to="Paolo", text="hi")).error == unknown.error
     assert store.snapshot() == before
 

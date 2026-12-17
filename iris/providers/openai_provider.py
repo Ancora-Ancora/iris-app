@@ -28,7 +28,16 @@ class OpenAIProvider(LLMProvider):
             "store": False,
         }
         if tools:
-            request["tools"] = [{"type": "function", "strict": False, **t} for t in tools]
+            request["tools"] = [
+                {
+                    "type": "function",
+                    "strict": False,
+                    "name": t["name"],
+                    "description": t["description"],
+                    "parameters": t["parameters"],
+                }
+                for t in tools
+            ]
         if system:
             request["instructions"] = "\n\n".join(system)
         try:

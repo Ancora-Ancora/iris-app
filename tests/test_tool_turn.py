@@ -138,6 +138,12 @@ def test_reminder_then_denied_message():
     assert len(store.list_reminders()) == before + 1 and store.list_messages() == []
     assert [o.status for o in result.outcomes] == ["done", "denied"]
     assert [o.call.id for o in result.outcomes] == ["c1", "c2"]
+    tool_messages = [m for m in provider.calls[1] if m["role"] == "tool"]
+    assert [m["tool_call_id"] for m in tool_messages] == ["c1", "c2"]
+    assert tool_messages[0]["content"].startswith("{")
+    assert tool_messages[1]["content"] == (
+        "DENIED: the person did not approve; the action was NOT performed"
+    )
 
 
 def test_nine_reminders():
@@ -161,6 +167,9 @@ def test_incomplete_answer_runs_nothing(reason):
     assert ask.asked == [] and len(provider.calls) == 2
     expected = f"not handled: the request was incomplete (finish reason {reason})"
     assert [o.result.error for o in result.outcomes] == [expected, expected]
+    tool_messages = [m for m in provider.calls[1] if m["role"] == "tool"]
+    assert [m["tool_call_id"] for m in tool_messages] == ["c1", "c2"]
+    assert [m["content"] for m in tool_messages] == [f"ERROR: {expected}"] * 2
 
 
 def test_second_answer_with_calls_runs_nothing():
@@ -201,12 +210,17 @@ def test_provider_failure_after_tools_propagates():
 
 
 def test_log_lines(caplog):
-    calls = [call(1, "set_reminder", REMINDER), call(2, "send_message", MESSAGE)]
-    store, registry, ask, provider, gate = setup([reply("", calls), reply("x")], False)
+    calls = [call(n, "send_message", MESSAGE) for n in (1, 2)]
+    calls.insert(0, call(3, "set_reminder", REMINDER))
+    store, registry, ask, provider, gate = setup([reply("", calls), reply("x")], True, False)
     with caplog.at_level(logging.INFO, logger="iris.harness.tool_turn"):
         run_turn(provider, USER, registry, gate)
     messages = [r.getMessage() for r in caplog.records if r.name == "iris.harness.tool_turn"]
-    assert messages == ["call 1/2: set_reminder done", "call 2/2: send_message denied"]
+    assert messages == [
+        "call 1/3: set_reminder done",
+        "call 2/3: send_message done",
+        "call 3/3: send_message denied",
+    ]
     assert not any("Marta" in m or "Arrivo" in m for m in messages)
 
 

@@ -31,7 +31,7 @@ def test_soul_states_current_limits():
 def test_soul_holds_with_and_without_tools():
     for phrase in (
         "only through the tools offered in this conversation",
-        "say so",
+        "say so if you are asked to act",
         "denied",
         "failed",
         "ask for it",

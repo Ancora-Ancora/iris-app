@@ -133,6 +133,12 @@ def test_tools_offered():
     assert client.calls[0]["tools"] == [{"type": "function", "strict": False, **t} for t in TOOLS]
 
 
+def test_only_name_description_and_parameters_are_sent():
+    offered = [{**TOOLS[0], "risk": "critical"}]
+    _, client = complete(tools=offered)
+    assert client.calls[0]["tools"] == [{"type": "function", "strict": False, **TOOLS[0]}]
+
+
 @pytest.mark.parametrize("tools", [None, []])
 def test_no_tools_offered(tools):
     _, client = complete(tools=tools)

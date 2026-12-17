@@ -1,7 +1,6 @@
 """send_message: the critical tool; it records a message in the Outbox, never delivers it."""
 
 import json
-from collections.abc import Callable
 
 from iris.harness.problems import one_line
 from iris.mock_backend.store import Store

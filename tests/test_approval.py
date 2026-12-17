@@ -209,6 +209,7 @@ def test_denies_when_pending_input_cannot_be_discarded(monkeypatch, err):
     stdin.fileno = lambda: 0
     assert ask_with(monkeypatch, stdin, err=err) is False
     assert stdin.reads == 0
+    assert "could not be discarded" in err.getvalue()
 
 
 def test_line_without_newline_denies(monkeypatch, err):

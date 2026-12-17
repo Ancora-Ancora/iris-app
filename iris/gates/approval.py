@@ -64,6 +64,7 @@ def ask_on_terminal(description: str) -> bool:
         return False
     try:
         if not _discard_pending_input(stdin):
+            print("typed input could not be discarded: the call is denied", file=sys.stderr)
             return False
         print(description, file=sys.stderr)
         print(_PROMPT, end="", file=sys.stderr, flush=True)
