@@ -31,9 +31,9 @@ On our development host Python 3.14.4 crashes at random (segmentation fault in t
 collector, with or without IRIS code); the same suite on 3.13 does not.
 
 As an alternative to the editable install, `pip install -r requirements.txt` installs the
-dependencies (`openai`, `anthropic`, `pydantic`, `pytest`).
+dependencies (`openai`, `anthropic`, `pydantic`, `jsonschema`, `pytest`).
 
-Runtime dependencies: `openai`, `anthropic`, `pydantic`. Dev dependency: `pytest`. Nothing else.
+Runtime dependencies: `openai`, `anthropic`, `pydantic`, `jsonschema`. Dev dependency: `pytest`. Nothing else.
 
 ## Configuration
 
