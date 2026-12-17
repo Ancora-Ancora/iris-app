@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import pytest
 from pydantic import ValidationError
 
-from iris.schemas.domain import AgentResponse, Contact, Note, Reminder, parse_instant
+from iris.schemas.domain import AgentResponse, Contact, Message, Note, Reminder, parse_instant
 from tests.examples import VALID
 
 CLASSES = list(VALID)
@@ -47,6 +47,7 @@ def test_null_is_refused(cls, field):
 BLANK = [
     (Note, "content"), (Reminder, "text"), (Contact, "name"), (Contact, "address"),
     (AgentResponse, "message"), (Note, "id"), (Reminder, "id"), (Contact, "id"),
+    (Message, "id"), (Message, "name"), (Message, "address"), (Message, "text"),
 ]
 
 
@@ -138,13 +139,17 @@ def test_values_are_frozen(cls):
         setattr(value, next(iter(VALID[cls])), "x")
 
 
+@pytest.mark.parametrize("blank", ["\u200d", "\u3164"])
 @pytest.mark.parametrize("cls,field", BLANK)
-def test_joiner_only_text_is_refused(cls, field):
-    assert field in error_fields(cls, {**VALID[cls], field: "\u200d"})[0]
+def test_text_that_shows_nothing_is_refused(cls, field, blank):
+    assert field in error_fields(cls, {**VALID[cls], field: blank})[0]
 
 
 @pytest.mark.parametrize("cls,field", BLANK)
-@pytest.mark.parametrize("bad,code", [("a\u202eb", "U+202E"), ("\x1ca", "U+001C")])
+@pytest.mark.parametrize("bad,code", [
+    ("a\u200bb", "U+200B"), ("a\x00b", "U+0000"), ("\x1ca", "U+001C"),
+    ("a\u202eb", "U+202E"), ("a\u2028b", "U+2028"),
+])
 def test_invisible_character_is_refused_with_its_code(cls, field, bad, code):
     fields, exc = error_fields(cls, {**VALID[cls], field: bad})
     assert field in fields and code in str(exc)

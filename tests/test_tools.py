@@ -72,7 +72,10 @@ def test_recall_returns_nothing_even_when_a_note_matches(store, registry):
 def test_search_web(registry):
     found = json.loads(registry.execute(call("search_web", query="risotto")).content)
     assert found["simulated"] is True
-    assert len(found["results"]) == 1 and "Risotto" in found["results"][0]["title"]
+    (page,) = found["results"]
+    assert "Risotto" in page["title"]
+    assert page["url"] == "https://example.com/ricette/risotto"
+    assert page["text"].startswith("Toast the rice")
     none = json.loads(registry.execute(call("search_web", query="zzzz")).content)
     assert none["results"] == []
 
@@ -169,3 +172,10 @@ def test_preview_shows_the_text_as_it_will_be_stored(store, registry):
     stored = store.list_messages()[0].text
     assert shown.split("\n")[1:] == [f"| {line}" for line in stored.split("\n")]
     assert stored == "ciao"
+
+
+def test_repeated_recipient_sends_nothing(store, registry):
+    raw = '{"to": "Marta", "to": "Luca", "text": "hi"}'
+    result = registry.execute(ToolCall("c1", "send_message", raw))
+    assert result.error == "duplicate key: to"
+    assert store.list_messages() == []

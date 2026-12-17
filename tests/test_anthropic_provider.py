@@ -131,6 +131,19 @@ def test_tool_use_blocks_become_tool_calls():
     assert result.finish_reason == "tool_calls"
 
 
+def test_two_tool_use_blocks_stay_in_order():
+    content = [
+        SimpleNamespace(type="tool_use", id="tu_1", name="save_note", input={"content": "x"}),
+        SimpleNamespace(type="tool_use", id="tu_2", name="recall", input={"query": "y"}),
+    ]
+    result, _ = complete(make_response(content=content, stop_reason="tool_use"))
+    assert result.tool_calls == [
+        ToolCall("tu_1", "save_note", '{"content": "x"}'),
+        ToolCall("tu_2", "recall", '{"query": "y"}'),
+    ]
+    assert result.finish_reason == "tool_calls"
+
+
 def test_truncated_tool_call_maps_to_length():
     content = [SimpleNamespace(type="tool_use", id="tu_1", name="lookup", input={})]
     result, _ = complete(make_response(content=content, stop_reason="max_tokens"))

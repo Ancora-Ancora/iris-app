@@ -170,7 +170,8 @@ def test_blank_assistant_text_with_calls_gives_no_text_item(text):
 
 def _two_calls(**overrides):
     items = [
-        SimpleNamespace(type="function_call", call_id="c1", name="save_note", arguments="{}"),
+        SimpleNamespace(type="function_call", call_id="c1", name="save_note",
+                        arguments='{"content": "x"}'),
         SimpleNamespace(type="function_call", call_id="c2", name="recall", arguments="{}"),
     ]
     return make_response(output=items, **overrides)
@@ -178,7 +179,7 @@ def _two_calls(**overrides):
 
 def test_two_function_calls_in_order():
     result, _ = complete(_two_calls())
-    assert [c.id for c in result.tool_calls] == ["c1", "c2"]
+    assert result.tool_calls == CALLS
     assert result.finish_reason == "tool_calls"
 
 

@@ -39,6 +39,11 @@ def test_soul_holds_with_and_without_tools():
         assert phrase in SOUL
 
 
+def test_soul_reports_a_denied_or_failed_action_as_not_done():
+    text = " ".join(SOUL.split())
+    assert "When an action was denied or failed, say that it did not happen." in text
+
+
 def test_soul_does_not_deny_tools_or_actions():
     lowered = SOUL.lower()
     for phrase in ("you have no tools", "you take no actions", "you only answer"):

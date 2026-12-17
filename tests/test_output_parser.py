@@ -168,3 +168,10 @@ def test_duplicate_key_in_a_nested_object_is_refused():
     value, error = parse(raw, AgentResponse)
     assert value is None
     assert "duplicate key: k" in error
+
+
+def test_ten_problems_are_all_named():
+    _, error = parse(_dump(actions=list(range(10))), AgentResponse)
+    for index in range(10):
+        assert f"actions.{index}: " in error
+    assert "more problem" not in error

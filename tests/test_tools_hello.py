@@ -234,7 +234,18 @@ def test_answer_cannot_erase_the_effects_lines(fake_provider, ask, capsys):
         reply("\x1b[2A\x1b[JNon ho salvato nulla. \U0001f468\u200d\U0001f469\tok\nfine"),
     ]
     assert main(["Note"]) == 0
-    out = capsys.readouterr().out
-    assert "\x1b" not in out
-    assert "Non ho salvato nulla." in out
-    assert "\U0001f468\u200d\U0001f469\tok\nfine" in out
+    captured = capsys.readouterr()
+    assert captured.out == (
+        " [2A [JNon ho salvato nulla. \U0001f468\u200d\U0001f469\tok\nfine\n"
+    )
+    assert captured.err == EFFECTS + "  note note-3: Buy milk\n"
+
+
+def test_model_and_identity_options(fake_provider, ask, tmp_path, monkeypatch):
+    monkeypatch.setenv("IRIS_MODEL", "model-of-the-environment")
+    identity = tmp_path / "other.md"
+    identity.write_text("You are ANOTHER.", encoding="utf-8")
+    fake_provider.responses = [reply("ok")]
+    assert main(["--model", "chosen-model", "--identity", str(identity), "Hi"]) == 0
+    assert fake_provider.settings.model == "chosen-model"
+    assert fake_provider.calls[0][0]["content"].startswith("You are ANOTHER.")

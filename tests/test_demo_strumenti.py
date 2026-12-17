@@ -24,7 +24,7 @@ def test_default_denied(capsys):
 
 def test_approve(capsys):
     out = run(capsys, ["approva"])
-    assert "Marta Rossi" in out
+    assert "send_message to Marta Rossi, telegram, @marta_rossi\n| " in out
     assert "simulated answer: y" in out
     assert "messages sent: 1" in out
 

@@ -1,17 +1,20 @@
 import ast
+import io
 import logging
 import pathlib
+import sys
 
 import pytest
 
-from iris.gates.approval import ApprovalGate
+from iris.gates.approval import ApprovalGate, ask_on_terminal
 from iris.harness.gateway import ProviderError
 from iris.harness.tool_turn import DENIED, MAX_CALLS, Outcome, TurnResult, run_turn
 from iris.mock_backend.store import Store
 from iris.schemas.llm import LLMResponse, ToolCall, Usage
 from iris.schemas.tools import RiskLevel, ToolSpec
-from iris.tools import build_registry
+from iris.tools import build_registry, recall, save_note, search_web, send_message, set_reminder
 from tests.fakes import FakeProvider
+from tests.test_approval import FakeStdin, TtyErr
 
 REMINDER = '{"text": "Call Anna", "due_at": "2026-01-20T10:00:00+01:00"}'
 MESSAGE = '{"to": "marta", "text": "Arrivo alle 8"}'
@@ -65,8 +68,11 @@ def test_one_reminder_two_requests():
     assert result.answer == "done"
     assert len(provider.calls) == 2
     offered = provider.tools_seen[0]
-    assert len(offered) == 5
-    assert all(set(t) == {"name", "description", "parameters"} for t in offered)
+    declared = [m.SPEC for m in (recall, search_web, save_note, set_reminder, send_message)]
+    assert offered == [
+        {"name": s.name, "description": s.description, "parameters": s.parameters}
+        for s in declared
+    ]
     assert provider.tools_seen[1] is None
     second = provider.calls[1]
     assert second[:1] == USER
@@ -128,6 +134,7 @@ def test_ambiguous_recipient_is_not_asked():
     assert ask.asked == [] and store.list_messages() == []
     error = result.outcomes[0].result.error
     assert error is not None and "Marta Rossi" in error and "Marta Bianchi" in error
+    assert provider.calls[1][-1]["content"] == f"ERROR: {error}"
 
 
 def test_reminder_then_denied_message():
@@ -303,3 +310,57 @@ def test_second_answer_of_refused_characters_gives_the_fallback(blank):
     result = run_turn(provider, USER, registry, gate)
     assert result.answer.startswith("The model gave no answer text.")
     assert "set_reminder: done" in result.answer
+
+
+def test_failed_call_is_listed_when_the_second_answer_is_blank():
+    c = call(1, "set_reminder", '{"text": "Call Anna", "due_at": "domani"}')
+    store, registry, ask, provider, gate = setup([reply("", [c]), reply("")])
+    result = run_turn(provider, USER, registry, gate)
+    assert "set_reminder: failed" in result.answer
+
+
+def test_note_is_saved_without_asking():
+    c = call(1, "save_note", '{"content": "Buy milk"}')
+    store, registry, ask, provider, gate = setup([reply("", [c]), reply("saved")])
+    result = run_turn(provider, USER, registry, gate)
+    assert store.list_notes()[-1].content == "Buy milk"
+    assert ask.asked == [] and result.outcomes[0].status == "done"
+
+
+def _turn_on_terminal(monkeypatch, stdin, stderr):
+    """A Turn asking for a message, with the real question on the given streams."""
+    store = Store()
+    registry = build_registry(store)
+    provider = FakeProvider(
+        responses=[reply("", [call(1, "send_message", MESSAGE)]), reply("the answer")]
+    )
+    with monkeypatch.context() as patched:
+        patched.setattr(sys, "stdin", stdin)
+        patched.setattr(sys, "stderr", stderr)
+        result = run_turn(provider, USER, registry, ApprovalGate(registry, ask_on_terminal))
+    return store, result
+
+
+def test_turn_sends_after_a_yes_on_the_terminal(monkeypatch):
+    store, result = _turn_on_terminal(monkeypatch, FakeStdin("s\n"), TtyErr())
+    assert len(store.list_messages()) == 1
+    assert result.outcomes[0].status == "done"
+
+
+@pytest.mark.parametrize(
+    ("stdin", "stderr", "reads"),
+    [
+        (FakeStdin("s\n", tty=False), TtyErr(), 0),
+        (FakeStdin("s\n"), io.StringIO(), 0),
+        (FakeStdin(""), TtyErr(), 1),
+        (FakeStdin(error=KeyboardInterrupt()), TtyErr(), 1),
+    ],
+    ids=["yes from a pipe", "question nobody can see", "input closed", "interrupted"],
+)
+def test_turn_goes_on_without_sending(monkeypatch, stdin, stderr, reads):
+    store, result = _turn_on_terminal(monkeypatch, stdin, stderr)
+    assert store.list_messages() == []
+    assert result.outcomes[0].status == "denied"
+    assert result.answer == "the answer"
+    assert stdin.reads == reads
+    assert ("approval needs a terminal" in stderr.getvalue()) is (reads == 0)

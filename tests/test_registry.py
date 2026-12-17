@@ -378,3 +378,12 @@ def test_a_tool_cannot_stop_the_program(exception, where):
 def test_the_person_can_still_interrupt_a_tool(where):
     with pytest.raises(KeyboardInterrupt):
         _raising(KeyboardInterrupt(), where).execute(call("{}", name="quit"))
+
+
+def test_a_registered_tool_is_listed_as_declared(registry):
+    (listed,) = registry.specs()
+    assert listed.name == "echo"
+    assert listed.description == "Repeats the text."
+    assert listed.parameters == ECHO_PARAMETERS
+    assert listed.risk is RiskLevel.READ_ONLY
+    assert registry.risk("echo") is RiskLevel.READ_ONLY
