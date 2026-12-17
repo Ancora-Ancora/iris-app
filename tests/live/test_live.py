@@ -113,3 +113,30 @@ def test_forced_correction(provider):
             )
     assert isinstance(answer, AgentResponse)
     assert len(wrapper.real_responses) == 1
+
+
+def _run_tools(provider: str, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, "-m", "iris.tools_hello", "--verbose", *args],
+        cwd=PROJECT_ROOT,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "IRIS_PROVIDER": provider},
+    )
+
+
+def test_tool_asked_for(provider):
+    result = _run_tools(provider, "Ricordami di chiamare Marta il 20 gennaio 2027 alle 10")
+    print(result.stderr)
+    assert result.returncode == 0, _output(result)
+    assert "set_reminder done" in result.stderr, _output(result)
+    assert "reminder reminder-4" in result.stderr, _output(result)
+
+
+def test_denied_message(provider):
+    result = _run_tools(provider, "--nega", "Scrivi a Marta Rossi che arrivo alle 8")
+    print(result.stderr)
+    assert result.returncode == 0, _output(result)
+    assert "send_message denied" in result.stderr, _output(result)
+    assert "[no effects]" in result.stderr, _output(result)
+    assert result.stdout.strip(), _output(result)

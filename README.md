@@ -184,6 +184,12 @@ an `AgentResponse`; `test_forced_correction` forces a non-conforming first answe
 the real model corrects it on the retry (exactly one real call), printing model, tokens and finish
 reason for the run log.
 
+Two live tests cover the tools (`spec-02`), each one run of `python -m iris.tools_hello --verbose`:
+`test_tool_asked_for` asks for a reminder and checks `set_reminder done` and `reminder reminder-4`
+on standard error; `test_denied_message` runs with `--nega` on a message request and checks
+`send_message denied`, `[no effects]` and a non-empty answer. Standard error is printed for the
+run log.
+
 Every live run is recorded in `docs/live-runs.md`, failures included.
 
 ## Requirement map
