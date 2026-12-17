@@ -24,8 +24,25 @@ def test_soul_tells_iris_to_reply_in_italian():
 
 def test_soul_states_current_limits():
     section = SOUL.split("## What you cannot do yet", 1)[1].lower()
-    for word in ("memory", "tools", "actions"):
-        assert word in section
+    for phrase in ("memory", "past conversations"):
+        assert phrase in section
+
+
+def test_soul_holds_with_and_without_tools():
+    for phrase in (
+        "only through the tools offered in this conversation",
+        "say so",
+        "denied",
+        "failed",
+        "ask for it",
+    ):
+        assert phrase in SOUL
+
+
+def test_soul_does_not_deny_tools_or_actions():
+    lowered = SOUL.lower()
+    for phrase in ("you have no tools", "you take no actions", "you only answer"):
+        assert phrase not in lowered
 
 
 def test_fixture_a_declares_personale():
