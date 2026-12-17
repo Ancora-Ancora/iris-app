@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from iris.harness.problems import describe, duplicate_keys, validation_problems
 from iris.schemas.llm import ToolCall
-from iris.schemas.text import is_blank, text_problem
+from iris.schemas.text import invisible, is_blank, text_problem
 from iris.schemas.tools import RiskLevel, ToolError, ToolResult, ToolSpec
 
 _TYPE_NAMES = {
@@ -63,7 +63,11 @@ def _text_problems(value: Any, path: list[Any]) -> list[str]:
         return [_prefixed(path, problem)] if problem else []
     found: list[str] = []
     if isinstance(value, dict):
-        for key, item in value.items():
+        for position, (key, item) in enumerate(value.items(), start=1):
+            code = invisible(key)
+            if code is not None:
+                message = f"key {position} holds the invisible character {code}"
+                found.append(_prefixed(path, message))
             found += _text_problems(item, path + [key])
     elif isinstance(value, list):
         for index, item in enumerate(value):
@@ -90,17 +94,23 @@ def _arguments_problems(raw: str, validator: Draft202012Validator) -> list[str]:
     if not isinstance(decoded, dict):
         return ["arguments must be a JSON object"]
     problems = [f"duplicate key: {key}" for key in duplicate_keys(raw)]
+    schema: list[str] = []
     for error in sorted(validator.iter_errors(decoded), key=lambda e: list(e.absolute_path)):
-        problems += _schema_problems(error)
-    return problems + _text_problems(decoded, [])
+        schema += _schema_problems(error)
+    return problems + list(dict.fromkeys(schema)) + _text_problems(decoded, [])
 
 
 def _failure(exc: Exception) -> str:
-    if isinstance(exc, ToolError):
-        return describe(exc.problems)
-    if isinstance(exc, ValidationError):
-        return describe(validation_problems(exc))
-    return describe([str(exc) or type(exc).__name__])
+    try:
+        if isinstance(exc, ToolError):
+            text = describe(exc.problems)
+        elif isinstance(exc, ValidationError):
+            text = describe(validation_problems(exc))
+        else:
+            text = describe([str(exc)])
+    except Exception:
+        text = ""
+    return text or type(exc).__name__
 
 
 class ToolRegistry:
@@ -144,7 +154,7 @@ class ToolRegistry:
         entry = self._tools.get(call.name)
         if entry is None:
             known = ", ".join(self._tools) or "none"
-            message = describe([f"unknown tool {call.name}; known tools: {known}"])
+            message = describe([f"unknown tool {call.name}", f"known tools: {known}"])
             return self._error(call, message), {}
         spec, fn, validator = entry
         try:
@@ -156,7 +166,9 @@ class ToolRegistry:
         arguments = _decode(call.arguments)
         if spec.risk is RiskLevel.CRITICAL:
             try:
-                fn.preview(**arguments)  # type: ignore[attr-defined]
+                shown = fn.preview(**arguments)  # type: ignore[attr-defined]
+                if not isinstance(shown, str) or is_blank(shown):
+                    return self._error(call, f"tool {call.name}: preview is not text"), {}
             except Exception as exc:
                 return self._error(call, _failure(exc)), {}
         return None, arguments

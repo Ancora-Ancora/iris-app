@@ -259,3 +259,75 @@ def test_critical_preview_failure_blocks_the_call():
     assert result == ToolResult("c1", "", "no such person")
     assert registry.execute(call('{"text": "hi"}', name="send")) == result
     assert sender.sent == []
+
+
+def test_each_missing_field_is_reported_once():
+    parameters = {
+        "type": "object",
+        "properties": {"a": {"type": "string"}, "b": {"type": "string"}},
+        "required": ["a", "b"],
+    }
+    registry = ToolRegistry()
+    registry.register(echo_spec(parameters=parameters), Recorder())
+    assert registry.execute(call("{}")).error == "a: missing; b: missing"
+
+
+class Silent(Exception):
+    pass
+
+
+class BrokenStr(Exception):
+    def __str__(self):
+        raise RuntimeError("no text")
+
+
+@pytest.mark.parametrize(
+    ("exception", "expected"),
+    [
+        (RuntimeError(" \n"), "RuntimeError"),
+        (ToolError(), "ToolError"),
+        (BrokenStr(), "BrokenStr"),
+    ],
+)
+def test_failure_is_never_an_empty_error(exception, expected):
+    def boom(**_):
+        raise exception
+
+    registry = ToolRegistry()
+    registry.register(echo_spec(), boom)
+    assert registry.execute(call('{"text": "hi"}')).error == expected
+
+
+def test_unknown_tool_with_a_long_name_still_lists_known_tools(registry):
+    result = registry.execute(call("{}", name="x" * 500))
+    assert result.error.endswith("known tools: echo")
+    assert "…" in result.error
+
+
+def test_invisible_character_in_a_key(registry, recorder):
+    result = registry.execute(call('{"text": "a", "k\\u202ey": 1}'))
+    assert "key 2 holds the invisible character U+202E" in result.error
+    assert "\u202e" not in result.error
+    nested = ToolRegistry()
+    nested.register(
+        echo_spec(parameters={"type": "object", "properties": {"o": {"type": "object"}}}),
+        recorder,
+    )
+    result = nested.execute(call('{"o": {"a": 1, "b\\u200b": 2}}'))
+    assert "o: key 2 holds the invisible character U+200B" in result.error
+    assert "\u200b" not in result.error
+    assert recorder.calls == []
+
+
+@pytest.mark.parametrize("shown", [42, "", "  "])
+def test_critical_preview_must_be_text(shown):
+    class Odd(Sender):
+        def preview(self, **arguments):
+            return shown
+
+    sender = Odd()
+    registry = critical_registry(sender)
+    result = registry.check(call('{"text": "hi"}', name="send"))
+    assert result is not None and result.content == "" and "preview" in result.error
+    assert registry.execute(call('{"text": "hi"}', name="send")) == result
+    assert sender.sent == []
