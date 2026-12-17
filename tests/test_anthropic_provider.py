@@ -310,3 +310,10 @@ def test_default_client_without_key_leaves_credentials_to_the_sdk(recorder):
 
 def test_created_through_registry(recorder):
     assert isinstance(create_provider(make_settings()), AnthropicProvider)
+
+
+def test_very_deep_arguments_are_rebuilt_as_an_empty_input():
+    from iris.providers.anthropic_provider import _tool_input
+
+    assert _tool_input("[" * 100000 + "]" * 100000) == {}
+    assert _tool_input('{"a": ' * 100000) == {}

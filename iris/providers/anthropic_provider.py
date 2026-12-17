@@ -79,7 +79,7 @@ def _called_names(messages: list[dict[str, Any]]) -> list[str]:
 def _tool_input(arguments: str) -> dict:
     try:
         value = json.loads(arguments)
-    except ValueError:
+    except (ValueError, RecursionError):
         return {}
     return value if isinstance(value, dict) else {}
 
