@@ -14,6 +14,8 @@ from pydantic import (
     ValidationInfo,
 )
 
+from iris.schemas.text import text_problem
+
 
 class Schema(BaseModel):
     """Base of every domain schema: strict types, no extra fields, immutable, no defaults."""
@@ -21,7 +23,18 @@ class Schema(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
 
 
-Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+def _visible(value: object) -> object:
+    """Refuse invisible characters and blank text before stripping; other types pass through."""
+    if isinstance(value, str):
+        problem = text_problem(value)
+        if problem is not None:
+            raise ValueError(problem)
+    return value
+
+
+Text = Annotated[
+    str, BeforeValidator(_visible), StringConstraints(strip_whitespace=True, min_length=1)
+]
 
 
 # `fromisoformat` also takes any character in place of "T", and an offset with seconds. A missing
@@ -29,15 +42,27 @@ Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 _ISO_SHAPE = re.compile(r"[0-9W-]+T[0-9:.,]+(?:Z|[+-][0-9]{2}(?::?[0-9]{2})?)?")
 
 
+def _read_iso(value: str) -> datetime:
+    try:
+        if not _ISO_SHAPE.fullmatch(value):
+            raise ValueError
+        return datetime.fromisoformat(value)
+    except ValueError:
+        raise ValueError("not an ISO 8601 date and time") from None
+
+
+def parse_instant(text: str) -> datetime:
+    """An aware datetime from ISO 8601 text; ValueError says what is wrong."""
+    instant = _read_iso(text)
+    if instant.tzinfo is None:
+        raise ValueError("the timezone offset is missing")
+    return instant
+
+
 def _parse_iso(value: object, info: ValidationInfo) -> object:
     """Strict mode alone would also accept a numeric string as a timestamp."""
     if info.mode == "json" and isinstance(value, str):
-        try:
-            if not _ISO_SHAPE.fullmatch(value):
-                raise ValueError
-            return datetime.fromisoformat(value)
-        except ValueError:
-            raise ValueError("not an ISO 8601 date and time") from None
+        return _read_iso(value)
     return value
 
 

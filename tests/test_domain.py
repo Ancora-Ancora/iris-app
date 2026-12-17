@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import pytest
 from pydantic import ValidationError
 
-from iris.schemas.domain import AgentResponse, Contact, Note, Reminder
+from iris.schemas.domain import AgentResponse, Contact, Note, Reminder, parse_instant
 from tests.examples import VALID
 
 CLASSES = list(VALID)
@@ -136,3 +136,40 @@ def test_values_are_frozen(cls):
     value = load(cls, VALID[cls])
     with pytest.raises(ValidationError):
         setattr(value, next(iter(VALID[cls])), "x")
+
+
+@pytest.mark.parametrize("cls,field", BLANK)
+def test_joiner_only_text_is_refused(cls, field):
+    assert field in error_fields(cls, {**VALID[cls], field: "\u200d"})[0]
+
+
+@pytest.mark.parametrize("cls,field", BLANK)
+@pytest.mark.parametrize("bad,code", [("a\u202eb", "U+202E"), ("\x1ca", "U+001C")])
+def test_invisible_character_is_refused_with_its_code(cls, field, bad, code):
+    fields, exc = error_fields(cls, {**VALID[cls], field: bad})
+    assert field in fields and code in str(exc)
+
+
+def test_invisible_character_in_list_element_is_refused():
+    assert "tags" in error_fields(Note, {**VALID[Note], "tags": ["ok", "a\u200b"]})[0]
+
+
+def test_line_feed_tab_and_joined_emoji_are_kept():
+    text = "a\nb\tc 👨\u200d👩\u200d👧"
+    assert load(Note, {**VALID[Note], "content": text}).content == text
+
+
+def test_parse_instant_accepts_an_offset():
+    assert parse_instant("2026-12-18T10:00:00+01:00") == datetime(
+        2026, 12, 18, 9, 0, tzinfo=timezone.utc
+    )
+
+
+@pytest.mark.parametrize(
+    "text,message",
+    [("domani", "not an ISO 8601"), ("2026-12-18T10:00:00", "offset"),
+     ("1765000000", "not an ISO 8601")],
+)
+def test_parse_instant_refuses(text, message):
+    with pytest.raises(ValueError, match=message):
+        parse_instant(text)
