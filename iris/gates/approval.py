@@ -1,8 +1,14 @@
 """The approval gate: a critical call runs only after a person has seen it and said yes."""
 
+import logging
 import sys
 import unicodedata
 from collections.abc import Callable
+
+try:
+    import termios
+except ImportError:  # no terminal control on this platform
+    termios = None  # type: ignore[assignment]
 
 from iris.schemas.llm import ToolCall
 from iris.schemas.tools import RiskLevel
@@ -10,30 +16,51 @@ from iris.tools.registry import ToolRegistry
 
 _YES = frozenset({"y", "yes", "s", "si", "sì"})
 _PROMPT = "Approve? [y/N] "
+_log = logging.getLogger(__name__)
 
 
 def _is_yes(line: str) -> bool:
     return unicodedata.normalize("NFC", line).strip().casefold() in _YES
 
 
-def ask_on_terminal(description: str) -> bool:
-    """Show the description on standard error and read one line; only an explicit yes approves."""
-    stdin = sys.stdin
+def _is_terminal(stream: object) -> bool:
     try:
-        interactive = stdin is not None and bool(stdin.isatty())
-    except (ValueError, OSError):
-        interactive = False
-    if not interactive:
-        print("approval needs a terminal: the call is denied", file=sys.stderr, flush=True)
+        return stream is not None and bool(stream.isatty())  # type: ignore[attr-defined]
+    except (ValueError, OSError, AttributeError):
         return False
-    print(description, file=sys.stderr)
-    print(_PROMPT, end="", file=sys.stderr, flush=True)
+
+
+def _discard_pending_input(stdin: object) -> None:
+    """Drop what was typed before the question: the person has not seen it yet."""
+    if termios is None:
+        return
     try:
+        termios.tcflush(stdin.fileno(), termios.TCIFLUSH)  # type: ignore[attr-defined]
+    except (AttributeError, OSError, ValueError):
+        pass
+
+
+def ask_on_terminal(description: str) -> bool:
+    """Show the description on standard error and read one line; only an explicit yes approves.
+
+    Denies without reading when standard input or standard error is not a terminal, when the
+    line is not closed by Enter, and on end of input or an interruption.
+    """
+    stdin = sys.stdin
+    if not (_is_terminal(stdin) and _is_terminal(sys.stderr)):
+        try:
+            print("approval needs a terminal: the call is denied", file=sys.stderr, flush=True)
+        except Exception:
+            pass
+        return False
+    try:
+        _discard_pending_input(stdin)
+        print(description, file=sys.stderr)
+        print(_PROMPT, end="", file=sys.stderr, flush=True)
         line = stdin.readline()
     except (KeyboardInterrupt, EOFError, OSError, ValueError):
-        print(file=sys.stderr, flush=True)
         return False
-    return _is_yes(line)
+    return line.endswith("\n") and _is_yes(line)
 
 
 def deny_all(description: str) -> bool:
@@ -57,5 +84,6 @@ class ApprovalGate:
         try:
             description = self._registry.preview(call)
             return self._ask(description) is True
-        except Exception:
+        except Exception as exc:
+            _log.warning("approval failed, call denied: %s", type(exc).__name__)
             return False
