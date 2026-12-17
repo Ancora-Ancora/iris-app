@@ -161,3 +161,10 @@ def test_many_problems_are_bounded():
 def test_long_unknown_field_is_bounded():
     _, error = parse(_dump(**{"x" * 100000: 1}), AgentResponse)
     assert len(error) <= 200 and error.endswith("…")
+
+
+def test_duplicate_key_in_a_nested_object_is_refused():
+    raw = '{"message": "a", "actions": [], "needs_approval": false, "extra": {"k": 1, "k": 2}}'
+    value, error = parse(raw, AgentResponse)
+    assert value is None
+    assert "duplicate key: k" in error

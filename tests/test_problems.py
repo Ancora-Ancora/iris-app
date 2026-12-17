@@ -30,3 +30,9 @@ def test_duplicate_keys():
 @pytest.mark.parametrize("text", ["", "no", "[" * 100000, '{"a": 1, "a":', '"\ud800"', "9" * 5000])
 def test_duplicate_keys_never_raises(text):
     assert duplicate_keys(text) == []
+
+
+def test_many_distinct_duplicates_stay_linear():
+    count = 60000
+    text = "{" + ", ".join(f'"k{i}": 1, "k{i}": 2' for i in range(count)) + "}"
+    assert duplicate_keys(text) == [f"k{i}" for i in range(count)]

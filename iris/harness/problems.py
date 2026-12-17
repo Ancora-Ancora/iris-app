@@ -39,11 +39,13 @@ def duplicate_keys(text: str) -> list[str]:
     gives an empty list: reporting it is the job of the schema validation.
     """
     found: list[str] = []
+    reported: set[str] = set()
 
     def collect(pairs: list[tuple[str, object]]) -> dict[str, object]:
         seen: set[str] = set()
         for key, _ in pairs:
-            if key in seen and key not in found:
+            if key in seen and key not in reported:
+                reported.add(key)
                 found.append(key)
             seen.add(key)
         return dict(pairs)
