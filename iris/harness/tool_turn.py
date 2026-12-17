@@ -69,7 +69,10 @@ def _handle(
         approved = False
     if not approved:
         return ToolResult(call.id, "", DENIED)
-    return registry.execute(call)
+    result = registry.execute(call)
+    if result.error == DENIED:
+        return ToolResult(call.id, "", f"the tool failed: {DENIED}")
+    return result
 
 
 def _tool_message(outcome: Outcome) -> dict[str, str]:

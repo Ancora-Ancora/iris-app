@@ -258,3 +258,17 @@ def test_overflowing_multiple_of_is_an_error_not_a_crash():
     result = run_turn(provider, USER, registry, gate)
     assert result.outcomes[0].result.error == "arguments cannot be checked"
 
+
+
+def test_tool_failing_with_the_text_denied_is_a_failure():
+    store, registry, ask, provider, gate = setup([reply("", [call(1, "boom", "{}")]), reply("ok")])
+
+    def boom():
+        raise RuntimeError("DENIED")
+
+    registry.register(ToolSpec("boom", "Fails.", {"type": "object"}, RiskLevel.READ_ONLY), boom)
+    result = run_turn(provider, USER, registry, gate)
+    assert result.outcomes[0].result.error == "the tool failed: DENIED"
+    assert result.outcomes[0].status == "failed"
+    assert provider.calls[1][-1]["content"] == "ERROR: the tool failed: DENIED"
+
