@@ -387,3 +387,15 @@ def test_a_registered_tool_is_listed_as_declared(registry):
     assert listed.parameters == ECHO_PARAMETERS
     assert listed.risk is RiskLevel.READ_ONLY
     assert registry.risk("echo") is RiskLevel.READ_ONLY
+
+
+def test_an_error_whose_text_stops_the_program_is_an_outcome(registry):
+    class Unprintable(Exception):
+        def __str__(self):
+            raise SystemExit(3)
+
+    def tool():
+        raise Unprintable
+
+    registry.register(echo_spec(name="odd", parameters={"type": "object"}), tool)
+    assert registry.execute(call("{}", name="odd")).error == "Unprintable"

@@ -120,7 +120,9 @@ def _failure(exc: BaseException) -> str:
             text = describe(validation_problems(exc))
         else:
             text = describe([str(exc)])
-    except Exception:
+    except KeyboardInterrupt:
+        raise
+    except BaseException:  # the text of an error is tool code too
         text = ""
     return text or type(exc).__name__
 

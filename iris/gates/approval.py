@@ -95,6 +95,8 @@ class ApprovalGate:
         try:
             description = self._registry.preview(call)
             return self._ask(description) is True
-        except Exception as exc:
+        except KeyboardInterrupt:
+            raise
+        except BaseException as exc:  # a preview is tool code: it may raise even SystemExit
             _log.warning("approval failed, call denied: %s", type(exc).__name__)
             return False

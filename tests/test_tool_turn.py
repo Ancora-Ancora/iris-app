@@ -364,3 +364,48 @@ def test_turn_goes_on_without_sending(monkeypatch, stdin, stderr, reads):
     assert result.answer == "the answer"
     assert stdin.reads == reads
     assert ("approval needs a terminal" in stderr.getvalue()) is (reads == 0)
+
+
+class FailingPreview:
+    """A critical tool whose preview raises on one of its calls: check, gate, execute."""
+
+    def __init__(self, exception, at):
+        self.exception, self.at = exception, at
+        self.previews = self.runs = 0
+
+    def preview(self):
+        self.previews += 1
+        if self.previews == self.at:
+            raise self.exception
+        return "quit something"
+
+    def __call__(self):
+        self.runs += 1
+        return "ran"
+
+
+def _turn_with_failing_preview(exception, at):
+    tool = FailingPreview(exception, at)
+    store, registry, ask, provider, gate = setup(
+        [reply("", [call(1, "quit", "{}")]), reply("the answer")], True
+    )
+    registry.register(ToolSpec("quit", "Quits.", {"type": "object"}, RiskLevel.CRITICAL), tool)
+    return tool, lambda: run_turn(provider, USER, registry, gate)
+
+
+@pytest.mark.parametrize("exception", [SystemExit, GeneratorExit])
+@pytest.mark.parametrize(("at", "status"), [(1, "failed"), (2, "denied"), (3, "failed")])
+def test_preview_cannot_stop_the_turn(exception, at, status):
+    tool, turn = _turn_with_failing_preview(exception(), at)
+    result = turn()
+    assert result.answer == "the answer"
+    assert result.outcomes[0].status == status
+    assert tool.runs == 0
+
+
+@pytest.mark.parametrize("at", [1, 2, 3])
+def test_the_person_can_interrupt_any_preview(at):
+    tool, turn = _turn_with_failing_preview(KeyboardInterrupt(), at)
+    with pytest.raises(KeyboardInterrupt):
+        turn()
+    assert tool.runs == 0
