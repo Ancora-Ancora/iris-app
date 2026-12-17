@@ -5,11 +5,19 @@ IRIS is a personal and office agentic assistant, built one step at a time. At th
 through a provider-neutral gateway, with its identity (`SOUL.md`) as system prompt, and prints
 one answer.
 
-At this step (`01-structured-output`) IRIS can also answer with data other code can use: the
+At the second step (`01-structured-output`) IRIS could also answer with data other code can use: the
 model's text is validated against a declared schema (`AgentResponse`: a message, the actions it
 proposes and whether they need approval), and when it does not conform the model is told what was
 wrong and asked again, up to a limit. The `actions` are only proposals: nothing executes them.
 A deterministic mock backend (notes, reminders, contacts) is the store the next steps will act on.
+
+At this step (`02-tools-approval`) IRIS can act. It offers the model five tools (`recall`,
+`search_web`, `save_note`, `set_reminder`, `send_message`), each with a risk level (read-only, side
+effect, critical). In one Turn the model asks for calls, IRIS checks and runs them against the mock
+store, and the model answers with their outcomes. A critical call (`send_message`) runs only after
+a person has seen what it would really do and said yes; a denial, a failure or an unknown tool
+comes back to the model as an outcome, never as a crash. Nothing is delivered or kept: effects
+are simulated.
 
 ## Setup
 
@@ -101,6 +109,33 @@ per attempt. When no valid answer comes within the limit, the command prints one
 AgentResponse after N attempts (tokens ...): <last error>` line on stderr, nothing on stdout, and
 exits 1; other errors behave as for `llm_hello`.
 
+Tools with approval (`02-tools-approval`): like `llm_hello`, it needs a provider and its key.
+
+```bash
+.venv/bin/python -m iris.tools_hello "Ricordami di chiamare Anna domani alle 10"
+.venv/bin/python -m iris.tools_hello "Scrivi a Marta che arrivo alle 8"      # asks before sending
+.venv/bin/python -m iris.tools_hello --nega "Scrivi a Marta che arrivo alle 8"   # denies without asking
+.venv/bin/python -m iris.tools_hello --verbose "Cerca notizie su Python"
+```
+
+Options: `--model` and `--identity` as for `llm_hello`; `--nega` denies every critical call without
+asking; `--verbose` prints on stderr the provider, model and identity, then one line per call
+(`[call 1/1: set_reminder done]`). There is no option that approves: only a person who answers
+a question can approve. The question is shown on stderr, with the call's real effect, and only
+`y`, `yes`, `s`, `si` (or `sì`) followed by Enter approves; anything else, an empty line, end of
+input or an interruption denies. Approval needs a terminal on both standard input and standard
+error, so with input from a pipe or a file, or with `2>log`, every critical call is denied and
+`approval needs a terminal: the call is denied` is printed. What was typed before the question
+appeared is discarded, because the person had not seen the question yet (where Python has no
+`termios`, as on Windows, nothing is discarded).
+
+The system message holds the identity and the current local date and time with its UTC offset and
+weekday. Standard output holds only the answer. After the Turn, standard error always lists what
+the run added to the mock store, one element per line, or says `[no effects]`; the list is headed
+`[effects, simulated and not kept]` and is printed also when the Turn fails or is interrupted. A
+configuration, identity or provider error prints one `iris: ...` line on stderr and exits 1; a
+missing request is a usage error, exit 2.
+
 The correction loop demo needs no key and no network.
 
 ```bash
@@ -163,3 +198,22 @@ criteria proven against a real model cite the live tests.
 | R5 | local store of notes, reminders and contacts, starting from a known state | `iris/mock_backend/store.py`, `iris/mock_backend/seed.py` | `tests/test_store.py` (`test_initial_content`, `test_new_note`, `test_new_reminder`, `test_new_contact`) |
 | R6 / AC5 | same initial state and operations, same results | `iris/mock_backend/store.py`, `iris/mock_backend/__main__.py` | `tests/test_store.py` (`test_repeated_sequence`, `test_reset`), `tests/test_mock_backend_main.py::test_identical` |
 | structured command | `iris.structured_hello` prints the validated answer as JSON | `iris/structured_hello.py` | `tests/test_structured_hello.py` |
+
+Course spec: `spec-02_tools_approval.md` (change `02-tools-approval`).
+
+| Id | Requirement | Code | Tests |
+|---|---|---|---|
+| R1 | a tool has a name, a description for the model, parameters and a risk level | `iris/schemas/tools.py`, `iris/tools/` | `tests/test_registry.py` (`test_register_refuses`, `test_register_refuses_critical_without_preview`), `tests/test_tools.py::test_order_and_risks` |
+| R2 | a registry holds the tools, offers them to the model and runs the requested calls | `iris/tools/registry.py`, `iris/harness/tool_turn.py` | `tests/test_registry.py` (`test_specs_keep_order_and_are_a_copy`, `test_valid_call`, `test_invalid_arguments_do_not_run`, `test_unknown_tool`), `tests/test_tool_turn.py::test_one_reminder_two_requests` |
+| R3 | three risk levels: read-only, side effect, critical; the level decides the checks | `iris/schemas/tools.py`, `iris/gates/approval.py` | `tests/test_registry.py::test_risk`, `tests/test_approval.py` (`test_non_critical_tools_need_no_approval`, `test_critical_and_unknown_tools_need_approval`) |
+| R4 | initial tools: recall, search (read-only), save a note, set a reminder (side effect), send a message (critical) | `iris/tools/` | `tests/test_tools.py` (`test_order_and_risks`, `test_search_web`, `test_save_note_without_tags`, `test_set_reminder`, `test_send_message`) |
+| R5 | a critical call needs explicit human confirmation; without it nothing runs | `iris/gates/approval.py`, `iris/harness/tool_turn.py` | `tests/test_approval.py` (`test_request_passes_the_preview_and_returns_the_answer`, `test_terminal_approves_explicit_yes`, `test_terminal_denies_anything_else_after_one_read`, `test_no_terminal_denies_without_reading`), `tests/test_tools_hello.py::test_deny_without_asking` |
+| R6 | on a denial the agent goes on and reports the real outcome | `iris/harness/tool_turn.py` | `tests/test_tool_turn.py` (`test_denied_message`, `test_reminder_then_denied_message`), `tests/test_tools_hello.py::test_message_denied` |
+| R7 | the outcome of every run, successful or failed, returns to the model in one uniform form | `iris/harness/tool_turn.py`, `iris/tools/registry.py` | `tests/test_tool_turn.py` (`test_raising_tool_goes_to_the_model`, `test_outcome_status_values`), `tests/test_registry.py` (`test_failing_function`, `test_tool_error_keeps_problems`) |
+| AC1 | a request that needs a tool gets a call with valid arguments | `iris/harness/tool_turn.py`, `iris/tools_hello.py` | `tests/test_tool_turn.py::test_one_reminder_two_requests`, `tests/test_tools_hello.py::test_reminder_asked_for` |
+| AC2 | each registered tool has a risk level coherent with its effect | `iris/tools/` | `tests/test_tools.py` (`test_order_and_risks`, `test_only_declared_part_of_the_store_changes`) |
+| AC3 | a critical tool never runs without explicit approval | `iris/harness/tool_turn.py`, `iris/gates/approval.py` | `tests/test_tool_turn.py` (`test_denied_message`, `test_ambiguous_recipient_is_not_asked`, `test_only_the_turn_executes_tools`), `tests/test_approval.py::test_request_denies_without_asking_when_the_preview_fails` |
+| AC4 | after a denial the agent completes the Turn saying the action was not done | `iris/harness/tool_turn.py` | `tests/test_tool_turn.py::test_denied_message`, `tests/test_tools_hello.py::test_message_denied` |
+| AC5 | an error while running a tool returns to the model as an outcome and does not stop the Turn | `iris/harness/tool_turn.py`, `iris/tools/registry.py` | `tests/test_tool_turn.py::test_raising_tool_goes_to_the_model`, `tests/test_registry.py::test_failing_function` |
+| AC6 | `recall` is registered, can be called and returns an empty result: a declared placeholder | `iris/tools/recall.py` | `tests/test_tools.py::test_recall_returns_nothing_even_when_a_note_matches` |
+| tools command | `iris.tools_hello` runs one Turn and shows the effects | `iris/tools_hello.py`, `iris/harness/now.py` | `tests/test_tools_hello.py` |

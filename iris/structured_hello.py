@@ -9,6 +9,7 @@ from datetime import datetime
 
 from iris.config import ConfigError, load_settings
 from iris.harness.gateway import ProviderError, create_provider
+from iris.harness.now import date_line, local_now
 from iris.harness.output_parser import (
     OutputValidationError,
     one_line,
@@ -18,7 +19,6 @@ from iris.harness.output_parser import (
 from iris.harness.prompt_loader import load_system_prompt
 from iris.schemas.domain import AgentResponse
 
-_WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 _PARSER_LOGGER = "iris.harness.output_parser"
 
 
@@ -56,14 +56,14 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
 
 def _now() -> datetime:
     """The current local date and time, with UTC offset, to the second."""
-    return datetime.now().astimezone().replace(microsecond=0)
+    return local_now()
 
 
 def build_messages(identity: str, question: str, now: datetime) -> list[dict[str, str]]:
     system = (
         f"{identity}\n\n"
         f"{schema_instructions(AgentResponse)}\n\n"
-        f"Current date and time: {_WEEKDAYS[now.weekday()]} {now.isoformat()}"
+        f"{date_line(now)}"
     )
     return [{"role": "system", "content": system}, {"role": "user", "content": question}]
 

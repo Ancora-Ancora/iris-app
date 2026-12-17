@@ -12,6 +12,7 @@ python3 -m venv .venv                  # where ensurepip is missing or python3 i
 .venv/bin/python -m pytest -m live     # live tests, real model: only on request
 .venv/bin/python -m iris.llm_hello "Chi sei?"    # run (needs OPENAI_API_KEY, or for IRIS_PROVIDER=anthropic ANTHROPIC_API_KEY / an `ant auth login` sign-in); --verbose, --model, --identity
 .venv/bin/python -m iris.structured_hello "Ricordami di chiamare Marta"   # validated JSON answer (same credentials); --verbose, --model, --identity, --max-attempts
+.venv/bin/python -m iris.tools_hello "Scrivi a Marta che arrivo alle 8"   # one Turn with tools and approval (same credentials); --verbose, --model, --identity, --nega; asks on the terminal before a critical call
 .venv/bin/python -m iris.demo_recupero  # correction loop demo, no key, no network; also: esempi, esaurito
 .venv/bin/python -m iris.mock_backend   # mock store determinism check, no key
 ```
@@ -36,10 +37,19 @@ an empty value counts as unset. See `README.md`.
   (`iris/harness/prompt_loader.py`); `iris/llm_hello.py`; `SOUL.md`; `Note`, `Reminder`,
   `Contact`, `AgentResponse` (`iris/schemas/domain.py`), `parse`, `parse_with_retry`,
   `OutputValidationError` (`iris/harness/output_parser.py`), `Store`
-  (`iris/mock_backend/store.py`) and the seed (`iris/mock_backend/seed.py`).
+  (`iris/mock_backend/store.py`) and the seed (`iris/mock_backend/seed.py`); `ToolCall(id, name,
+  arguments)` in the messages of a Turn (`iris/schemas/llm.py`); `ToolSpec(name, description,
+  parameters, risk)`, `ToolResult(call_id, content, error)`, `RiskLevel.READ_ONLY | SIDE_EFFECT |
+  CRITICAL` (`iris/schemas/tools.py`); `ToolRegistry.register(spec, fn)`, `.specs()`,
+  `.execute(call)` (`iris/tools/registry.py`); `ApprovalGate.requires_approval(call)`,
+  `.request(call)` (`iris/gates/approval.py`).
 - Our own names, not fixed by the course but relied on by later steps: `Schema`
   (`iris/schemas/domain.py`), `VALID` (`tests/examples.py`) and `NotFoundError`
-  (`iris/mock_backend/store.py`).
-- Callers (`iris/llm_hello.py`, `iris/structured_hello.py`) never name a vendor; vendor code and translation stay in
+  (`iris/mock_backend/store.py`); `ToolRegistry.check`, `.preview`, `.risk`
+  (`iris/tools/registry.py`), `run_turn` and `TurnResult` (`iris/harness/tool_turn.py`).
+- Only `run_turn` calls `registry.execute`: the order of its checks keeps a critical call from
+  running without approval. A critical tool must have a `preview` (what it would really do),
+  which is what the person sees; the registry refuses to register one without.
+- Callers (`iris/llm_hello.py`, `iris/structured_hello.py`, `iris/tools_hello.py`) never name a vendor; vendor code and translation stay in
   `iris/providers/`.
 - No credential in any versioned file; `.env` is git-ignored.
