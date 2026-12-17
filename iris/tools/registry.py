@@ -110,7 +110,9 @@ def _arguments_problems(raw: str, validator: Draft202012Validator) -> list[str]:
     return problems + list(dict.fromkeys(schema)) + _text_problems(decoded, [])
 
 
-def _failure(exc: Exception) -> str:
+def _failure(exc: BaseException) -> str:
+    if not isinstance(exc, Exception):  # e.g. SystemExit: its text is a bare code
+        return f"the tool raised {type(exc).__name__}"
     try:
         if isinstance(exc, ToolError):
             text = describe(exc.problems)
@@ -181,7 +183,9 @@ class ToolRegistry:
                 shown = fn.preview(**arguments)  # type: ignore[attr-defined]
                 if not isinstance(shown, str) or is_blank(shown):
                     return self._error(call, f"tool {call.name}: preview is not text"), {}
-            except Exception as exc:
+            except KeyboardInterrupt:
+                raise
+            except BaseException as exc:
                 return self._error(call, _failure(exc)), {}
         return None, arguments
 
@@ -197,13 +201,18 @@ class ToolRegistry:
         return entry[1].preview(**_decode(call.arguments))  # type: ignore[attr-defined]
 
     def execute(self, call: ToolCall) -> ToolResult:
-        """Check the arguments, run the tool, give one outcome; never raises."""
+        """Check the arguments, run the tool, give one outcome.
+
+        Raises nothing but KeyboardInterrupt: the person can always stop the program.
+        """
         try:
             refused, arguments = self._check(call)
             if refused is not None:
                 return refused
             output = self._tools[call.name][1](**arguments)
-        except Exception as exc:
+        except KeyboardInterrupt:
+            raise
+        except BaseException as exc:
             return self._error(call, _failure(exc))
         if not isinstance(output, str):
             return self._error(call, f"tool {call.name} returned {type(output).__name__}, not text")

@@ -346,3 +346,35 @@ def test_critical_preview_must_be_text(shown):
     assert result is not None and result.content == "" and "preview" in result.error
     assert registry.execute(call('{"text": "hi"}', name="send")) == result
     assert sender.sent == []
+
+
+def _raising(exception, where):
+    class Tool:
+        def __call__(self):
+            if where == "run":
+                raise exception
+            return "ran"
+
+        def preview(self):
+            if where == "preview":
+                raise exception
+            return "effect"
+
+    registry = ToolRegistry()
+    parameters = {"type": "object"}
+    registry.register(ToolSpec("quit", "Quits.", parameters, RiskLevel.CRITICAL), Tool())
+    return registry
+
+
+@pytest.mark.parametrize("where", ["run", "preview"])
+@pytest.mark.parametrize("exception", [SystemExit(3), GeneratorExit()])
+def test_a_tool_cannot_stop_the_program(exception, where):
+    result = _raising(exception, where).execute(call("{}", name="quit"))
+    assert result.call_id == "c1" and result.content == ""
+    assert type(exception).__name__ in result.error
+
+
+@pytest.mark.parametrize("where", ["run", "preview"])
+def test_the_person_can_still_interrupt_a_tool(where):
+    with pytest.raises(KeyboardInterrupt):
+        _raising(KeyboardInterrupt(), where).execute(call("{}", name="quit"))
