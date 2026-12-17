@@ -10,7 +10,7 @@ class FakeProvider(LLMProvider):
         self,
         response: LLMResponse | None = None,
         error: Exception | None = None,
-        responses: list[LLMResponse] | None = None,
+        responses: list[LLMResponse | Exception] | None = None,
     ):
         self.response = response or LLMResponse(
             content="Ciao", tool_calls=[], usage=Usage(12, 5), finish_reason="stop"
@@ -28,5 +28,8 @@ class FakeProvider(LLMProvider):
             raise self.error
         if self.responses:
             index = min(len(self.calls), len(self.responses)) - 1
-            return self.responses[index]
+            item = self.responses[index]
+            if isinstance(item, Exception):
+                raise item
+            return item
         return self.response

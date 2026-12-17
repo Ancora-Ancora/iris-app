@@ -1,0 +1,238 @@
+import ast
+import logging
+import pathlib
+
+import pytest
+
+from iris.gates.approval import ApprovalGate
+from iris.harness.gateway import ProviderError
+from iris.harness.tool_turn import DENIED, MAX_CALLS, Outcome, TurnResult, run_turn
+from iris.mock_backend.store import Store
+from iris.schemas.llm import LLMResponse, ToolCall, Usage
+from iris.schemas.tools import RiskLevel, ToolSpec
+from iris.tools import build_registry
+from tests.fakes import FakeProvider
+
+REMINDER = '{"text": "Call Anna", "due_at": "2026-01-20T10:00:00+01:00"}'
+MESSAGE = '{"to": "marta", "text": "Arrivo alle 8"}'
+USER = [{"role": "user", "content": "do it"}]
+
+
+def reply(content="", calls=(), reason=None):
+    return LLMResponse(
+        content=content,
+        tool_calls=list(calls),
+        usage=Usage(1, 1),
+        finish_reason=reason or ("tool_calls" if calls else "stop"),
+    )
+
+
+def call(n, name, arguments):
+    return ToolCall(f"c{n}", name, arguments)
+
+
+class Ask:
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.asked = []
+
+    def __call__(self, description):
+        self.asked.append(description)
+        return self.answers.pop(0) if self.answers else False
+
+
+def setup(responses, *answers):
+    store = Store()
+    registry = build_registry(store)
+    ask = Ask(*answers)
+    provider = FakeProvider(responses=responses)
+    return store, registry, ask, provider, ApprovalGate(registry, ask)
+
+
+def test_no_calls_is_one_request():
+    store, registry, ask, provider, gate = setup([reply("hello")])
+    result = run_turn(provider, USER, registry, gate)
+    assert result == TurnResult("hello", ())
+    assert len(provider.calls) == 1
+
+
+def test_one_reminder_two_requests():
+    c = call(1, "set_reminder", REMINDER)
+    store, registry, ask, provider, gate = setup([reply("let me", [c]), reply("done")])
+    before = len(store.list_reminders())
+    messages = list(USER)
+    result = run_turn(provider, messages, registry, gate)
+    assert result.answer == "done"
+    assert len(provider.calls) == 2
+    offered = provider.tools_seen[0]
+    assert len(offered) == 5
+    assert all(set(t) == {"name", "description", "parameters"} for t in offered)
+    assert provider.tools_seen[1] is None
+    second = provider.calls[1]
+    assert second[:1] == USER
+    assert second[1]["role"] == "assistant" and second[1]["content"] == "let me"
+    assert second[1]["tool_calls"] == [c]
+    assert second[2]["role"] == "tool" and second[2]["tool_call_id"] == "c1"
+    assert second[2]["content"] == result.outcomes[0].result.content
+    assert len(second) == 3
+    assert len(store.list_reminders()) == before + 1
+    assert ask.asked == []
+    assert messages == USER
+    assert result.outcomes[0].status == "done"
+
+
+def test_raising_tool_goes_to_the_model():
+    store, registry, ask, provider, gate = setup([reply("", [call(1, "boom", "{}")]), reply("ok")])
+
+    def boom():
+        raise RuntimeError("it broke")
+
+    registry.register(ToolSpec("boom", "Fails.", {"type": "object"}, RiskLevel.READ_ONLY), boom)
+    result = run_turn(provider, USER, registry, gate)
+    assert provider.calls[1][-1]["content"].startswith("ERROR: ")
+    assert result.answer == "ok"
+    assert result.outcomes[0].status == "failed"
+
+
+def test_denied_message():
+    c = call(1, "send_message", MESSAGE)
+    store, registry, ask, provider, gate = setup([reply("", [c]), reply("not sent")], False)
+    result = run_turn(provider, USER, registry, gate)
+    assert store.list_messages() == []
+    assert len(ask.asked) == 1
+    assert result.outcomes[0].result.error == DENIED
+    assert result.outcomes[0].status == "denied"
+    assert provider.calls[1][-1]["content"] == (
+        "DENIED: the person did not approve; the action was NOT performed"
+    )
+    assert result.answer == "not sent"
+
+
+def test_approved_message_and_two_messages_asked_twice():
+    c = call(1, "send_message", MESSAGE)
+    store, registry, ask, provider, gate = setup([reply("", [c]), reply("sent")], True)
+    run_turn(provider, USER, registry, gate)
+    assert len(store.list_messages()) == 1
+    c2 = call(2, "send_message", MESSAGE)
+    store, registry, ask, provider, gate = setup([reply("", [c, c2]), reply("x")], True, True)
+    run_turn(provider, USER, registry, gate)
+    assert len(ask.asked) == 2 and len(store.list_messages()) == 2
+
+
+def test_ambiguous_recipient_is_not_asked():
+    store, registry, ask, provider, gate = setup(
+        [reply("", [call(1, "send_message", MESSAGE)]), reply("x")], True
+    )
+    store.add_contact("Marta Bianchi", "email", "mb@example.com")
+    result = run_turn(provider, USER, registry, gate)
+    assert ask.asked == [] and store.list_messages() == []
+    error = result.outcomes[0].result.error
+    assert error is not None and "Marta Rossi" in error and "Marta Bianchi" in error
+
+
+def test_reminder_then_denied_message():
+    calls = [call(1, "set_reminder", REMINDER), call(2, "send_message", MESSAGE)]
+    store, registry, ask, provider, gate = setup([reply("", calls), reply("x")], False)
+    before = len(store.list_reminders())
+    result = run_turn(provider, USER, registry, gate)
+    assert len(store.list_reminders()) == before + 1 and store.list_messages() == []
+    assert [o.status for o in result.outcomes] == ["done", "denied"]
+    assert [o.call.id for o in result.outcomes] == ["c1", "c2"]
+
+
+def test_nine_reminders():
+    calls = [call(n, "set_reminder", REMINDER) for n in range(1, 10)]
+    store, registry, ask, provider, gate = setup([reply("", calls), reply("x")])
+    before = len(store.list_reminders())
+    result = run_turn(provider, USER, registry, gate)
+    assert MAX_CALLS == 8
+    assert len(store.list_reminders()) == before + 8
+    assert result.outcomes[8].result.error == "not handled: at most 8 calls per turn"
+    assert len([m for m in provider.calls[1] if m["role"] == "tool"]) == 9
+
+
+@pytest.mark.parametrize("reason", ["length", "content_filter", "other"])
+def test_incomplete_answer_runs_nothing(reason):
+    calls = [call(1, "set_reminder", REMINDER), call(2, "send_message", MESSAGE)]
+    store, registry, ask, provider, gate = setup([reply("", calls, reason), reply("x")], True)
+    before = len(store.list_reminders())
+    result = run_turn(provider, USER, registry, gate)
+    assert len(store.list_reminders()) == before and store.list_messages() == []
+    assert ask.asked == [] and len(provider.calls) == 2
+    expected = f"not handled: the request was incomplete (finish reason {reason})"
+    assert [o.result.error for o in result.outcomes] == [expected, expected]
+
+
+def test_second_answer_with_calls_runs_nothing():
+    c = call(1, "set_reminder", REMINDER)
+    store, registry, ask, provider, gate = setup([reply("", [c]), reply("final", [c])])
+    before = len(store.list_reminders())
+    result = run_turn(provider, USER, registry, gate)
+    assert result.answer == "final" and len(provider.calls) == 2
+    assert len(store.list_reminders()) == before + 1
+
+
+@pytest.mark.parametrize("blank", ["", "\u200d"])
+def test_blank_second_answer(blank):
+    calls = [call(1, "set_reminder", REMINDER), call(2, "send_message", MESSAGE)]
+    store, registry, ask, provider, gate = setup([reply("", calls), reply(blank)], False)
+    result = run_turn(provider, USER, registry, gate)
+    assert "send_message: denied" in result.answer
+    assert "set_reminder: done" in result.answer
+    assert len(result.answer.splitlines()) >= 2
+
+
+def test_interrupted_second_question():
+    calls = [call(1, "send_message", MESSAGE), call(2, "send_message", MESSAGE)]
+    store, registry, ask, provider, gate = setup([reply("", calls), reply("x")], True, False)
+    result = run_turn(provider, USER, registry, gate)
+    assert len(store.list_messages()) == 1
+    assert [o.status for o in result.outcomes] == ["done", "denied"]
+    assert result.answer == "x"
+
+
+def test_provider_failure_after_tools_propagates():
+    c = call(1, "set_reminder", REMINDER)
+    store, registry, ask, provider, gate = setup([reply("", [c]), ProviderError("down")])
+    before = len(store.list_reminders())
+    with pytest.raises(ProviderError):
+        run_turn(provider, USER, registry, gate)
+    assert len(store.list_reminders()) == before + 1
+
+
+def test_log_lines(caplog):
+    calls = [call(1, "set_reminder", REMINDER), call(2, "send_message", MESSAGE)]
+    store, registry, ask, provider, gate = setup([reply("", calls), reply("x")], False)
+    with caplog.at_level(logging.INFO, logger="iris.harness.tool_turn"):
+        run_turn(provider, USER, registry, gate)
+    messages = [r.getMessage() for r in caplog.records if r.name == "iris.harness.tool_turn"]
+    assert messages == ["call 1/2: set_reminder done", "call 2/2: send_message denied"]
+    assert not any("Marta" in m or "Arrivo" in m for m in messages)
+
+
+def test_name_with_control_characters_is_one_line(caplog):
+    c = call(1, "bad\nname\x1b[0m", "{}")
+    store, registry, ask, provider, gate = setup([reply("", [c]), reply("x")])
+    with caplog.at_level(logging.INFO, logger="iris.harness.tool_turn"):
+        run_turn(provider, USER, registry, gate)
+    messages = [r.getMessage() for r in caplog.records if r.name == "iris.harness.tool_turn"]
+    assert len(messages) == 1 and "\n" not in messages[0] and "\x1b" not in messages[0]
+
+
+def test_only_the_turn_executes_tools():
+    root = pathlib.Path(__file__).resolve().parent.parent / "iris"
+    users = set()
+    for path in root.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "execute":
+                users.add(path.relative_to(root).as_posix())
+    assert users == {"harness/tool_turn.py"}
+
+
+def test_outcome_status_values():
+    from iris.schemas.tools import ToolResult
+
+    c = call(1, "x", "{}")
+    assert Outcome(c, ToolResult("c1", "ok")).status == "done"
+    assert Outcome(c, ToolResult("c1", "", DENIED)).status == "denied"
+    assert Outcome(c, ToolResult("c1", "", "bad")).status == "failed"
