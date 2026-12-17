@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ValidationError
 
+from iris.harness.problems import describe, duplicate_keys, one_line, validation_problems
 from iris.schemas.domain import Schema
 from iris.schemas.llm import Usage
 
@@ -26,24 +27,22 @@ def _unfence(text: str) -> str:
     return match.group(1) if match else text
 
 
-def one_line(text: str) -> str:
-    """The text on one line, without control characters: safe to print as an error."""
-    printable = "".join(c if c.isprintable() else " " for c in text)
-    return " ".join(printable.split())
-
-
 def parse(raw: str, schema: type[Schema]) -> tuple[object | None, str | None]:
-    """Return (instance, None) or (None, error); never raises. The error is one line."""
+    """Return (instance, None) or (None, error); never raises. The error is one line.
+
+    A repeated key is refused even when the schema would accept the last value.
+    """
+    text = _unfence(raw.strip())
+    repeated = [f"duplicate key: {name}" for name in duplicate_keys(text)]
     try:
-        return schema.model_validate_json(_unfence(raw.strip())), None
+        instance = schema.model_validate_json(text)
     except ValidationError as exc:
-        problems = []
-        for item in exc.errors(include_input=False, include_url=False):
-            where = ".".join(str(part) for part in item["loc"])
-            problems.append(f"{where}: {item['msg']}" if where else item["msg"])
-        return None, one_line("; ".join(problems))
+        return None, describe(repeated + validation_problems(exc))
     except Exception as exc:
-        return None, one_line(f"{type(exc).__name__}: {exc}")
+        return None, describe(repeated + [f"{type(exc).__name__}: {exc}"])
+    if repeated:
+        return None, describe(repeated)
+    return instance, None
 
 
 def schema_instructions(schema: type[Schema]) -> str:

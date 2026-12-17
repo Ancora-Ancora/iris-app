@@ -128,3 +128,36 @@ def test_schema_instructions():
     note = schema_instructions(Note)
     assert "created_at" in note
     assert "needs_approval" not in note
+
+
+def test_duplicate_key_is_refused():
+    raw = '{"message": "a", "actions": [], "needs_approval": true, "needs_approval": false}'
+    value, error = parse(raw, AgentResponse)
+    assert value is None
+    assert "needs_approval" in error
+
+
+def test_duplicate_key_in_a_code_block():
+    raw = '```json\n{"message": "a", "needs_approval": true, "needs_approval": false}\n```'
+    value, error = parse(raw, AgentResponse)
+    assert value is None
+    assert "needs_approval" in error
+
+
+def test_duplicate_key_and_missing_field_both_named():
+    value, error = parse('{"message": "a", "message": "b"}', AgentResponse)
+    assert value is None
+    assert "duplicate key: message" in error
+    assert "needs_approval" in error
+
+
+def test_many_problems_are_bounded():
+    _, error = parse(_dump(actions=list(range(20000))), AgentResponse)
+    assert "actions.0" in error and "actions.9" in error and "actions.10" not in error
+    assert error.endswith("and 19990 more problems")
+    assert len(error) < 2500
+
+
+def test_long_unknown_field_is_bounded():
+    _, error = parse(_dump(**{"x" * 100000: 1}), AgentResponse)
+    assert len(error) <= 200 and error.endswith("…")
