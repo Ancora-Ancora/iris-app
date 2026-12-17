@@ -5,6 +5,7 @@ from __future__ import annotations
 import abc
 import importlib
 from collections.abc import Callable
+from typing import Any
 
 from iris.config import Settings
 from iris.schemas.llm import LLMResponse
@@ -17,9 +18,18 @@ class ProviderError(Exception):
 class LLMProvider(abc.ABC):
     @abc.abstractmethod
     def complete(
-        self, messages: list[dict[str, str]], tools: list[dict] | None = None
+        self, messages: list[dict[str, Any]], tools: list[dict] | None = None
     ) -> LLMResponse:
-        """Send the conversation to the model and return a normalized response."""
+        """Send the conversation to the model and return a normalized response.
+
+        Neutral message format, translated by each provider to its vendor:
+        - {"role": "system" | "user", "content": str}
+        - {"role": "assistant", "content": str, "tool_calls": list[ToolCall]}; the key
+          is optional and the content may be blank when calls are present
+        - {"role": "tool", "tool_call_id": str, "content": str}, the outcome of one call
+        A tool offered to the model is {"name", "description", "parameters"}, with
+        `parameters` a JSON Schema object. No tools (None or empty) means none offered.
+        """
 
 
 ProviderFactory = Callable[[Settings], LLMProvider]

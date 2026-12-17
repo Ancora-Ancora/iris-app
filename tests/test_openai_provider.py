@@ -49,10 +49,10 @@ class FakeClient:
 MESSAGES = [{"role": "system", "content": "S"}, {"role": "user", "content": "Q"}]
 
 
-def complete(response=None, messages=MESSAGES, settings=None):
+def complete(response=None, messages=MESSAGES, settings=None, tools=None):
     client = FakeClient(response or make_response())
     provider = OpenAIProvider(settings or make_settings(), client=client)
-    return provider.complete(messages), client
+    return provider.complete(messages, tools), client
 
 
 def test_system_messages_become_instructions():
@@ -112,6 +112,84 @@ def test_function_call_items_become_tool_calls():
     result, _ = complete(make_response(output=[item]))
     assert result.tool_calls == [ToolCall(id="c1", name="now", arguments='{"tz": "UTC"}')]
     assert result.finish_reason == "tool_calls"
+
+
+TOOLS = [
+    {"name": "save_note", "description": "Save a note", "parameters": {"type": "object"}},
+    {"name": "recall", "description": "Recall", "parameters": {"type": "object"}},
+]
+CALLS = [ToolCall("c1", "save_note", '{"content": "x"}'), ToolCall("c2", "recall", "{}")]
+CONVERSATION = [
+    {"role": "system", "content": "S"},
+    {"role": "user", "content": "Q"},
+    {"role": "assistant", "content": "One moment", "tool_calls": CALLS},
+    {"role": "tool", "tool_call_id": "c1", "content": "ok"},
+    {"role": "tool", "tool_call_id": "c2", "content": "[]"},
+]
+
+
+def test_tools_offered():
+    _, client = complete(tools=TOOLS)
+    assert client.calls[0]["tools"] == [{"type": "function", "strict": False, **t} for t in TOOLS]
+
+
+@pytest.mark.parametrize("tools", [None, []])
+def test_no_tools_offered(tools):
+    _, client = complete(tools=tools)
+    assert "tools" not in client.calls[0]
+
+
+def test_calls_and_outcomes_in_the_input():
+    _, client = complete(messages=CONVERSATION)
+    assert client.calls[0]["input"] == [
+        {"role": "user", "content": "Q"},
+        {"role": "assistant", "content": "One moment"},
+        {"type": "function_call", "call_id": "c1", "name": "save_note",
+         "arguments": '{"content": "x"}'},
+        {"type": "function_call", "call_id": "c2", "name": "recall", "arguments": "{}"},
+        {"type": "function_call_output", "call_id": "c1", "output": "ok"},
+        {"type": "function_call_output", "call_id": "c2", "output": "[]"},
+    ]
+
+
+@pytest.mark.parametrize("text", ["", "  "])
+def test_blank_assistant_text_with_calls_gives_no_text_item(text):
+    messages = [
+        {"role": "user", "content": "Q"},
+        {"role": "assistant", "content": text, "tool_calls": CALLS[:1]},
+    ]
+    _, client = complete(messages=messages)
+    assert [i.get("type") for i in client.calls[0]["input"]] == [None, "function_call"]
+
+
+def _two_calls(**overrides):
+    items = [
+        SimpleNamespace(type="function_call", call_id="c1", name="save_note", arguments="{}"),
+        SimpleNamespace(type="function_call", call_id="c2", name="recall", arguments="{}"),
+    ]
+    return make_response(output=items, **overrides)
+
+
+def test_two_function_calls_in_order():
+    result, _ = complete(_two_calls())
+    assert [c.id for c in result.tool_calls] == ["c1", "c2"]
+    assert result.finish_reason == "tool_calls"
+
+
+@pytest.mark.parametrize(
+    "overrides, reason",
+    [
+        (dict(status="incomplete",
+              incomplete_details=SimpleNamespace(reason="max_output_tokens")), "length"),
+        (dict(status="incomplete",
+              incomplete_details=SimpleNamespace(reason="content_filter")), "content_filter"),
+        (dict(status="failed"), "other"),
+    ],
+)
+def test_calls_kept_when_answer_not_completed(overrides, reason):
+    result, _ = complete(_two_calls(**overrides))
+    assert [c.id for c in result.tool_calls] == ["c1", "c2"]
+    assert result.finish_reason == reason
 
 
 def test_missing_text_and_usage_normalize_to_empty():

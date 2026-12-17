@@ -19,19 +19,16 @@ class OpenAIProvider(LLMProvider):
         self._client = client
 
     def complete(
-        self, messages: list[dict[str, str]], tools: list[dict] | None = None
+        self, messages: list[dict[str, Any]], tools: list[dict] | None = None
     ) -> LLMResponse:
-        # `tools` is accepted for the contract and ignored in this step.
         system = [m["content"] for m in messages if m["role"] == "system"]
         request: dict[str, Any] = {
             "model": self._settings.model,
-            "input": [
-                {"role": m["role"], "content": m["content"]}
-                for m in messages
-                if m["role"] != "system"
-            ],
+            "input": _input_items(messages),
             "store": False,
         }
+        if tools:
+            request["tools"] = [{"type": "function", "strict": False, **t} for t in tools]
         if system:
             request["instructions"] = "\n\n".join(system)
         try:
@@ -39,6 +36,28 @@ class OpenAIProvider(LLMProvider):
         except openai.OpenAIError as exc:
             raise ProviderError(str(exc)) from exc
         return _normalize(response)
+
+
+def _input_items(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for m in messages:
+        role = m["role"]
+        if role == "system":
+            continue
+        if role == "tool":
+            items.append(
+                {"type": "function_call_output", "call_id": m["tool_call_id"],
+                 "output": m["content"]}
+            )
+            continue
+        calls = m.get("tool_calls") or []
+        if not calls or m["content"].strip():
+            items.append({"role": role, "content": m["content"]})
+        items.extend(
+            {"type": "function_call", "call_id": c.id, "name": c.name, "arguments": c.arguments}
+            for c in calls
+        )
+    return items
 
 
 def _normalize(response: Any) -> LLMResponse:
@@ -52,14 +71,14 @@ def _normalize(response: Any) -> LLMResponse:
         content=getattr(response, "output_text", None) or "",
         tool_calls=tool_calls,
         usage=Usage(usage.input_tokens, usage.output_tokens) if usage else Usage(0, 0),
-        finish_reason="tool_calls" if tool_calls else _finish_reason(response),
+        finish_reason=_finish_reason(response, bool(tool_calls)),
     )
 
 
-def _finish_reason(response: Any) -> str:
+def _finish_reason(response: Any, has_calls: bool) -> str:
     status = getattr(response, "status", None)
     if status == "completed":
-        return "stop"
+        return "tool_calls" if has_calls else "stop"
     if status == "incomplete":
         reason = getattr(getattr(response, "incomplete_details", None), "reason", None)
         if reason == "max_output_tokens":
