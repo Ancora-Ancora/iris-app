@@ -161,6 +161,8 @@ class ToolRegistry:
             problems = _arguments_problems(call.arguments, validator)
         except RecursionError:
             problems = ["arguments are nested too deeply"]
+        except Exception:
+            problems = ["arguments cannot be checked"]
         if problems:
             return self._error(call, describe(problems)), {}
         arguments = _decode(call.arguments)

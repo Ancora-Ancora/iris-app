@@ -236,3 +236,25 @@ def test_outcome_status_values():
     assert Outcome(c, ToolResult("c1", "ok")).status == "done"
     assert Outcome(c, ToolResult("c1", "", DENIED)).status == "denied"
     assert Outcome(c, ToolResult("c1", "", "bad")).status == "failed"
+
+
+def test_unresolvable_reference_is_an_error_not_a_crash():
+    store, registry, ask, provider, gate = setup(
+        [reply("", [call(1, "ref", '{"a": 1}')]), reply("ok")]
+    )
+    schema = {"type": "object", "properties": {"a": {"$ref": "#/$defs/missing"}}}
+    registry.register(ToolSpec("ref", "Refers.", schema, RiskLevel.READ_ONLY), lambda **kw: "x")
+    result = run_turn(provider, USER, registry, gate)
+    assert result.outcomes[0].result.error == "arguments cannot be checked"
+    assert result.outcomes[0].status == "failed"
+
+
+def test_overflowing_multiple_of_is_an_error_not_a_crash():
+    store, registry, ask, provider, gate = setup(
+        [reply("", [call(1, "mult", '{"a": 1e999}')]), reply("ok")]
+    )
+    schema = {"type": "object", "properties": {"a": {"multipleOf": 0.1}}}
+    registry.register(ToolSpec("mult", "Multiples.", schema, RiskLevel.READ_ONLY), lambda **kw: "x")
+    result = run_turn(provider, USER, registry, gate)
+    assert result.outcomes[0].result.error == "arguments cannot be checked"
+
