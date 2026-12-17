@@ -20,13 +20,13 @@ def test_no_match_or_no_long_word():
 
 
 def test_more_matching_words_rank_first():
-    pages = search("library orari treno")
-    assert len(pages) >= 2
-    assert "treno" in (pages[0]["title"] + pages[0]["text"]).casefold() or "train" in (
-        pages[0]["title"] + pages[0]["text"]
-    ).casefold()
-    both = search("milano roma")
-    assert both[0]["title"] == search("milano roma treno")[0]["title"]
+    titles = [p["title"] for p in search("orari biblioteca")]
+    assert titles == ["City library opening hours", "Milano-Roma train timetable"]
+
+
+def test_repeated_word_counts_once():
+    titles = [p["title"] for p in search("treno treno treno biblioteca libri")]
+    assert titles == ["City library opening hours", "Milano-Roma train timetable"]
 
 
 def test_results_are_copies():

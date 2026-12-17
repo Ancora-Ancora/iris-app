@@ -32,7 +32,7 @@ _PAGES = [
 
 def search(query: str) -> list[dict[str, str]]:
     """Pages matching the words (3+ letters) of the query, best first, as fresh dicts."""
-    words = re.findall(r"\w{3,}", query.casefold())
+    words = set(re.findall(r"\w{3,}", query.casefold()))
     scored = []
     for page in _PAGES:
         haystack = " ".join((page["title"], page["text"], page["keywords"])).casefold()
