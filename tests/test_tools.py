@@ -179,3 +179,13 @@ def test_repeated_recipient_sends_nothing(store, registry):
     result = registry.execute(ToolCall("c1", "send_message", raw))
     assert result.error == "duplicate key: to"
     assert store.list_messages() == []
+
+
+def test_sent_text_keeps_its_inner_whitespace(store, registry):
+    text = "Ciao  Marta,\n\n\tarrivo alle 8.\n  A dopo"
+    arguments = {"to": "Marta", "text": f"\n {text} \n"}
+    shown = _preview(registry, **arguments)
+    result = registry.execute(call("send_message", **arguments))
+    assert store.list_messages()[0].text == text
+    assert json.loads(result.content)["sent"]["text"] == text
+    assert shown.split("\n")[1:] == [f"| {line}" for line in text.split("\n")]
