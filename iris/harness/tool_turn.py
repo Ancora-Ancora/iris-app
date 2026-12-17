@@ -55,11 +55,11 @@ def _handle(
     registry: ToolRegistry,
     gate: ApprovalGate,
 ) -> ToolResult:
-    if position > MAX_CALLS:
-        return ToolResult(call.id, "", f"not handled: at most {MAX_CALLS} calls per turn")
     if finish_reason in _INCOMPLETE:
         message = f"not handled: the request was incomplete (finish reason {finish_reason})"
         return ToolResult(call.id, "", message)
+    if position > MAX_CALLS:
+        return ToolResult(call.id, "", f"not handled: at most {MAX_CALLS} calls per turn")
     refused = registry.check(call)
     if refused is not None:
         return refused

@@ -272,3 +272,11 @@ def test_tool_failing_with_the_text_denied_is_a_failure():
     assert result.outcomes[0].status == "failed"
     assert provider.calls[1][-1]["content"] == "ERROR: the tool failed: DENIED"
 
+
+
+def test_ninth_call_of_a_truncated_answer_names_the_incomplete_request():
+    calls = [call(n, "set_reminder", REMINDER) for n in range(1, 10)]
+    store, registry, ask, provider, gate = setup([reply("", calls, "length"), reply("x")])
+    result = run_turn(provider, USER, registry, gate)
+    expected = "not handled: the request was incomplete (finish reason length)"
+    assert {o.result.error for o in result.outcomes} == {expected}
