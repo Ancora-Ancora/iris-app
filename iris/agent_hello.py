@@ -12,16 +12,19 @@ from iris.effects import print_effects, turn_line
 from iris.gates.approval import ApprovalGate, ask_on_terminal, deny_all
 from iris.harness.gateway import ProviderError, create_provider
 from iris.harness.loop import AgentLoop
+from iris.harness.context_archive import ContextArchive
 from iris.harness.context_manager import ContextManager
 from iris.harness.problems import one_line
 from iris.harness.prompt_loader import load_system_prompt
 from iris.harness.turn_controller import TurnController
 from iris.mock_backend.store import Store
+from iris.schemas.context import ContextPolicy, measures_as_dict
 from iris.schemas.run import StopReason, Turn, run_as_dict
 from iris.schemas.text import visible_only
 from iris.tools import build_registry
 
 _TURN_LOGGER = "iris.harness.tool_turn"
+_CONTEXT_LOGGER = "iris.harness.context_manager"
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -58,7 +61,7 @@ def _print_turn(turn: Turn) -> None:
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     request = " ".join(args.request)
-    logger = logging.getLogger(_TURN_LOGGER)
+    loggers = [logging.getLogger(_TURN_LOGGER), logging.getLogger(_CONTEXT_LOGGER)]
     try:
         settings = load_settings(
             {
@@ -72,9 +75,14 @@ def main(argv: list[str] | None = None) -> int:
         provider = create_provider(settings)
         identity = load_system_prompt(str(settings.identity_path))
         store = Store()
-        registry = build_registry(store)
+        archive = ContextArchive(settings.max_tool_result_tokens)
+        registry = build_registry(store, archive)
         gate = ApprovalGate(registry, deny_all if args.nega else ask_on_terminal)
-        context = ContextManager(identity)
+        policy = ContextPolicy(
+            max_tokens=settings.context_max_tokens,
+            max_tool_result_tokens=settings.max_tool_result_tokens,
+        )
+        context = ContextManager(identity, policy, archive)
         controller = TurnController(settings.max_turns, settings.max_seconds, settings.max_tokens)
     except (ConfigError, FileNotFoundError, ValueError, ProviderError) as error:
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
@@ -87,12 +95,13 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
     handler = None
-    saved_level = logger.level
+    saved_levels = [logger.level for logger in loggers]
     if args.verbose:
         handler = logging.StreamHandler(sys.stderr)
         handler.setFormatter(logging.Formatter("[%(message)s]"))
-        logger.addHandler(handler)
-        logger.setLevel(logging.INFO)
+        for logger in loggers:
+            logger.addHandler(handler)
+            logger.setLevel(logging.INFO)
     before = store.snapshot()
     try:
         try:
@@ -101,17 +110,25 @@ def main(argv: list[str] | None = None) -> int:
             print(f"iris: {one_line(str(error))}", file=sys.stderr)
             return 1
         finally:
-            if handler is not None:
-                logger.removeHandler(handler)
-            logger.setLevel(saved_level)
+            for logger, level in zip(loggers, saved_levels):
+                if handler is not None:
+                    logger.removeHandler(handler)
+                logger.setLevel(level)
         stop = f"stop: {run.stop_reason.value}"
         if run.stop_detail:
             stop += f" ({one_line(run.stop_detail)})"
         print(stop, file=sys.stderr)
         if args.verbose:
+            measures = context.measures
+            print(
+                f"[context: {len(measures.requests)} requests, peak about {measures.peak} tokens, "
+                f"total about {measures.total}]",
+                file=sys.stderr,
+            )
             print(f"[run_id={run.run_id}]", file=sys.stderr)
         if args.trace:
-            print(json.dumps(run_as_dict(run), indent=2), file=sys.stderr)
+            data = {**run_as_dict(run), "context": measures_as_dict(context.measures)}
+            print(json.dumps(data, indent=2), file=sys.stderr)
     finally:
         print_effects(before, store.snapshot())
     print(visible_only(run.final_message or ""))

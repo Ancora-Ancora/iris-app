@@ -169,6 +169,15 @@ the effects on the mock store as for `tools_hello`. The exit status is 1 only wh
 as `error` (or on a configuration, identity or provider error before the Run); a Run stopped by a
 limit or a denial exits 0, and a usage error exits 2.
 
+Context (`04-context-a`): the command applies the context policy from `IRIS_CONTEXT_MAX_TOKENS`
+and `IRIS_MAX_TOOL_RESULT_TOKENS`. It offers a sixth Tool, `read_archive` (read-only, never asks
+for approval), which reads a portion of an archived oversized result by reference, first line and
+number of lines; `tools_hello` keeps its five. A Context over budget sends no request and stops as
+`error`. With `--verbose` stderr shows `[context <n>: about <t> tokens, <r> reused]` for each
+request and, after the Run, `[context: <n> requests, peak about <p> tokens, total about <t>]`;
+`--trace` adds a `context` key to the JSON with the same measures. Without these options nothing
+about the Context is printed.
+
 The correction loop demo needs no key and no network.
 
 ```bash

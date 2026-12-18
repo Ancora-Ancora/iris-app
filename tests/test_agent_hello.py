@@ -1,3 +1,5 @@
+import logging
+import re
 import json
 
 import pytest
@@ -155,3 +157,67 @@ def test_call_proposed_after_a_denial_is_shown_as_not_run(script, ask, capsys):
     assert "turn 1: send_message denied" in err
     assert "turn 2: send_message not run" in err
     assert "failed" not in err
+
+
+READ = ("read_archive", {"ref": "arc-9"})
+
+
+def test_first_request_offers_six_tools_and_reading_asks_nobody(script, ask):
+    provider = script(calls(READ), answer("Done."))
+    assert main(["Read it"]) == 0
+    names = [t["function"]["name"] if "function" in t else t["name"] for t in provider.requests[0][1]]
+    assert len(names) == 6 and names[-1] == "read_archive"
+    assert ask == []
+
+
+def test_context_over_budget(script, ask, capsys, monkeypatch):
+    monkeypatch.setenv("IRIS_CONTEXT_MAX_TOKENS", "10")
+    provider = script(answer("unused"))
+    assert main(["Search"]) == 1
+    captured = capsys.readouterr()
+    assert provider.requests == []
+    assert "stop: error (context budget of 10 tokens exceeded: about " in captured.err
+    assert captured.out.startswith("I stopped before finishing: the context does not fit its budget.")
+
+
+def three_steps():
+    return [calls(SEARCH), calls(NOTE), answer("All done.")]
+
+
+def test_verbose_shows_the_context_measures(script, ask, capsys):
+    script(*three_steps())
+    main(["--verbose", "Search and note"])
+    lines = capsys.readouterr().err.splitlines()
+    per_request = [line for line in lines if line.startswith("[context ")]
+    assert len(per_request) == 3
+    assert re.fullmatch(r"\[context 1: about \d+ tokens, 0 reused\]", per_request[0])
+    assert per_request[2].startswith("[context 3: about ")
+    assert any(
+        re.fullmatch(r"\[context: 3 requests, peak about \d+ tokens, total about \d+\]", line)
+        for line in lines
+    )
+
+
+def test_trace_holds_the_measures(script, ask, capsys):
+    script(*three_steps())
+    main(["--trace", "Search and note"])
+    err = capsys.readouterr().err
+    data, _ = json.JSONDecoder().raw_decode(err[err.index("{") :])
+    assert len(data["context"]["requests"]) == 3
+    assert {"peak", "total"} <= data["context"].keys()
+    assert {"run_id", "usage", "started_at", "ended_at", "turns", "stop_reason"} <= data.keys()
+
+
+def test_no_context_line_by_default(script, ask, capsys):
+    script(*three_steps())
+    main(["Search and note"])
+    assert "context" not in capsys.readouterr().err
+
+
+def test_log_handlers_and_levels_are_restored(script, ask):
+    names = ["iris.harness.tool_turn", "iris.harness.context_manager"]
+    before = [(logging.getLogger(n).handlers[:], logging.getLogger(n).level) for n in names]
+    script(*three_steps())
+    main(["--verbose", "Search and note"])
+    after = [(logging.getLogger(n).handlers[:], logging.getLogger(n).level) for n in names]
+    assert after == before
