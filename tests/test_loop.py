@@ -314,6 +314,16 @@ def test_denial_then_provider_error_gives_fixed_text():
     assert len(run.turns) == 1
 
 
+def test_denial_then_provider_error_is_logged(caplog):
+    loop, _, _, _, _ = make([calls(MESSAGE), ProviderError("down\nnow")], reply=False)
+    with caplog.at_level(logging.WARNING, logger="iris.harness.loop"):
+        run = loop.run("go")
+    assert run.stop_detail is None
+    assert [r.getMessage() for r in caplog.records] == [
+        "final request after a denial failed: down now"
+    ]
+
+
 def test_denial_then_blank_answer_gives_fixed_text():
     loop, _, _, _, _ = make([calls(MESSAGE), answer("  ")], reply=False)
     run = loop.run("go")

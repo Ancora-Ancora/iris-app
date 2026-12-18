@@ -149,7 +149,8 @@ class AgentLoop:
             return finish(StopReason.DENIED, None, fallback)
         try:
             response = self._provider.complete(messages, None)
-        except ProviderError:
+        except ProviderError as error:
+            _log.warning("final request after a denial failed: %s", one_line(str(error)))
             return finish(StopReason.DENIED, None, fallback)
         turn = Turn(
             len(turns) + 1, [], [], response.content or None, response.usage,
