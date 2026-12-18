@@ -7,12 +7,17 @@ import pytest
 
 from iris.gates.approval import ApprovalGate
 from iris.harness.gateway import ProviderError
+from iris.harness.context_archive import ContextArchive
+from iris.harness.context_manager import ContextManager
 from iris.harness.loop import AgentLoop
+from iris.harness.now import date_line
 from iris.harness.scripted import FakeClock, ScriptedProvider, answer, calls
 from iris.harness.turn_controller import TurnController
 from iris.mock_backend.store import Store
+from iris.schemas.context import ContextPolicy
 from iris.schemas.llm import LLMResponse, Usage
 from iris.schemas.run import StopReason
+from iris.schemas.tools import RiskLevel, ToolSpec
 from iris.tools import build_registry
 
 START = datetime(2026, 12, 18, 10, 0, tzinfo=timezone(timedelta(hours=1)))
@@ -33,15 +38,15 @@ class Ask:
         return self.reply
 
 
-def make(steps, *, reply=True, clock=None, on_turn=None, **limits):
+def make(steps, *, reply=True, clock=None, on_turn=None, context=None, registry=None, **limits):
     store = Store()
-    registry = build_registry(store)
+    registry = registry or build_registry(store)
     ask = Ask(reply)
     provider = ScriptedProvider(steps)
     clock = clock or FakeClock(START)
     controller = TurnController(clock=clock, **limits)
     loop = AgentLoop(
-        provider, registry, ApprovalGate(registry, ask), "You are IRIS.",
+        provider, registry, ApprovalGate(registry, ask), context or ContextManager("You are IRIS."),
         controller=controller, on_turn=on_turn,
     )
     return loop, provider, store, ask, clock
@@ -70,7 +75,7 @@ def test_third_request_holds_the_whole_conversation_in_order():
         "system", "user", "assistant", "tool", "assistant", "tool",
     ]
     assert messages[0]["content"] == "You are IRIS."
-    assert messages[1]["content"] == "find iris and note it"
+    assert messages[1]["content"] == f"{date_line(START)}\n\nfind iris and note it"
     assert messages[2]["tool_calls"] == run.turns[0].proposed_calls
     assert messages[4]["tool_calls"] == run.turns[1].proposed_calls
     assert messages[3]["tool_call_id"] == run.turns[0].proposed_calls[0].id
@@ -459,3 +464,149 @@ def test_every_stop_reason_is_reachable():
         make([calls(MESSAGE), answer("no")], reply=False)[0].run("x").stop_reason,
     }
     assert reached == set(StopReason)
+
+
+# --- the loop on the context manager
+
+def measures_of(steps, request="go", **kw):
+    """Tokens of each request of a run with the default budget."""
+    context = ContextManager("You are IRIS.")
+    loop, *_ = make(steps, context=context, **kw)
+    loop.run(request)
+    return [m.tokens for m in context.measures.requests]
+
+
+def test_every_request_holds_the_date_of_the_clock_in_the_persons_message():
+    loop, provider, _, _, _ = make([calls(SEARCH), calls(NOTE), answer("ok")])
+    run = loop.run("find iris")
+    assert run.started_at == START
+    for messages, _tools in provider.requests:
+        assert messages[1]["content"] == f"{date_line(run.started_at)}\n\nfind iris"
+
+
+def test_identity_over_budget_sends_nothing():
+    context = ContextManager("x" * 600, ContextPolicy(max_tokens=100))
+    loop, provider, _, _, _ = make([answer("never")], context=context)
+    run = loop.run("go")
+    assert provider.requests == []
+    assert run.stop_reason is StopReason.ERROR
+    assert run.turns == []
+    assert run.stop_detail.startswith("context budget of 100 tokens exceeded: about ")
+    assert run.final_message == (
+        "I stopped before finishing: the context does not fit its budget.\n"
+        "What happened:\nNo action was taken."
+    )
+
+
+def test_second_request_over_budget_keeps_the_first_turn():
+    steps = lambda: [calls(NOTE), answer("ok")]  # noqa: E731
+    first, second = measures_of(steps())
+    assert second > first
+    context = ContextManager("You are IRIS.", ContextPolicy(max_tokens=second - 1))
+    loop, provider, store, _, _ = make(steps(), context=context)
+    before = len(store.list_notes())
+    run = loop.run("go")
+    assert len(provider.requests) == 1
+    assert run.stop_reason is StopReason.ERROR
+    assert len(run.turns) == 1
+    assert len(store.list_notes()) == before + 1
+    assert run.stop_detail == f"context budget of {second - 1} tokens exceeded: about {second} needed"
+    assert run.final_message == (
+        "I stopped before finishing: the context does not fit its budget.\n"
+        "What happened:\nsave_note: done"
+    )
+
+
+LONG_MESSAGE = ("send_message", {"to": "marta", "text": "x" * 20000})
+
+
+def test_denial_then_final_request_over_budget_stops_denied():
+    steps = lambda: [calls(LONG_MESSAGE), answer("not sent")]  # noqa: E731
+    first, final = measures_of(steps(), reply=False)
+    assert final > first
+    context = ContextManager("You are IRIS.", ContextPolicy(max_tokens=final - 1))
+    loop, provider, _, _, _ = make(steps(), reply=False, context=context)
+    run = loop.run("go")
+    assert len(provider.requests) == 1
+    assert run.stop_reason is StopReason.DENIED
+    assert run.final_message == f"{FIXED}\nWhat happened:\nsend_message: denied"
+
+
+def test_denial_then_final_budget_error_is_logged(caplog):
+    first, final = measures_of([calls(LONG_MESSAGE), answer("x")], reply=False)
+    context = ContextManager("You are IRIS.", ContextPolicy(max_tokens=final - 1))
+    loop, *_ = make([calls(LONG_MESSAGE), answer("x")], reply=False, context=context)
+    with caplog.at_level(logging.WARNING, logger="iris.harness.loop"):
+        loop.run("go")
+    assert [r.levelno for r in caplog.records] == [logging.WARNING]
+
+
+BIG = "\n".join(f"line {i} " + "w" * 40 for i in range(300))  # about 5 000 tokens
+BIG_CALL = ("big", {})
+
+
+def big_registry(text=BIG):
+    registry = build_registry(Store())
+    spec = ToolSpec("big", "Returns a long text.", {"type": "object", "properties": {}}, RiskLevel.READ_ONLY)
+    registry.register(spec, lambda: text)
+    return registry
+
+
+def test_large_result_is_archived_and_referenced_in_every_later_request():
+    steps = [calls(BIG_CALL)] + [calls(SEARCH)] * 3 + [answer("ok")]
+    loop, provider, _, _, _ = make(steps, registry=big_registry())
+    run = loop.run("go")
+    assert len(provider.requests) == 5
+    seen = []
+    for messages, _tools in provider.requests[1:]:
+        tool = next(m for m in messages if m["role"] == "tool")
+        assert tool["content"] != BIG
+        assert BIG not in "".join(m["content"] or "" for m in messages)
+        seen.append(tool["content"])
+    assert len(set(seen)) == 1
+    assert seen[0].startswith("[archived result ")
+    assert run.turns[0].results[0].content == BIG
+
+
+def test_archive_holds_one_copy_of_a_large_result():
+    archive = ContextArchive()
+    context = ContextManager("You are IRIS.", archive=archive)
+    steps = [calls(BIG_CALL)] + [calls(SEARCH)] * 3 + [answer("ok")]
+    loop, *_ = make(steps, registry=big_registry(), context=context)
+    loop.run("go")
+    assert len(archive._entries) == 1
+
+
+def test_large_result_denied_next_turn_is_an_excerpt_in_the_final_request():
+    steps = [calls(BIG_CALL), calls(MESSAGE), answer("not sent")]
+    loop, provider, _, _, _ = make(steps, reply=False, registry=big_registry())
+    run = loop.run("go")
+    messages, tools = provider.requests[-1]
+    assert tools is None
+    assert run.stop_reason is StopReason.DENIED
+    joined = "".join(m["content"] or "" for m in messages)
+    assert BIG not in joined
+    assert "[archived result " in joined
+
+
+def test_result_under_the_threshold_stays_whole_until_it_is_over():
+    text = "\n".join(f"line {i} " + "w" * 40 for i in range(90))  # about 1 500 tokens
+    policy = ContextPolicy(max_tool_result_tokens=2000)
+    loop, provider, _, _, _ = make(
+        [calls(BIG_CALL), answer("ok")], registry=big_registry(text),
+        context=ContextManager("You are IRIS.", policy),
+    )
+    loop.run("go")
+    assert next(m for m in provider.requests[1][0] if m["role"] == "tool")["content"] == text
+    loop, provider, _, _, _ = make(
+        [calls(BIG_CALL), answer("ok")], registry=big_registry(text),
+        context=ContextManager("You are IRIS.", ContextPolicy(max_tool_result_tokens=1000)),
+    )
+    loop.run("go")
+    content = next(m for m in provider.requests[1][0] if m["role"] == "tool")["content"]
+    assert content.startswith("[archived result ")
+
+
+def test_loop_builds_no_message_dictionary():
+    source = pathlib.Path(__import__("iris.harness.loop", fromlist=["x"]).__file__).read_text()
+    assert '"role"' not in source

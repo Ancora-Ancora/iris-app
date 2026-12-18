@@ -6,14 +6,13 @@ import argparse
 import json
 import logging
 import sys
-from datetime import datetime
 
 from iris.config import ConfigError, load_settings
 from iris.effects import print_effects, turn_line
 from iris.gates.approval import ApprovalGate, ask_on_terminal, deny_all
 from iris.harness.gateway import ProviderError, create_provider
 from iris.harness.loop import AgentLoop
-from iris.harness.now import date_line, local_now
+from iris.harness.context_manager import ContextManager
 from iris.harness.problems import one_line
 from iris.harness.prompt_loader import load_system_prompt
 from iris.harness.turn_controller import TurnController
@@ -52,11 +51,6 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _now() -> datetime:
-    """The current local date and time, with UTC offset, to the second."""
-    return local_now()
-
-
 def _print_turn(turn: Turn) -> None:
     print(turn_line(turn), file=sys.stderr)
 
@@ -80,12 +74,12 @@ def main(argv: list[str] | None = None) -> int:
         store = Store()
         registry = build_registry(store)
         gate = ApprovalGate(registry, deny_all if args.nega else ask_on_terminal)
-        system = f"{identity}\n\n{date_line(_now())}"
+        context = ContextManager(identity)
         controller = TurnController(settings.max_turns, settings.max_seconds, settings.max_tokens)
     except (ConfigError, FileNotFoundError, ValueError, ProviderError) as error:
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
         return 1
-    loop = AgentLoop(provider, registry, gate, system, controller=controller, on_turn=_print_turn)
+    loop = AgentLoop(provider, registry, gate, context, controller=controller, on_turn=_print_turn)
     if args.verbose:
         print(
             f"[provider={settings.provider} model={settings.model} "

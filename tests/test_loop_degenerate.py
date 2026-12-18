@@ -2,6 +2,7 @@ import ast
 import pathlib
 
 from iris.gates.approval import ApprovalGate
+from iris.harness.context_manager import ContextManager
 from iris.harness.loop import AgentLoop
 from iris.harness.scripted import FakeClock, ScriptedProvider, answer, calls
 from iris.harness.turn_controller import TurnController
@@ -21,7 +22,8 @@ def run_with(steps, **limits):
     provider = ScriptedProvider(steps)
     controller = TurnController(clock=FakeClock(START), **limits)
     loop = AgentLoop(
-        provider, registry, ApprovalGate(registry, lambda description: True), "You are IRIS.",
+        provider, registry, ApprovalGate(registry, lambda description: True),
+        ContextManager("You are IRIS."),
         controller=controller,
     )
     return loop.run(REQUEST)

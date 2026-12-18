@@ -1,5 +1,4 @@
 import json
-from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -8,7 +7,6 @@ from iris.agent_hello import main
 from iris.harness.gateway import ProviderError
 from iris.harness.scripted import ScriptedProvider, answer, calls
 
-NOW = datetime(2026, 12, 17, 22, 0, tzinfo=timezone(timedelta(hours=1)))
 SEARCH = ("search_web", {"query": "python"})
 NOTE = ("save_note", {"content": "Buy milk"})
 MESSAGE = ("send_message", {"to": "marta", "text": "Arrivo alle 8"})
@@ -17,7 +15,6 @@ MESSAGE = ("send_message", {"to": "marta", "text": "Arrivo alle 8"})
 @pytest.fixture(autouse=True)
 def fixed(tmp_path, monkeypatch, fake_provider):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(iris.agent_hello, "_now", lambda: NOW)
 
 
 @pytest.fixture

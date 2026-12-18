@@ -17,6 +17,7 @@ from datetime import datetime, timedelta
 
 from iris.effects import turn_line
 from iris.gates.approval import ApprovalGate, ask_on_terminal
+from iris.harness.context_manager import ContextManager
 from iris.harness.gateway import ProviderError
 from iris.harness.loop import AgentLoop
 from iris.harness.problems import one_line
@@ -105,7 +106,7 @@ def main(argv: list[str] | None = None) -> int:
         provider,
         registry,
         gate,
-        "You are IRIS.",
+        ContextManager("You are IRIS."),
         controller=controller,
         on_turn=lambda turn: print(turn_line(turn)),
     )

@@ -8,14 +8,15 @@ import logging
 import uuid
 from datetime import datetime
 from collections.abc import Callable
-from typing import Any
 
 from iris.gates.approval import ApprovalGate
+from iris.harness.context_manager import ContextManager
 from iris.harness.gateway import LLMProvider, ProviderError
 from iris.harness.problems import one_line
 from iris.harness.tool_turn import Outcome, handle_calls, offered
 from iris.harness.turn_controller import TurnController, limit_sentence
-from iris.schemas.llm import Usage
+from iris.schemas.context import ContextBudgetExceeded, as_provider_dict
+from iris.schemas.llm import LLMResponse, Usage
 from iris.schemas.run import AgentRun, StopReason, Turn
 from iris.schemas.text import is_blank, visible_only
 from iris.tools.registry import ToolRegistry
@@ -48,7 +49,7 @@ class AgentLoop:
         provider: LLMProvider,
         registry: ToolRegistry,
         gate: ApprovalGate,
-        system: str,
+        context: ContextManager,
         *,
         controller: TurnController | None = None,
         on_turn: Callable[[Turn], None] | None = None,
@@ -56,17 +57,14 @@ class AgentLoop:
         self._provider = provider
         self._registry = registry
         self._gate = gate
-        self._system = system
+        self._context = context
         self._controller = controller or TurnController()
         self._on_turn = on_turn
 
     def run(self, user_message: str) -> AgentRun:
         run_id = str(uuid.uuid4())
         started_at = self._controller.clock()
-        messages: list[dict[str, Any]] = [
-            {"role": "system", "content": self._system},
-            {"role": "user", "content": user_message},
-        ]
+        self._context.start(user_message, at=started_at)
         turns: list[Turn] = []
         outcomes: list[Outcome] = []
 
@@ -83,7 +81,15 @@ class AgentLoop:
                 return finish(stop.reason, stop.detail, text)
 
             try:
-                response = self._provider.complete(messages, offered(self._registry))
+                response = self._request(
+                    _progress(run_id, turns, started_at), offered(self._registry)
+                )
+            except ContextBudgetExceeded as error:
+                text = (
+                    "I stopped before finishing: the context does not fit its budget.\n"
+                    f"{_happened(outcomes)}"
+                )
+                return finish(StopReason.ERROR, str(error), text)
             except ProviderError as error:
                 text = (
                     "I stopped before finishing: the model could not be reached.\n"
@@ -120,23 +126,11 @@ class AgentLoop:
                 parts.append(_happened(outcomes))
                 return finish(StopReason.ERROR, detail, "\n".join(parts))
 
-            messages.append(
-                {
-                    "role": "assistant",
-                    "content": response.content,
-                    "tool_calls": list(response.tool_calls),
-                }
-            )
-            messages.extend(o.message for o in handled)
-
             if any(o.status == "denied" for o in handled):
-                return self._after_denial(
-                    messages, run_id, started_at, turns, outcomes, finish
-                )
+                return self._after_denial(run_id, started_at, turns, outcomes, finish)
 
     def _after_denial(
         self,
-        messages: list[dict[str, Any]],
         run_id: str,
         started_at: datetime,
         turns: list[Turn],
@@ -148,8 +142,8 @@ class AgentLoop:
         if stop is not None:
             return finish(StopReason.DENIED, None, fallback)
         try:
-            response = self._provider.complete(messages, None)
-        except ProviderError as error:
+            response = self._request(_progress(run_id, turns, started_at), None)
+        except (ProviderError, ContextBudgetExceeded) as error:
             _log.warning("final request after a denial failed: %s", one_line(str(error)))
             return finish(StopReason.DENIED, None, fallback)
         turn = Turn(
@@ -160,6 +154,12 @@ class AgentLoop:
         self._notify(turn)
         text = fallback if is_blank(response.content) else response.content
         return finish(StopReason.DENIED, None, text)
+
+    def _request(self, run: AgentRun, tools: list[dict] | None) -> LLMResponse:
+        """One request on the context the manager builds for the Run so far."""
+        self._context.offer(tools)
+        messages = [as_provider_dict(m) for m in self._context.build(run)]
+        return self._provider.complete(messages, tools)
 
     def _notify(self, turn: Turn) -> None:
         if self._on_turn is None:
