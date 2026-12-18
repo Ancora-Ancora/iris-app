@@ -18,7 +18,17 @@ def test_archive_shows_excerpt_header_and_size(capsys):
 def test_archive_shows_the_read_and_its_detail(capsys):
     out = run(capsys, ["archivio"])
     assert 'call: read_archive({"ref": "arc-1", "offset": 235, "limit": 5})' in out
-    assert "result: " in out and DETAIL in out
+    after = out[out.index("call: read_archive") :].splitlines()
+    assert after[1].startswith("result: ") and DETAIL in after[1]
+
+
+def test_archive_shows_the_lines_the_excerpt_announces(capsys):
+    lines = run(capsys, ["archivio"]).splitlines()
+    at = next(i for i, line in enumerate(lines) if line.startswith("[archived result arc-1"))
+    k = int(re.search(r"the first (\d+) lines follow", lines[at]).group(1))
+    assert lines[at + 1 : at + 1 + k] == [
+        f"line {n}: nothing to report for this entry." for n in range(k)
+    ]
 
 
 def test_archive_detail_is_not_in_the_excerpt(capsys):

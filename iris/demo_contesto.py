@@ -59,7 +59,7 @@ class _ArchiveProvider(ScriptedProvider):
         print(f"request {n}: about {self._context.measures.requests[-1].tokens} tokens")
         last = messages[-1]
         if n == 2:
-            print(last["content"].splitlines()[0])
+            print(last["content"])  # the whole Excerpt
         if n == 3:
             found = re.search(r"access code is (\S+?)\.?$", last["content"], re.MULTILINE)
             code = found.group(1) if found else "unknown"
