@@ -1,0 +1,531 @@
+import io
+import os
+import re
+import select
+import subprocess
+import sys
+import textwrap
+import time
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+import iris.chat
+from iris.chat import main
+from iris.config import PROJECT_ROOT, ConfigError
+from iris.harness.gateway import LLMProvider, ProviderError
+from iris.harness.sample import EXCHANGES, SYSTEM, SampleProvider, simulated_summary
+from iris.harness.scripted import FakeClock, ScriptedProvider, answer, calls
+from iris.harness.turn_controller import TurnController
+
+NOTE = ("save_note", {"content": "Buy milk"})
+MESSAGE = ("send_message", {"to": "marta", "text": "Arrivo alle 8"})
+SEARCH = ("search_web", {"query": "python"})
+HINT = "[the context is full: write a shorter message or open a new chat]"
+
+
+class ChatProvider(LLMProvider):
+    """One step per request with Tools; a step may be any exception, KeyboardInterrupt included."""
+
+    def __init__(self, *steps, summary=None):
+        self._script = ScriptedProvider([s if not isinstance(s, BaseException) else answer("") for s in steps])
+        self._steps = steps
+        self._summary = summary or answer("short")
+        self.summary_requests = []
+
+    @property
+    def requests(self):
+        return [messages for messages, _ in self._script.requests]
+
+    def complete(self, messages, tools=None):
+        if tools is None:
+            self.summary_requests.append(messages)
+            return self._outcome(self._summary)
+        response = self._script.complete(messages, tools)
+        step = self._steps[min(len(self._script.requests), len(self._steps)) - 1]
+        return self._outcome(step) if isinstance(step, BaseException) else response
+
+    @staticmethod
+    def _outcome(step):
+        if isinstance(step, BaseException):
+            raise step
+        return step
+
+
+class Terminal:
+    """Standard input at a terminal: each item is a line, or an exception to raise; then the end."""
+
+    def __init__(self, *items):
+        self._items = list(items)
+
+    def isatty(self):
+        return True
+
+    def fileno(self):
+        raise io.UnsupportedOperation("fileno")
+
+    def readline(self):
+        item = self._items.pop(0) if self._items else ""
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+
+class TtyOut(io.StringIO):
+    def isatty(self):
+        return True
+
+
+@pytest.fixture(autouse=True)
+def fixed(tmp_path, monkeypatch, fake_provider):
+    monkeypatch.chdir(tmp_path)
+
+
+@pytest.fixture
+def script(monkeypatch):
+    def install(*steps, summary=None):
+        provider = ChatProvider(*steps, summary=summary)
+        monkeypatch.setattr(iris.chat, "create_provider", lambda settings: provider)
+        return provider
+
+    return install
+
+
+@pytest.fixture
+def pipe(monkeypatch):
+    def install(data):
+        raw = data if isinstance(data, bytes) else data.encode()
+        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8"))
+
+    return install
+
+
+def texts(messages):
+    return [m["content"] for m in messages]
+
+
+def request_of(messages):
+    """What the person wrote in the request in progress, without its date."""
+    last = [m["content"] for m in messages if m["role"] == "user"][-1]
+    return last.split("\n\n", 1)[1]
+
+
+# Chat with IRIS
+
+
+def test_second_request_builds_on_the_first(script, pipe, capsys):
+    provider = script(answer("Noted."), answer("It is 4817."))
+    pipe("The code is 4817\nWhat is the code?\n")
+    assert main([]) == 0
+    first, reply, second = provider.requests[1][1:]
+    assert first["role"] == "user" and first["content"].endswith("\n\nThe code is 4817")
+    assert reply == {"role": "assistant", "content": "Noted."}
+    assert second["content"].endswith("\n\nWhat is the code?")
+
+
+def test_standard_output_holds_exactly_the_answers(script, pipe, capsys):
+    script(calls(NOTE), answer("Saved."), answer("Two\nlines."), answer("x"))
+    pipe("Save\n\n   \n/context\n/aiuto\n!Go on\n/exit\nnever read\n")
+    assert main(["--verbose"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "Saved.\nTwo\nlines.\n"
+    assert "turn 1: save_note done" in captured.err
+    assert "stop:" not in captured.err
+
+
+def test_chat_goes_on_after_an_error(script, pipe, capsys):
+    script(ProviderError("down"), answer("Here I am."))
+    pipe("One\nTwo\n")
+    assert main([]) == 0
+    captured = capsys.readouterr()
+    assert captured.err.count("stop: error (down)") == 1
+    assert captured.err.count("stop:") == 1
+    assert captured.out.endswith("Here I am.\n")
+
+
+def test_piped_input_denies_a_critical_call_and_keeps_the_next_line(script, pipe, monkeypatch, capsys):
+    # The next line is a yes, and standard error is a terminal: it still may not answer the question.
+    provider = script(calls(MESSAGE), answer("Yes to what?"))
+    monkeypatch.setattr(sys, "stderr", TtyOut())
+    pipe("Tell Marta\ny\n")
+    assert main([]) == 0
+    err = sys.stderr.getvalue()
+    assert [request_of(m) for m in provider.requests] == ["Tell Marta", "y"]
+    assert "turn 1: send_message denied" in err and "stop: denied" in err
+    assert "Approve?" not in err and "you>" not in err
+    assert "[no effects]" in err
+    assert "you>" not in capsys.readouterr().out
+
+
+def test_blank_lines_and_a_lone_mark_are_ignored(script, pipe, capsys):
+    provider = script(answer("x"))
+    pipe("\n  \t \n\u200b\n!\n!  \n! \u200b\n")
+    assert main([]) == 0
+    captured = capsys.readouterr()
+    assert provider.requests == []
+    assert captured.out == "" and captured.err.splitlines() == ["[no effects]"]
+
+
+def test_pipe_with_invalid_bytes_crlf_and_no_last_newline(script, pipe, capsys):
+    provider = script(answer("ok"))
+    pipe(b"caff\xe8 nero\r\n  last one")
+    assert main([]) == 0
+    assert [request_of(m) for m in provider.requests] == ["caff\ufffd nero", "last one"]
+
+
+def test_unpaired_surrogates_are_replaced(script, monkeypatch):
+    provider = script(answer("ok"))
+    monkeypatch.setattr(sys, "stdin", Terminal("a\udce8b\n"))
+    assert main([]) == 0
+    assert request_of(provider.requests[0]) == "a\ufffdb"
+
+
+def test_closed_standard_input_is_the_end(script, monkeypatch, capsys):
+    script(answer("x"))
+    monkeypatch.setattr(sys, "stdin", None)
+    assert main([]) == 0
+    assert capsys.readouterr().err == "[no effects]\n"
+
+
+def test_prompt_at_a_terminal(script, monkeypatch, capsys):
+    script(answer("Hello."))
+    out = TtyOut()
+    monkeypatch.setattr(sys, "stdin", Terminal("Hi\n"))
+    monkeypatch.setattr(sys, "stdout", out)
+    assert main([]) == 0
+    assert out.getvalue() == "you> Hello.\nyou> "
+    assert "you>" not in capsys.readouterr().err
+
+
+def test_prompt_goes_to_standard_error_when_the_output_is_not_a_terminal(script, monkeypatch, capsys):
+    script(answer("Hello."))
+    monkeypatch.setattr(sys, "stdin", Terminal("Hi\n"))
+    assert main([]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "Hello.\n"
+    assert captured.err.count("you> ") == 2
+
+
+def test_each_request_has_the_date_of_its_own_run(script, pipe, monkeypatch):
+    provider = script(answer("ok"))
+    start = datetime(2026, 12, 18, 8, 30, tzinfo=timezone(timedelta(hours=1)))
+    clock = FakeClock(start, timedelta(minutes=9))
+    monkeypatch.setattr(iris.chat, "TurnController", lambda *limits: TurnController(*limits, clock=clock))
+    pipe("One\nTwo\n")
+    assert main([]) == 0
+    first, _, second = texts(provider.requests[1])[1:]
+    assert "2026-12-18T08:30:00+01:00" in first
+    date = re.search(r"2026-12-18T\d\d:\d\d:\d\d", second).group()
+    assert date > "2026-12-18T08:30:00"
+
+
+def test_each_run_has_its_own_limits(script, pipe, capsys):
+    script(calls(SEARCH), answer("One."), calls(SEARCH), answer("Two."))
+    pipe("One\nTwo\n")
+    assert main(["--max-turns", "2"]) == 0
+    assert capsys.readouterr().out == "One.\nTwo.\n"
+
+
+def test_answer_and_error_lines_hold_no_control_character(script, pipe, capsys):
+    script(answer("a\x1b[2Jb"), ProviderError("bad\x1b[2J"))
+    pipe("One\nTwo\n")
+    main([])
+    captured = capsys.readouterr()
+    assert captured.out.startswith("a [2Jb\n")
+    assert "\x1b" not in captured.out + captured.err
+
+
+# Marks and commands
+
+
+def test_protected_message_survives_a_compaction(script, pipe, capsys, monkeypatch):
+    monkeypatch.setenv("IRIS_KEEP_RECENT", "0")
+    monkeypatch.setenv("IRIS_COMPACT_THRESHOLD", "0")
+    provider = script(answer("Va bene. " * 60))
+    pipe("!Rispondi sempre con una frase.\n" + "Altro testo qui\n" * 3)
+    assert main(["--verbose"]) == 0
+    sent = texts(provider.requests[0])[-1]
+    assert sent.endswith("\n\nRispondi sempre con una frase.")
+    last = texts(provider.requests[-1])
+    assert any(t.startswith("[summary of the earlier conversation") for t in last)
+    assert last.count(sent) == 1
+    err = capsys.readouterr().err
+    assert err.splitlines().count("[protected]") == 1
+
+
+def test_protected_text_may_look_like_a_command(script, pipe):
+    provider = script(answer("ok"))
+    pipe("! /exit\n")
+    main([])
+    assert request_of(provider.requests[0]) == "/exit"
+
+
+def test_measures_on_request(script, pipe, capsys):
+    provider = script(answer("ok"))
+    pipe("One\nTwo\n/context\n")
+    assert main([]) == 0
+    assert len(provider.requests) == 2
+    lines = [line for line in capsys.readouterr().err.splitlines() if line.startswith("[context")]
+    assert len(lines) == 1
+    assert re.fullmatch(
+        r"\[context: 2 requests, peak about \d+ tokens, total about \d+; "
+        r"0 compactions, 0 restarts, summaries 0\+0 tokens\]",
+        lines[0],
+    )
+
+
+@pytest.mark.parametrize(
+    "line, shown", [("/aiuto", "/aiuto"), ("/", "/"), ("/Exit", "/Exit"), ("/a\x1b[2J\u202eb", "/a [2J b")]
+)
+def test_unknown_command(script, pipe, capsys, line, shown):
+    provider = script(answer("x"))
+    pipe(f"{line}\n")
+    assert main([]) == 0
+    err = capsys.readouterr().err
+    assert err.splitlines()[0] == f"unknown command {shown}: use /context or /exit"
+    assert provider.requests == []
+
+
+@pytest.mark.parametrize("line", ["/etc/hosts what is it?", "/etc/hosts", "/exit now"])
+def test_a_line_that_only_starts_like_a_command_is_sent(script, pipe, line):
+    provider = script(answer("x"))
+    pipe(f"{line}\n")
+    main([])
+    assert request_of(provider.requests[0]) == line
+
+
+# End of the chat
+
+
+def test_effects_at_the_end(script, pipe, capsys):
+    script(calls(NOTE), answer("Saved."), answer("ok"))
+    pipe("Save\nTwo\nThree\n/exit\n")
+    assert main([]) == 0
+    err = capsys.readouterr().err
+    assert err.count("[effects, simulated and not kept]") == 1
+    assert re.search(r"^  note .*Buy milk$", err, re.M)
+
+
+def test_interrupted_while_working(script, pipe, capsys):
+    script(calls(NOTE), KeyboardInterrupt())
+    pipe("Save\nnever sent\n")
+    assert main([]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "" and "Traceback" not in captured.err
+    assert "Buy milk" in captured.err
+
+
+def test_interrupted_during_a_summary(script, pipe, capsys, monkeypatch):
+    monkeypatch.setenv("IRIS_KEEP_RECENT", "0")
+    monkeypatch.setenv("IRIS_COMPACT_THRESHOLD", "0")
+    provider = script(calls(NOTE), answer("Saved."), summary=KeyboardInterrupt())
+    pipe("Save\nTwo\n")
+    assert main([]) == 0
+    assert provider.summary_requests
+    assert "Buy milk" in capsys.readouterr().err
+
+
+def test_interrupted_at_the_prompt(script, monkeypatch, capsys):
+    script(calls(NOTE), answer("Saved."))
+    monkeypatch.setattr(sys, "stdin", Terminal("Save\n", KeyboardInterrupt()))
+    assert main([]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "Saved.\n" and "Buy milk" in captured.err
+
+
+def test_interrupted_at_start(monkeypatch, capsys):
+    def interrupted(settings):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(iris.chat, "create_provider", interrupted)
+    assert main([]) == 0
+    assert capsys.readouterr().err.splitlines()[-1] == "[no effects]"
+
+
+def test_interrupted_at_the_approval_question(script, monkeypatch):
+    provider = script(calls(MESSAGE), answer("Still here."))
+    err = TtyOut()
+    monkeypatch.setattr(sys, "stderr", err)
+    monkeypatch.setattr(sys, "stdin", Terminal("Tell Marta\n", KeyboardInterrupt(), "Two\n"))
+    assert main([]) == 0
+    assert err.getvalue().count("Approve?") == 1
+    assert "turn 1: send_message denied" in err.getvalue() and "[no effects]" in err.getvalue()
+    assert [request_of(m) for m in provider.requests] == ["Tell Marta", "Two"]
+
+
+def test_configuration_error_at_the_first_request(script, pipe, capsys):
+    script(calls(NOTE), answer("Saved."), ConfigError("no\nsign-in"))
+    pipe("Save\nTwo\nThree\n")
+    assert main([]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == "Saved.\n"
+    assert captured.err.splitlines().count("iris: no sign-in") == 1
+    assert "Buy milk" in captured.err
+
+
+@pytest.mark.parametrize("args", [["--identity", "missing.md"], ["--budget", "0"], ["--max-turns", "x"]])
+def test_start_up_error(script, pipe, capsys, args):
+    provider = script(answer("x"))
+    pipe("One\n")
+    assert main(args) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("iris: ") and len(err.splitlines()) == 1
+    assert provider.requests == []
+
+
+# Options
+
+
+def test_no_option_approves(capsys):
+    with pytest.raises(SystemExit) as exit_info:
+        main(["--help"])
+    assert exit_info.value.code == 0
+    options = set(re.findall(r"--[a-z-]+", capsys.readouterr().out))
+    assert options == {
+        "--help", "--model", "--identity", "--nega", "--verbose",
+        "--max-turns", "--max-seconds", "--max-tokens", "--budget",
+    }
+
+
+def test_deny_without_asking(script, monkeypatch):
+    script(calls(MESSAGE), answer("ok"))
+    err = TtyOut()
+    monkeypatch.setattr(sys, "stderr", err)
+    monkeypatch.setattr(sys, "stdin", Terminal("Tell Marta\n", "y\n"))
+    assert main(["--nega"]) == 0
+    assert "Approve?" not in err.getvalue() and "send_message denied" in err.getvalue()
+
+
+def test_tight_budget(pipe, capsys, monkeypatch, tmp_path):
+    sample = SampleProvider()
+
+    class Provider(LLMProvider):
+        def complete(self, messages, tools=None):
+            return simulated_summary(messages) if tools is None else sample.complete(messages, tools)
+
+    monkeypatch.setattr(iris.chat, "create_provider", lambda settings: Provider())
+    monkeypatch.setenv("IRIS_CONTEXT_MAX_TOKENS", "90000")
+    (tmp_path / "identity.md").write_text(SYSTEM)
+    pipe("".join(("!" if e.protected else "") + e.request + "\n" for e in EXCHANGES))
+    assert main(["--identity", "identity.md", "--budget", "2400", "--verbose"]) == 0
+    err = capsys.readouterr().err
+    sizes = [int(n) for n in re.findall(r"^\[context \d+: about (\d+) tokens", err, re.M)]
+    assert len(sizes) == len(sample.requests) == len(EXCHANGES)
+    assert max(sizes) <= 2400
+    assert "[compaction: " in err
+    assert "IRIS_MAX_TOOL_RESULT_TOKENS (2000) is above half of IRIS_CONTEXT_MAX_TOKENS (2400)" in err
+
+
+def test_measures_after_every_answer_with_verbose(script, pipe, capsys):
+    script(answer("ok"))
+    pipe("One\nTwo\n")
+    main(["--verbose"])
+    err = capsys.readouterr().err
+    assert err.startswith("[provider=")
+    assert re.findall(r"^\[context: (\d+) requests", err, re.M) == ["1", "2"]
+    pipe("One\nTwo\n")
+    main([])
+    assert "[context" not in capsys.readouterr().err
+
+
+# Budget and warnings
+
+
+def test_too_much_protected_content(script, pipe, capsys, monkeypatch):
+    monkeypatch.setenv("IRIS_MAX_TOOL_RESULT_TOKENS", "500")
+    provider = script(answer("ok"))
+    pipe("!" + "keep this " * 250 + "\n" + "!" + "and this " * 250 + "\nTwo\n")
+    assert main(["--budget", "2600"]) == 0
+    captured = capsys.readouterr()
+    assert len(provider.requests) == 1
+    assert captured.out.count("the context does not fit its budget") == 2
+    lines = captured.err.splitlines()
+    assert lines.count(HINT) == 2
+    assert lines[lines.index(HINT) - 1].startswith("stop: error (context budget of 2600 tokens")
+
+
+def test_no_hint_for_another_error(script, pipe, capsys):
+    script(ProviderError("down"))
+    pipe("One\n")
+    main([])
+    assert HINT not in capsys.readouterr().err
+
+
+def test_restart_is_shown_without_options_and_the_chat_goes_on(script, pipe, capsys, monkeypatch):
+    monkeypatch.setenv("IRIS_COMPACT_THRESHOLD", "1")
+    script(answer("word " * 400))
+    pipe("One\nTwo\nThree\nFour\nFive\nSix\n")
+    assert main(["--budget", "4000"]) == 0
+    err = capsys.readouterr().err
+    assert re.search(r"^\[restart: .* only in the archive \(arc-\d+\)\]$", err, re.M)
+    assert "stop:" not in err and "compaction" not in err and "[context" not in err
+
+
+def test_failed_summary_is_shown_without_options(script, pipe, capsys, monkeypatch):
+    monkeypatch.setenv("IRIS_KEEP_RECENT", "0")
+    monkeypatch.setenv("IRIS_COMPACT_THRESHOLD", "0")
+    script(answer("ok"), summary=ProviderError("down"))
+    pipe("One\nTwo\n")
+    assert main([]) == 0
+    captured = capsys.readouterr()
+    assert captured.err.count("[the conversation was not summarised: ") == 1
+    assert captured.out == "ok\nok\n"
+
+
+# Real pseudo-terminal: the child's input, output and error are its controlling terminal.
+
+CHILD = textwrap.dedent(
+    """
+    import fcntl, sys, termios
+    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+    import iris.chat
+    from iris.harness.scripted import ScriptedProvider, answer, calls
+    message = calls(("send_message", {"to": "marta", "text": "Arrivo alle 8"}))
+    provider = ScriptedProvider([message, answer("DENIED-ONE"), message, answer("SENT-TWO")])
+    iris.chat.create_provider = lambda settings: provider
+    sys.exit(iris.chat.main([]))
+    """
+)
+
+
+def test_pty_interruption_denies_at_the_question_and_ends_at_the_prompt():
+    pty = pytest.importorskip("pty")
+    master, slave = pty.openpty()
+    child = subprocess.Popen(
+        [sys.executable, "-c", CHILD], stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
+        env={**os.environ, "PYTHONPATH": str(PROJECT_ROOT)},
+    )
+    os.close(slave)
+    seen = b""
+
+    def wait_for(marker, count=1):
+        nonlocal seen
+        deadline = time.monotonic() + 15
+        while seen.count(marker) < count:
+            assert select.select([master], [], [], max(0, deadline - time.monotonic()))[0], seen
+            try:
+                seen += os.read(master, 4096)
+            except OSError:  # the child closed the terminal
+                break
+        assert seen.count(marker) >= count, seen
+
+    try:
+        wait_for(b"you> ")
+        os.write(master, b"Tell Marta\n")
+        wait_for(b"Approve? [y/N] ")
+        os.write(master, b"\x03")
+        wait_for(b"DENIED-ONE")
+        wait_for(b"you> ", 2)
+        os.write(master, b"Again\ny\n")  # the yes pasted with the message does not answer the question
+        wait_for(b"Approve? [y/N] ", 2)
+        os.write(master, b"s\n")
+        wait_for(b"SENT-TWO")
+        wait_for(b"you> ", 3)
+        os.write(master, b"\x03")
+        wait_for(b"  message ")
+        assert child.wait(timeout=15) == 0
+    finally:
+        child.kill()
+        child.wait()
+        os.close(master)
+    assert b"Traceback" not in seen and seen.count(b"  message ") == 1

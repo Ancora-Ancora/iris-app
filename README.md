@@ -41,7 +41,7 @@ and the model reads it back in bounded portions with a sixth Tool, `read_archive
 the model writes, keeping the latest `IRIS_KEEP_RECENT` messages and the Protected ones as they are.
 When even that does not fit, the Context Restarts from a clean state with a Handoff (what is done
 and produced, taken from the record, and the model's estimate of what is left), the previous one
-archived whole.
+archived whole. `iris.chat` holds a whole conversation at the terminal on the same Context.
 
 ## Setup
 
@@ -206,6 +206,34 @@ archive (arc-N)]`); a failed summary does not stop the Run. Successful compactio
 is above half of `IRIS_CONTEXT_MAX_TOKENS`, one `iris: warning:` line naming both settings is
 printed before the Run, which starts anyway.
 
+Chat (`04-context-b`): a conversation at the terminal, one message per line. Each message is
+pursued by its own Run, with its own limits and date; the earlier messages and answers stay in the
+Context, the actions on one mock store and the originals in one Archive, until the chat ends.
+
+```bash
+.venv/bin/python -m iris.chat
+.venv/bin/python -m iris.chat --budget 2400 --verbose    # a small Context budget, to see compactions
+printf 'Cerca notizie su Python\nRiassumile\n' | .venv/bin/python -m iris.chat
+```
+
+- `!text` sends `text` and keeps it as it is in the Context for the whole chat; `[protected]`
+  confirms it.
+- `/context` shows the measures of the conversation so far, `/exit` ends the chat. Any other line
+  made only of `/` and one word is reported as an unknown command and not sent; `/etc/hosts` or
+  `/word and more` is a message. Blank lines are ignored.
+- Options: `--model`, `--identity`, `--nega`, `--max-turns`, `--max-seconds` and `--max-tokens` as
+  for `agent_hello`; `--budget` overrides `IRIS_CONTEXT_MAX_TOKENS`; `--verbose` prints also the
+  measures after every answer. No option approves a critical call.
+- Standard output holds only the answers. Standard error shows the `turn N: ...` lines, `stop: ...`
+  only when a Run does not complete, the warnings on the Context described above and, when a message
+  does not fit the budget, the suggestion to write a shorter one or open a new chat. A Run that
+  stops as `error` does not end the chat.
+- When standard input is not a terminal there is no prompt, and a critical call is denied without
+  reading an answer: every line of the input is a message.
+- Ctrl-C ends the chat, also while IRIS is working, with the effects of the whole chat and exit
+  status 0, as `/exit` and the end of the input do. At the approval question Ctrl-C only denies the
+  call and the chat goes on; the next Ctrl-C ends it. A configuration or identity error exits 1.
+
 The correction loop demo needs no key and no network.
 
 ```bash
@@ -360,4 +388,8 @@ yet run.
 | compaction and Restart in the command | `agent_hello` builds the manager with `context_policy(settings)`, the summary request and the risk of each Tool | `iris/agent_hello.py` | `tests/test_agent_hello.py` (`test_compaction_is_shown_only_with_verbose`, `test_restart_is_shown_once_by_default`) |
 | context warnings | one line for a failed archiving or summary and for each Restart, whatever the options; compactions only with `--verbose` | `iris/run_output.py` (`context_log`) | `tests/test_agent_hello.py` (`test_restart_is_shown_once_by_default`, `test_failed_summary_is_one_line_and_the_run_goes_on`, `test_handlers_and_levels_are_restored_without_verbose`) |
 | budget and threshold too close | a warning before the Run when the result threshold is above half the budget | `iris/run_output.py` (`limits_warning`) | `tests/test_agent_hello.py` (`test_limits_warning_when_the_threshold_is_above_half_the_budget`, `test_no_limits_warning_at_4000_or_by_default`) |
+| chat | one Conversation at the terminal, one Run per line on one store and Archive; only the answers on stdout; piped input never answers an approval question | `iris/chat.py` | `tests/test_chat.py` (`test_second_request_builds_on_the_first`, `test_chat_goes_on_after_an_error`, `test_piped_input_denies_a_critical_call_and_keeps_the_next_line`) |
+| chat marks and commands | `!` protects a message for the whole chat; `/context`, `/exit`; an unknown command is not sent | `iris/chat.py` | `tests/test_chat.py` (`test_protected_message_survives_a_compaction`, `test_measures_on_request`, `test_unknown_command`) |
+| end of the chat | `/exit`, end of input and Ctrl-C end with the effects and exit 0; Ctrl-C at the approval question denies | `iris/chat.py` | `tests/test_chat.py` (`test_effects_at_the_end`, `test_interrupted_while_working`, `test_interrupted_at_the_approval_question`, `test_pty_interruption_denies_at_the_question_and_ends_at_the_prompt`) |
+| chat options and budget | `--budget`, measures with `--verbose`, a suggestion when the Context does not fit | `iris/chat.py` | `tests/test_chat.py` (`test_tight_budget`, `test_measures_after_every_answer_with_verbose`, `test_no_option_approves`, `test_too_much_protected_content`) |
 | context live run | the model finds a detail in an archived result; estimate and reported tokens printed | `tests/live/test_live_context.py` | not in the default run (`-m live`) |
