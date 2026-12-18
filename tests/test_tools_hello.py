@@ -249,3 +249,10 @@ def test_model_and_identity_options(fake_provider, ask, tmp_path, monkeypatch):
     assert main(["--model", "chosen-model", "--identity", str(identity), "Hi"]) == 0
     assert fake_provider.settings.model == "chosen-model"
     assert fake_provider.calls[0][0]["content"].startswith("You are ANOTHER.")
+
+
+def test_first_request_offers_the_five_tools_without_read_archive(fake_provider, ask):
+    fake_provider.responses = [reply("Done.")]
+    assert main(["Hello"]) == 0
+    names = [tool["name"] for tool in fake_provider.tools_seen[0]]
+    assert names == ["recall", "search_web", "save_note", "set_reminder", "send_message"]
