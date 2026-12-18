@@ -205,6 +205,8 @@ the answer to the approval question is simulated and shown (`simulated answer: n
 .venv/bin/python -m iris.demo_ciclo tempo         # a simulated clock past the time limit: max_time
 .venv/bin/python -m iris.demo_ciclo costo         # a simulated usage past the token limit: max_cost
 .venv/bin/python -m iris.demo_ciclo chiedi        # you are really asked on the terminal (s/y)
+.venv/bin/python -m iris.demo_contesto archivio  # a huge result archived, read back in part with read_archive
+.venv/bin/python -m iris.demo_contesto budget    # a request stopped by the context budget: 0 requests sent
 ```
 
 Mock backend: the same operations give the same results, no key needed.
@@ -302,3 +304,4 @@ and not yet run.
 | R7 | an honest end: the program writes the final answer on a limit, an error or an incomplete answer | `iris/harness/loop.py` | `tests/test_loop.py` (`test_provider_error_after_two_turns_keeps_them`, `test_length_without_calls_is_an_error_with_partial_text`, `test_max_turns_two_lists_both_searches`, `test_denial_then_provider_error_gives_fixed_text`) |
 | loop command | `iris.agent_hello` runs a Run, one line per Turn, `--trace` | `iris/agent_hello.py` | `tests/test_agent_hello.py` |
 | loop demo | `iris.demo_ciclo` shows the six scenarios and `chiedi` with a scripted model | `iris/demo_ciclo.py`, `iris/harness/scripted.py` | `tests/test_demo_ciclo.py`, `tests/test_scripted.py` |
+| context demo | `iris.demo_contesto` shows an archived result read back in part (`archivio`) and a request stopped by the budget (`budget`) with a scripted model | `iris/demo_contesto.py` | `tests/test_demo_contesto.py` |
