@@ -2,9 +2,10 @@
 
 from dataclasses import dataclass, field
 
-from iris.schemas.llm import ToolCall
+from iris.schemas.llm import ToolCall, Usage
 
 MIN_TOOL_RESULT_TOKENS = 500
+BUDGET_EXCEEDED = "context budget of "
 
 
 @dataclass(frozen=True)
@@ -49,7 +50,7 @@ class ContextPolicy:
 
 class ContextBudgetExceeded(Exception):
     def __init__(self, needed: int, budget: int) -> None:
-        super().__init__(f"context budget of {budget} tokens exceeded: about {needed} needed")
+        super().__init__(f"{BUDGET_EXCEEDED}{budget} tokens exceeded: about {needed} needed")
         self.needed = needed
         self.budget = budget
 
@@ -61,8 +62,22 @@ class RequestMeasure:
 
 
 @dataclass(frozen=True)
+class Handoff:
+    """The record a restart carries over; `pending` None means not available."""
+
+    goal: str
+    done: list[str]
+    pending: str | None
+    artifacts: list[str]
+    archive_ref: str
+
+
+@dataclass(frozen=True)
 class ContextMeasures:
     requests: tuple[RequestMeasure, ...] = ()
+    compactions: int = 0
+    restarts: int = 0
+    summaries: Usage = Usage(0, 0)
 
     @property
     def peak(self) -> int:
@@ -78,4 +93,8 @@ def measures_as_dict(measures: ContextMeasures) -> dict:
         "requests": [{"tokens": r.tokens, "reused": r.reused} for r in measures.requests],
         "peak": measures.peak,
         "total": measures.total,
+        "compactions": measures.compactions,
+        "restarts": measures.restarts,
+        "summaries": {"input_tokens": measures.summaries.input_tokens,
+                      "output_tokens": measures.summaries.output_tokens},
     }

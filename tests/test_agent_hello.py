@@ -233,7 +233,7 @@ def test_trace_holds_the_measures(script, ask, capsys):
     err = capsys.readouterr().err
     data, _ = json.JSONDecoder().raw_decode(err[err.index("{") :])
     assert len(data["context"]["requests"]) == 3
-    assert {"peak", "total"} <= data["context"].keys()
+    assert {"peak", "total", "compactions", "restarts", "summaries"} <= data["context"].keys()
     assert {"run_id", "usage", "started_at", "ended_at", "turns", "stop_reason"} <= data.keys()
 
 
