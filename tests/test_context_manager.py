@@ -166,6 +166,23 @@ def test_keeps_given_archive():
     assert ContextManager("ID", archive=archive)._archive is archive
 
 
+def test_archive_cap_above_the_threshold_is_refused():
+    with pytest.raises(ValueError, match=r"2000.*500"):
+        ContextManager("ID", ContextPolicy(max_tool_result_tokens=500), ContextArchive(2000))
+
+
+@pytest.mark.parametrize("cap", [500, 499, 100])
+def test_archive_cap_equal_or_lower_is_accepted(cap):
+    archive = ContextArchive(cap)
+    assert archive.max_read_tokens == cap
+    assert ContextManager("ID", ContextPolicy(max_tool_result_tokens=500), archive)._archive is archive
+
+
+def test_no_archive_given_builds_a_matching_one():
+    m = ContextManager("ID", ContextPolicy(max_tool_result_tokens=700))
+    assert m._archive.max_read_tokens == 700
+
+
 # --- oversized results ---
 
 POLICY = ContextPolicy(max_tool_result_tokens=500)
@@ -201,7 +218,7 @@ def test_oversized_error_and_denial_stay_whole():
 def test_excerpt_text_and_follow_on_read():
     lines = [f"line {i:03d} " + "y" * 40 for i in range(100)]
     content = "\n".join(lines)
-    archive = ContextArchive()
+    archive = ContextArchive(500)
     m = manager(POLICY, archive=archive)
     r = one_result(content)
     out = tool_message(m.build(r)).content
@@ -246,7 +263,7 @@ def test_five_builds_one_save_and_prefix_counts_excerpt():
             Counting.saves += 1
             return super().save(content, kind)
 
-    m = manager(POLICY, archive=Counting())
+    m = manager(POLICY, archive=Counting(500))
     content = "\n".join(f"row {i}" + "z" * 30 for i in range(80))
     turns = [Turn(1, [call("c1")], [ToolResult("c1", content, None)], None)]
     for n in range(5):
@@ -276,7 +293,7 @@ class FailingArchive(ContextArchive):
 
 
 def test_failing_save_keeps_whole_warns_and_retries(caplog):
-    m = manager(POLICY, archive=FailingArchive())
+    m = manager(POLICY, archive=FailingArchive(500))
     big = text_of(600)
     with caplog.at_level(logging.WARNING, logger="iris.harness.context_manager"):
         assert tool_message(m.build(one_result(big))).content == big
@@ -290,7 +307,7 @@ def test_failing_save_keeps_whole_warns_and_retries(caplog):
 
 def test_failing_save_with_small_budget_raises():
     size = sum(message_tokens(x) for x in manager().build(one_result("ok")))
-    m = manager(ContextPolicy(max_tokens=size + 50, max_tool_result_tokens=500), archive=FailingArchive())
+    m = manager(ContextPolicy(max_tokens=size + 50, max_tool_result_tokens=500), archive=FailingArchive(500))
     with pytest.raises(ContextBudgetExceeded):
         m.build(one_result(text_of(600)))
 

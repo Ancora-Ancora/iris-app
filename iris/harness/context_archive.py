@@ -33,6 +33,10 @@ class ContextArchive:
         self._max_read_tokens = max_read_tokens
         self._entries: dict[str, _Entry] = {}
 
+    @property
+    def max_read_tokens(self) -> int:
+        return self._max_read_tokens
+
     def save(self, content: str, kind: str) -> str:
         if kind not in _KINDS:
             raise ValueError(f"unknown archive kind {kind!r}")

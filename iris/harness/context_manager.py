@@ -29,6 +29,11 @@ class ContextManager:
         policy: ContextPolicy = ContextPolicy(),
         archive: ContextArchive | None = None,
     ) -> None:
+        if archive is not None and archive.max_read_tokens > policy.max_tool_result_tokens:
+            raise ValueError(
+                f"the archive may read {archive.max_read_tokens} tokens, "
+                f"above the result threshold of {policy.max_tool_result_tokens}"
+            )
         self._system = system
         self._policy = policy
         self._archive = archive if archive is not None else ContextArchive(policy.max_tool_result_tokens)
