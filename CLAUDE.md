@@ -13,6 +13,7 @@ python3 -m venv .venv                  # where ensurepip is missing or python3 i
 .venv/bin/python -m iris.llm_hello "Chi sei?"    # run (needs OPENAI_API_KEY, or for IRIS_PROVIDER=anthropic ANTHROPIC_API_KEY / an `ant auth login` sign-in); --verbose, --model, --identity
 .venv/bin/python -m iris.structured_hello "Ricordami di chiamare Marta"   # validated JSON answer (same credentials); --verbose, --model, --identity, --max-attempts
 .venv/bin/python -m iris.tools_hello "Scrivi a Marta che arrivo alle 8"   # one Turn with tools and approval (same credentials); --verbose, --model, --identity, --nega; asks on the terminal before a critical call
+.venv/bin/python -m iris.agent_hello "Cerca notizie su Python e salvale in una nota"   # one Run of the agent loop (same credentials); progress, stop reason and effects on stderr; --verbose, --model, --identity, --nega, --max-turns, --max-seconds, --max-tokens, --trace; exit 1 only when the Run stops as error
 .venv/bin/python -m iris.demo_recupero  # correction loop demo, no key, no network; also: esempi, esaurito
 .venv/bin/python -m iris.demo_strumenti  # tools turn demo, no key, no network; also: approva, lettura, errore, segnaposto, chiedi
 .venv/bin/python -m iris.mock_backend   # mock store determinism check, no key

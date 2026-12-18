@@ -126,6 +126,8 @@ Tools with approval (`02-tools-approval`): like `llm_hello`, it needs a provider
 .venv/bin/python -m iris.tools_hello "Scrivi a Marta che arrivo alle 8"      # asks before sending
 .venv/bin/python -m iris.tools_hello --nega "Scrivi a Marta che arrivo alle 8"   # denies without asking
 .venv/bin/python -m iris.tools_hello --verbose "Cerca notizie su Python"
+.venv/bin/python -m iris.agent_hello "Cerca notizie su Python e salvale in una nota"   # a Run over several Turns; progress and stop reason on stderr
+.venv/bin/python -m iris.agent_hello --max-turns 3 --trace "Cerca notizie su Python"   # limits and the whole Run as JSON; also --max-seconds, --max-tokens, --nega, --verbose
 ```
 
 Options: `--model` and `--identity` as for `llm_hello`; `--nega` denies every critical call without

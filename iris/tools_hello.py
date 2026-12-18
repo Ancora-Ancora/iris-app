@@ -8,6 +8,7 @@ import sys
 from datetime import datetime
 
 from iris.config import ConfigError, load_settings
+from iris.effects import print_effects
 from iris.gates.approval import ApprovalGate, ask_on_terminal, deny_all
 from iris.harness.gateway import ProviderError, create_provider
 from iris.harness.now import date_line, local_now
@@ -52,29 +53,6 @@ def build_messages(identity: str, request: str, now: datetime) -> list[dict[str,
     return [{"role": "system", "content": system}, {"role": "user", "content": request}]
 
 
-def _effect_lines(before: dict, after: dict) -> list[str]:
-    def added(kind: str) -> list[dict]:
-        return [item for item in after[kind] if item not in before[kind]]
-
-    lines = [f"note {n['id']}: {n['content']}" for n in added("notes")]
-    lines += [f"reminder {r['id']}: {r['text']}, due {r['due_at']}" for r in added("reminders")]
-    lines += [
-        f"message {m['id']} to {m['name']}, {m['channel']}, {m['address']}: {m['text']}"
-        for m in added("messages")
-    ]
-    return [one_line(line) for line in lines]
-
-
-def _print_effects(before: dict, after: dict) -> None:
-    lines = _effect_lines(before, after)
-    if not lines:
-        print("[no effects]", file=sys.stderr)
-        return
-    print("[effects, simulated and not kept]", file=sys.stderr)
-    for line in lines:
-        print(f"  {line}", file=sys.stderr)
-
-
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     request = " ".join(args.request)
@@ -107,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
             if handler is not None:
                 logger.removeHandler(handler)
             logger.setLevel(saved_level)
-            _print_effects(before, store.snapshot())
+            print_effects(before, store.snapshot())
     except (ConfigError, FileNotFoundError, ValueError, ProviderError) as error:
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
         return 1
