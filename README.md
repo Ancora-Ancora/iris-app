@@ -11,13 +11,18 @@ proposes and whether they need approval), and when it does not conform the model
 wrong and asked again, up to a limit. The `actions` are only proposals: nothing executes them.
 A deterministic mock backend (notes, reminders, contacts) is the store the next steps will act on.
 
-At this step (`02-tools-approval`) IRIS can act. It offers the model five tools (`recall`,
+At the third step (`02-tools-approval`) IRIS could act. It offers the model five tools (`recall`,
 `search_web`, `save_note`, `set_reminder`, `send_message`), each with a risk level (read-only, side
 effect, critical). In one Turn the model asks for calls, IRIS checks and runs them against the mock
 store, and the model answers with their outcomes. A critical call (`send_message`) runs only after
 a person has seen what it would really do and said yes; a denial, a failure or an unknown tool
 comes back to the model as an outcome, never as a crash. Nothing is delivered or kept: effects
 are simulated.
+
+At this step (`03-agent-loop`) IRIS pursues a request over several Turns: a Run asks the model,
+handles the calls it proposes, gives their outcomes back and asks again, until the model answers
+without calls or a limit stops it. Every Run ends with exactly one Stop reason (completed, max
+turns, max time, max cost, error, denied) and a trace of each Turn.
 
 Tool arguments and the texts they carry follow three rules. Invisible characters (zero-width,
 bidirectional and other control characters) are refused, and a text with no visible character
@@ -126,8 +131,6 @@ Tools with approval (`02-tools-approval`): like `llm_hello`, it needs a provider
 .venv/bin/python -m iris.tools_hello "Scrivi a Marta che arrivo alle 8"      # asks before sending
 .venv/bin/python -m iris.tools_hello --nega "Scrivi a Marta che arrivo alle 8"   # denies without asking
 .venv/bin/python -m iris.tools_hello --verbose "Cerca notizie su Python"
-.venv/bin/python -m iris.agent_hello "Cerca notizie su Python e salvale in una nota"   # a Run over several Turns; progress and stop reason on stderr
-.venv/bin/python -m iris.agent_hello --max-turns 3 --trace "Cerca notizie su Python"   # limits and the whole Run as JSON; also --max-seconds, --max-tokens, --nega, --verbose
 ```
 
 Options: `--model` and `--identity` as for `llm_hello`; `--nega` denies every critical call without
@@ -147,6 +150,22 @@ the run added to the mock store, one element per line, or says `[no effects]`; t
 `[effects, simulated and not kept]` and is printed also when the Turn fails or is interrupted. A
 configuration, identity or provider error prints one `iris: ...` line on stderr and exits 1; a
 missing request is a usage error, exit 2.
+
+Agent loop (`03-agent-loop`): like `llm_hello`, it needs a provider and its key.
+
+```bash
+.venv/bin/python -m iris.agent_hello "Cerca notizie su Python e salvale in una nota"
+.venv/bin/python -m iris.agent_hello --max-turns 3 --trace "Cerca notizie su Python"
+```
+
+Options: `--model`, `--identity`, `--verbose` and `--nega` as for `tools_hello`; `--max-turns`,
+`--max-seconds` and `--max-tokens` set the limits of the Run (they override `IRIS_MAX_TURNS`,
+`IRIS_MAX_SECONDS`, `IRIS_MAX_TOKENS`); `--trace` prints the whole Run as JSON on stderr. Standard
+output holds only the final answer. Standard error shows one `turn N: <tool> <status>, ...` line
+(or `turn N: answer`) as each Turn ends, then `stop: <reason>` (with the detail, if any), then
+the effects on the mock store as for `tools_hello`. The exit status is 1 only when the Run stops
+as `error` (or on a configuration, identity or provider error before the Run); a Run stopped by a
+limit or a denial exits 0, and a usage error exits 2.
 
 The correction loop demo needs no key and no network.
 
@@ -251,9 +270,24 @@ Course spec: `spec-02_tools_approval.md` (change `02-tools-approval`).
 | R7 | the outcome of every run, successful or failed, returns to the model in one uniform form | `iris/harness/tool_turn.py`, `iris/tools/registry.py` | `tests/test_tool_turn.py` (`test_raising_tool_goes_to_the_model`, `test_outcome_status_values`), `tests/test_registry.py` (`test_failing_function`, `test_tool_error_keeps_problems`) |
 | AC1 | a request that needs a tool gets a call with valid arguments | `iris/harness/tool_turn.py`, `iris/tools_hello.py` | `tests/test_tool_turn.py::test_one_reminder_two_requests`, `tests/test_tools_hello.py::test_reminder_asked_for`; live: `tests/live/test_live.py::test_tool_asked_for` (not yet run) |
 | AC2 | each registered tool has a risk level coherent with its effect | `iris/tools/` | `tests/test_tools.py` (`test_order_and_risks`, `test_only_declared_part_of_the_store_changes`) |
-| AC3 | a critical tool never runs without explicit approval | `iris/harness/tool_turn.py`, `iris/gates/approval.py` | `tests/test_tool_turn.py` (`test_denied_message`, `test_ambiguous_recipient_is_not_asked`, `test_only_the_turn_executes_tools`), `tests/test_approval.py::test_request_denies_without_asking_when_the_preview_fails` |
+| AC3 | a critical tool never runs without explicit approval | `iris/harness/tool_turn.py`, `iris/gates/approval.py` | `tests/test_tool_turn.py` (`test_denied_message`, `test_ambiguous_recipient_is_not_asked`, `test_only_handle_calls_executes_tools`), `tests/test_approval.py::test_request_denies_without_asking_when_the_preview_fails` |
 | AC4 | after a denial the agent completes the Turn saying the action was not done | `iris/harness/tool_turn.py` | `tests/test_tool_turn.py::test_denied_message`, `tests/test_tools_hello.py::test_message_denied`; live: `tests/live/test_live.py::test_denied_message` (not yet run) |
 | AC5 | an error while running a tool returns to the model as an outcome and does not stop the Turn | `iris/harness/tool_turn.py`, `iris/tools/registry.py` | `tests/test_tool_turn.py::test_raising_tool_goes_to_the_model`, `tests/test_registry.py::test_failing_function` |
 | AC6 | `recall` is registered, can be called and returns an empty result: a declared placeholder | `iris/tools/recall.py` | `tests/test_tools.py::test_recall_returns_nothing_even_when_a_note_matches` |
 | tools command | `iris.tools_hello` runs one Turn and shows the effects | `iris/tools_hello.py`, `iris/harness/now.py` | `tests/test_tools_hello.py` |
 | tools demo | `iris.demo_strumenti` shows a Turn with a scripted model: denied, approved, read-only, error, placeholder, asked | `iris/demo_strumenti.py` | `tests/test_demo_strumenti.py` |
+
+Course spec: `spec-03_agent_loop.md` (change `03-agent-loop`). Live runs of the loop are written
+and not yet run.
+
+| Id | Requirement | Code | Tests |
+|---|---|---|---|
+| R1 / AC1 | a Run asks, handles the calls, feeds the outcomes back and repeats until it stops | `iris/harness/loop.py`, `iris/harness/tool_turn.py` (`handle_calls`) | `tests/test_loop.py` (`test_two_step_task_completes_in_three_turns`, `test_third_request_holds_the_whole_conversation_in_order`, `test_answer_at_once_is_one_turn`), `tests/test_agent_hello.py::test_task_completed`; live: `tests/live/test_live_loop.py::test_two_step_task` |
+| R2 / AC7 | the loop holds no rule on the request; the model proposes, the loop decides only whether a call runs | `iris/harness/loop.py` | `tests/test_loop_degenerate.py` (`test_same_request_different_proposals_run_each_models_tools`, `test_loop_reads_user_message_only_once`), `tests/test_loop.py::test_loop_reaches_tools_only_through_handle_calls`, `tests/test_tool_turn.py::test_only_handle_calls_executes_tools` |
+| R3 / AC3 | every Run ends with exactly one of six Stop reasons | `iris/schemas/run.py`, `iris/harness/loop.py` | `tests/test_run.py::test_stop_reason_values`, `tests/test_loop.py::test_every_stop_reason_is_reachable`, `tests/test_demo_ciclo.py::test_each_stop_reason` |
+| R4 / AC2, AC3 | limits of turns (always), seconds and tokens, checked before each request | `iris/harness/turn_controller.py`, `iris/config.py` | `tests/test_turn_controller.py`, `tests/test_loop.py` (`test_max_turns_three_with_endless_search`, `test_max_seconds_stops_before_the_second_request`, `test_max_tokens_stops_after_first_answer`, `test_no_time_or_token_limit_lets_a_long_run_finish`), `tests/test_loop_degenerate.py` (`test_model_repeating_the_same_call_stops_at_max_turns`, `test_model_alternating_two_calls_stops_at_max_turns`), `tests/test_config.py` |
+| R5 / AC5, AC6 | a critical call is approved inside the loop; a denial is declared not done | `iris/harness/loop.py`, `iris/gates/approval.py` | `tests/test_loop.py` (`test_message_proposed_at_turn_two_and_denied_is_not_sent`, `test_denial_ends_with_a_request_without_tools`, `test_denial_at_last_turn_still_sends_final_request`), `tests/test_agent_hello.py::test_deny_without_asking`; live: `tests/live/test_live_loop.py::test_denied_message` |
+| R6 / AC4, AC8 | a trace of each Turn and of the Run, with a `run_id` and times from an injectable clock | `iris/schemas/run.py`, `iris/harness/loop.py` | `tests/test_run.py`, `tests/test_loop.py` (`test_trace_fields_per_turn_and_summed_usage`, `test_two_runs_differ_and_duration_is_end_minus_start`, `test_fixed_clock_gives_that_instant_for_both_times`), `tests/test_agent_hello.py::test_trace` |
+| R7 | an honest end: the program writes the final answer on a limit, an error or an incomplete answer | `iris/harness/loop.py` | `tests/test_loop.py` (`test_provider_error_after_two_turns_keeps_them`, `test_length_without_calls_is_an_error_with_partial_text`, `test_max_turns_two_lists_both_searches`, `test_denial_then_provider_error_gives_fixed_text`) |
+| loop command | `iris.agent_hello` runs a Run, one line per Turn, `--trace` | `iris/agent_hello.py` | `tests/test_agent_hello.py` |
+| loop demo | `iris.demo_ciclo` shows the six scenarios and `chiedi` with a scripted model | `iris/demo_ciclo.py`, `iris/harness/scripted.py` | `tests/test_demo_ciclo.py`, `tests/test_scripted.py` |
