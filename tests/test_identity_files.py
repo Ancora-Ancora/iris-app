@@ -58,3 +58,15 @@ def test_fixture_a_declares_personale():
 def test_fixture_b_declares_ufficio():
     text = (FIXTURES / "identity_b.md").read_text(encoding="utf-8")
     assert "UFFICIO" in text and "PERSONALE" not in text
+
+
+def test_soul_for_tasks_of_several_steps():
+    boundaries = SOUL.split("## Boundaries", 1)[1].split("## What you cannot do yet", 1)[0]
+    assert (
+        "When a request needs several steps, take them one at a time and use what each result says."
+        in boundaries
+    )
+    assert (
+        "If a tool keeps failing or a search finds nothing, do not repeat it more than once: "
+        "say what you could not do."
+    ) in boundaries
