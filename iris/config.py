@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import iris
+from iris.schemas.context import MIN_TOOL_RESULT_TOKENS, ContextPolicy
 
 PROJECT_ROOT: Path = Path(iris.__file__).resolve().parent.parent
 
@@ -17,6 +18,7 @@ API_KEY_VARIABLES: dict[str, str] = {"openai": "OPENAI_API_KEY", "anthropic": "A
 DEFAULT_IDENTITY = "SOUL.md"
 DEFAULT_PROVIDER = "openai"
 DEFAULT_MAX_TURNS = 8
+_CONTEXT_DEFAULTS = ContextPolicy()
 
 
 class ConfigError(Exception):
@@ -33,6 +35,8 @@ class Settings:
     max_turns: int = DEFAULT_MAX_TURNS
     max_seconds: int | None = None
     max_tokens: int | None = None
+    context_max_tokens: int = _CONTEXT_DEFAULTS.max_tokens
+    max_tool_result_tokens: int = _CONTEXT_DEFAULTS.max_tool_result_tokens
 
 
 def parse_env_file(path: Path) -> dict[str, str]:
@@ -85,7 +89,7 @@ def load_settings(
 
     provider = pick("IRIS_PROVIDER") or DEFAULT_PROVIDER
 
-    def limit(name: str, cli_key: str) -> int | None:
+    def limit(name: str, cli_key: str | None = None) -> int | None:
         raw = pick(name, cli_key)
         if raw is None:
             return None
@@ -97,6 +101,11 @@ def load_settings(
     max_seconds = limit("IRIS_MAX_SECONDS", "max_seconds")
     max_tokens = limit("IRIS_MAX_TOKENS", "max_tokens")
 
+    context_max_tokens = limit("IRIS_CONTEXT_MAX_TOKENS", None)
+    result_tokens = limit("IRIS_MAX_TOOL_RESULT_TOKENS", None)
+    if result_tokens is not None and result_tokens < MIN_TOOL_RESULT_TOKENS:
+        raise ConfigError(f"IRIS_MAX_TOOL_RESULT_TOKENS must be at least {MIN_TOOL_RESULT_TOKENS}")
+
     return Settings(
         api_key=pick(API_KEY_VARIABLES.get(provider, "OPENAI_API_KEY")),
         model=pick("IRIS_MODEL", "model") or DEFAULT_MODELS.get(provider, DEFAULT_MODEL),
@@ -106,6 +115,12 @@ def load_settings(
         max_turns=DEFAULT_MAX_TURNS if max_turns is None else max_turns,
         max_seconds=max_seconds,
         max_tokens=max_tokens,
+        context_max_tokens=(
+            _CONTEXT_DEFAULTS.max_tokens if context_max_tokens is None else context_max_tokens
+        ),
+        max_tool_result_tokens=(
+            _CONTEXT_DEFAULTS.max_tool_result_tokens if result_tokens is None else result_tokens
+        ),
     )
 
 

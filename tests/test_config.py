@@ -205,3 +205,53 @@ def test_run_limit_invalid_names_the_variable(tmp_path, name, bad):
 def test_run_limit_invalid_on_command_line_names_the_variable(tmp_path):
     with pytest.raises(ConfigError, match="IRIS_MAX_SECONDS must be a whole number"):
         load(tmp_path, {}, cli={"max_seconds": "0"})
+
+
+def test_context_limits_defaults(tmp_path):
+    s = load(tmp_path, {})
+    assert (s.context_max_tokens, s.max_tool_result_tokens) == (100_000, 2_000)
+
+
+def test_context_limits_environment_and_env_file(tmp_path):
+    s = load(
+        tmp_path,
+        {"IRIS_CONTEXT_MAX_TOKENS": "8000"},
+        env_text="IRIS_MAX_TOOL_RESULT_TOKENS=1000\n",
+    )
+    assert (s.context_max_tokens, s.max_tool_result_tokens) == (8000, 1000)
+
+
+def test_context_limits_environment_wins_over_env_file(tmp_path):
+    s = load(
+        tmp_path,
+        {"IRIS_CONTEXT_MAX_TOKENS": "8000", "IRIS_MAX_TOOL_RESULT_TOKENS": "700"},
+        env_text="IRIS_CONTEXT_MAX_TOKENS=9000\nIRIS_MAX_TOOL_RESULT_TOKENS=900\n",
+    )
+    assert (s.context_max_tokens, s.max_tool_result_tokens) == (8000, 700)
+
+
+@pytest.mark.parametrize("bad", ["0", "molti"])
+def test_context_budget_invalid_names_the_variable(tmp_path, bad):
+    with pytest.raises(ConfigError) as excinfo:
+        load(tmp_path, {"IRIS_CONTEXT_MAX_TOKENS": bad})
+    assert str(excinfo.value) == "IRIS_CONTEXT_MAX_TOKENS must be a whole number greater than 0"
+
+
+def test_result_threshold_below_minimum(tmp_path):
+    with pytest.raises(ConfigError) as excinfo:
+        load(tmp_path, {"IRIS_MAX_TOOL_RESULT_TOKENS": "499"})
+    assert str(excinfo.value) == "IRIS_MAX_TOOL_RESULT_TOKENS must be at least 500"
+
+
+@pytest.mark.parametrize("bad", ["0", "-5", "molti"])
+def test_result_threshold_not_a_whole_number(tmp_path, bad):
+    with pytest.raises(ConfigError) as excinfo:
+        load(tmp_path, {"IRIS_MAX_TOOL_RESULT_TOKENS": bad})
+    assert (
+        str(excinfo.value)
+        == "IRIS_MAX_TOOL_RESULT_TOKENS must be a whole number greater than 0"
+    )
+
+
+def test_result_threshold_minimum_accepted(tmp_path):
+    assert load(tmp_path, {"IRIS_MAX_TOOL_RESULT_TOKENS": "500"}).max_tool_result_tokens == 500

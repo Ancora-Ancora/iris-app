@@ -71,6 +71,8 @@ cp .env.example .env     # then edit .env; it is git-ignored, never commit it
 | `IRIS_MAX_TURNS` | `8` | most turns of one agent run; a whole number above 0 |
 | `IRIS_MAX_SECONDS` | none | time limit of one agent run, in seconds; a whole number above 0 |
 | `IRIS_MAX_TOKENS` | none | token limit (input plus output) of one agent run; a whole number above 0 |
+| `IRIS_CONTEXT_MAX_TOKENS` | `100000` | Context budget: most estimated tokens of one request (`IRIS_MAX_TOKENS` instead limits a whole Run); a whole number above 0 |
+| `IRIS_MAX_TOOL_RESULT_TOKENS` | `2000` | estimated size above which a Tool result is archived and replaced by an excerpt; a whole number, at least 500 |
 
 Precedence, highest first: command-line option > environment variable > `.env` > default.
 An empty value counts as unset (the next source applies).
