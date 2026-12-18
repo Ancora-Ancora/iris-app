@@ -48,10 +48,14 @@ def make(steps, *, reply=True, clock=None, on_turn=None, **limits):
 
 
 def test_two_step_task_completes_in_three_turns():
-    loop, provider, store, _, _ = make([calls(SEARCH), calls(NOTE), answer("All done")])
+    loop, provider, store, ask, _ = make([calls(SEARCH), calls(NOTE), answer("All done")])
     before = len(store.list_notes())
     run = loop.run("find iris and note it")
     assert len(run.turns) == 3
+    assert [[c.name for c in t.proposed_calls] for t in run.turns] == [
+        ["search_web"], ["save_note"], [],
+    ]
+    assert ask.asked == []
     assert run.stop_reason is StopReason.COMPLETED
     assert run.final_message == "All done"
     assert len(provider.requests) == 3
@@ -79,6 +83,7 @@ def test_answer_at_once_is_one_turn():
     run = loop.run("hello")
     assert len(run.turns) == 1
     assert run.stop_reason is StopReason.COMPLETED
+    assert run.final_message == "hi"
     assert len(provider.requests) == 1
 
 
@@ -237,6 +242,7 @@ def test_blank_answer_gets_program_text():
 def test_blank_answer_without_calls_says_no_action():
     loop, _, _, _, _ = make([answer("")])
     run = loop.run("go")
+    assert run.stop_reason is StopReason.COMPLETED
     assert run.final_message == "The model gave no answer text. What happened:\nNo action was taken."
 
 
