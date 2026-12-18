@@ -1,6 +1,7 @@
 """The only place that checks and runs tools: arguments are ours to verify, outcomes uniform."""
 
 import json
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -108,6 +109,9 @@ def _arguments_problems(raw: str, validator: Draft202012Validator) -> list[str]:
     for error in sorted(validator.iter_errors(decoded), key=lambda e: list(e.absolute_path)):
         schema += _schema_problems(error)
     return problems + list(dict.fromkeys(schema)) + _text_problems(decoded, [])
+
+
+_SURROGATES = re.compile("[\ud800-\udfff]")
 
 
 def _failure(exc: BaseException) -> str:
@@ -218,4 +222,4 @@ class ToolRegistry:
             return self._error(call, _failure(exc))
         if not isinstance(output, str):
             return self._error(call, f"tool {call.name} returned {type(output).__name__}, not text")
-        return ToolResult(call.id, output, None)
+        return ToolResult(call.id, _SURROGATES.sub("\ufffd", output), None)

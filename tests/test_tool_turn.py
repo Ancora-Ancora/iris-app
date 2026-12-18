@@ -1,4 +1,5 @@
 import ast
+import json
 import io
 import logging
 import pathlib
@@ -106,6 +107,15 @@ def test_raising_tool_goes_to_the_model():
     assert provider.calls[1][-1]["content"].startswith("ERROR: ")
     assert result.answer == "ok"
     assert result.outcomes[0].status == "failed"
+
+
+def test_second_request_encodes_when_a_tool_returns_a_surrogate():
+    store, registry, ask, provider, gate = setup([reply("", [call(1, "dirty", "{}")]), reply("ok")])
+    spec = ToolSpec("dirty", "Returns bad text.", {"type": "object"}, RiskLevel.READ_ONLY)
+    registry.register(spec, lambda: "caf\udcff ok")
+    run_turn(provider, USER, registry, gate)
+    json.dumps(provider.calls[1], ensure_ascii=False, default=str).encode("utf-8")
+    assert provider.calls[1][-1]["content"] == "caf\ufffd ok"
 
 
 def test_denied_message():

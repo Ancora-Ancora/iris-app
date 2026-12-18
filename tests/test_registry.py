@@ -399,3 +399,31 @@ def test_an_error_whose_text_stops_the_program_is_an_outcome(registry):
 
     registry.register(echo_spec(name="odd", parameters={"type": "object"}), tool)
     assert registry.execute(call("{}", name="odd")).error == "Unprintable"
+
+
+def _plain_registry(fn):
+    registry = ToolRegistry()
+    registry.register(echo_spec(), fn)
+    return registry
+
+
+def test_lone_surrogates_in_a_result_become_replacement_characters():
+    registry = _plain_registry(lambda **_: "caf\udcff \u202e ok\n")
+    result = registry.execute(call('{"text": "a"}'))
+    assert result.content == "caf\ufffd \u202e ok\n"
+    assert result.error is None
+    result.content.encode("utf-8")
+
+
+def test_a_result_without_surrogates_is_unchanged():
+    registry = _plain_registry(lambda **_: "caf\u00e9 \U0001f600 ok")
+    assert registry.execute(call('{"text": "a"}')).content == "caf\u00e9 \U0001f600 ok"
+
+
+def test_an_error_with_a_surrogate_still_encodes():
+    def fail(**_):
+        raise ValueError("bad \udcff")
+
+    result = _plain_registry(fail).execute(call('{"text": "a"}'))
+    assert result.error
+    result.error.encode("utf-8")
