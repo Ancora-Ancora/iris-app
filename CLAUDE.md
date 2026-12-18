@@ -46,19 +46,27 @@ an empty value counts as unset. See `README.md`.
   parameters, risk)`, `ToolResult(call_id, content, error)`, `RiskLevel.READ_ONLY | SIDE_EFFECT |
   CRITICAL` (`iris/schemas/tools.py`); `ToolRegistry.register(spec, fn)`, `.specs()`,
   `.execute(call)` (`iris/tools/registry.py`); `ApprovalGate.requires_approval(call)`,
-  `.request(call)` (`iris/gates/approval.py`).
+  `.request(call)` (`iris/gates/approval.py`); `AgentLoop.run(user_message) -> AgentRun`
+  (`iris/harness/loop.py`); `TurnController.should_continue` (`iris/harness/turn_controller.py`);
+  `StopReason`, `Turn`, `AgentRun` (`iris/schemas/run.py`).
 - Our own names, not fixed by the course but relied on by later steps: `Schema`
   (`iris/schemas/domain.py`), `VALID` (`tests/examples.py`) and `NotFoundError`
   (`iris/mock_backend/store.py`); `ToolRegistry.check`, `.preview`, `.risk`
-  (`iris/tools/registry.py`), `run_turn` and `TurnResult` (`iris/harness/tool_turn.py`).
+  (`iris/tools/registry.py`), `run_turn`, `TurnResult`, `handle_calls`, `Outcome` (with `.message`,
+  `.line`, `.status`) and `offered` (`iris/harness/tool_turn.py`); `TurnController.check`,
+  `.check_budget` and its `clock` (`iris/harness/turn_controller.py`); `run_as_dict`
+  (`iris/schemas/run.py`); the scripted model and clock for tests and demos
+  (`iris/harness/scripted.py`).
 - Text rules, kept in one place each: invisible characters are refused and a text with no visible
   character is blank (`iris/schemas/text.py`); a duplicate key in tool arguments is an error, and an
   error text has at most 10 problems of 200 characters, never repeating the received value
   (`iris/harness/problems.py`); a Turn handles at most 8 calls (`MAX_CALLS`,
   `iris/harness/tool_turn.py`).
-- Only `run_turn` calls `registry.execute`: the order of its checks keeps a critical call from
+- Only `handle_calls` (`iris/harness/tool_turn.py`) calls `registry.execute`; `run_turn` and
+  `AgentLoop` reach tools only through it. The order of its checks keeps a critical call from
   running without approval. A critical tool must have a `preview` (what it would really do),
   which is what the person sees; the registry refuses to register one without.
-- Callers (`iris/llm_hello.py`, `iris/structured_hello.py`, `iris/tools_hello.py`) never name a vendor; vendor code and translation stay in
+- Callers (`iris/llm_hello.py`, `iris/structured_hello.py`, `iris/tools_hello.py`,
+  `iris/agent_hello.py`, `iris/demo_ciclo.py`) never name a vendor; vendor code and translation stay in
   `iris/providers/`.
 - No credential in any versioned file; `.env` is git-ignored.
