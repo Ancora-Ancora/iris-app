@@ -52,6 +52,11 @@ def test_denied_shows_question(capsys):
     assert "question: " in out
 
 
+def test_denied_answer_says_the_message_was_not_sent(capsys):
+    out = run(capsys, ["diniego"])
+    assert "answer: I did not send the message: it was not approved." in out
+
+
 def test_error_text(capsys):
     out = run(capsys, ["errore"])
     assert "simulated failure: the model is unreachable" in out
@@ -67,6 +72,7 @@ def test_ask_yes(monkeypatch, capsys):
     terminal(monkeypatch, "s\n")
     out = run(capsys, ["chiedi"])
     assert "messages sent: 1" in out
+    assert "answer: I sent the message." in out
     assert "stop: completed" in out
     assert "question: " not in out
 
@@ -75,6 +81,7 @@ def test_ask_other_answer(monkeypatch, capsys):
     terminal(monkeypatch, "\n")
     out = run(capsys, ["chiedi"])
     assert "messages sent: 0" in out
+    assert "answer: I did not send the message: it was not approved." in out
     assert "stop: denied" in out
 
 

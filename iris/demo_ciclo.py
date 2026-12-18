@@ -29,6 +29,8 @@ from iris.tools import build_registry
 _MESSAGE = ("send_message", {"to": "Marta Rossi", "text": "I arrive at 8."})
 _SEARCH = ("search_web", {"query": "risotto recipe"})
 _NOTE = ("save_note", {"content": "Risotto: toast the rice, add stock a ladle at a time."})
+_NOT_SENT = "I did not send the message: it was not approved."
+_SENT = "I sent the message."
 _MODES = ("limite", "diniego", "errore", "tempo", "costo", "chiedi")
 
 
@@ -41,6 +43,10 @@ class _PrintingProvider(ScriptedProvider):
         print(f"  messages: {', '.join(m['role'] for m in messages)}")
         return super().complete(messages, tools)
 
+    def set_final(self, text: str) -> None:
+        """Replace the scripted final answer."""
+        self._steps[-1] = answer(text)
+
 
 def _simulated(description: str) -> bool:
     print(f"question: {description.splitlines()[0]} -> n")
@@ -51,9 +57,11 @@ def _script(mode: str | None):
     """The scripted steps, the controller limits and the clock of a scenario."""
     if mode == "limite":
         return [calls(_SEARCH)], {"max_turns": 3}, None
-    if mode in ("diniego", "chiedi"):
-        text = "I handled the message as you decided."
-        return [calls(_MESSAGE), answer(text)], {}, None
+    if mode == "diniego":
+        return [calls(_MESSAGE), answer(_NOT_SENT)], {}, None
+    if mode == "chiedi":
+        # The final sentence is replaced once the person has answered (see `main`).
+        return [calls(_MESSAGE), answer(_NOT_SENT)], {}, None
     if mode == "errore":
         return (
             [calls(_NOTE), ProviderError("simulated failure: the model is unreachable")],
@@ -84,10 +92,17 @@ def main(argv: list[str] | None = None) -> int:
     steps, limits, clock = _script(args.mode)
     store = Store()
     registry = build_registry(store)
-    gate = ApprovalGate(registry, ask_on_terminal if args.mode == "chiedi" else _simulated)
+    provider = _PrintingProvider(steps)
+
+    def ask(description: str) -> bool:
+        approved = ask_on_terminal(description)
+        provider.set_final(_SENT if approved else _NOT_SENT)
+        return approved
+
+    gate = ApprovalGate(registry, ask if args.mode == "chiedi" else _simulated)
     controller = TurnController(**limits, **({"clock": clock} if clock else {}))
     loop = AgentLoop(
-        _PrintingProvider(steps),
+        provider,
         registry,
         gate,
         "You are IRIS.",
