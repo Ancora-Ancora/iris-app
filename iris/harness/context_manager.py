@@ -38,7 +38,8 @@ from iris.schemas.tools import RiskLevel
 
 MAX_EXTRA = 5
 EXCERPT_TOKENS = 200
-_SHORTEST_REF = "arc-1"  # stands for the reference while measuring, before anything is archived
+# Stands for the reference while measuring, before anything is archived: longer than any in practice.
+_LONGEST_REF = "arc-999999"
 
 _log = logging.getLogger(__name__)
 
@@ -218,8 +219,9 @@ class ContextManager:
         """A clean Context: head, Handoff, Protected messages, the request in progress.
 
         What it leaves behind is archived whole, and later requests go on from it. With no request
-        open, `goal` becomes the request. Raises `ValueError` for a call still waiting for its
-        outcome, `ContextBudgetExceeded` when no clean Context can be had.
+        open it opens one for `goal`, which stays open also when no clean Context can be had.
+        Raises `ValueError` for a call still waiting for its outcome, before opening anything, and
+        `ContextBudgetExceeded` when no clean Context can be had.
         """
         if _has_pending_call(run):
             raise ValueError("a call of the run still waits for its outcome")
@@ -244,18 +246,19 @@ class ContextManager:
             message = handoff_message(handoff, goal_below=goal == self._goal)
             return [*head, message, *protected, request]
 
-        smallest = self._size(clean(_SHORTEST_REF, None))
-        needed = min(self._size(head + left), smallest)
-        if smallest > budget or all(m.pinned or self._is_handoff(m) for m in left):
-            raise ContextBudgetExceeded(needed, budget)
+        whole, smallest = self._size(head + left), self._size(clean(_LONGEST_REF, None))
+        # A Handoff and Protected messages alone are left only for a Handoff that makes them fit.
+        nothing_to_leave = all(m.pinned or self._is_handoff(m) for m in left)
+        if smallest > budget or (nothing_to_leave and whole <= budget):
+            raise ContextBudgetExceeded(min(whole, smallest), budget)
         try:
             ref = self._archived(head + left)
         except _NoSummary as reason:
             _warn_not_summarised(reason)
-            raise ContextBudgetExceeded(needed, budget) from reason
+            raise ContextBudgetExceeded(whole, budget) from reason
 
         messages = clean(ref, None)
-        if self._size(messages) > budget:  # only when the real reference is longer
+        if self._size(messages) > budget:  # only with a reference longer still
             raise ContextBudgetExceeded(self._size(messages), budget)
         estimated = self._left_to_do(goal, left, length)
         if estimated is not None and self._size(clean(ref, estimated)) <= budget:
@@ -282,8 +285,9 @@ class ContextManager:
         if self._complete is None or self._progress.unsummarised == length:
             return None
         request = pending_request(goal, messages, self._policy.max_tokens)
+        if request is None:
+            return None
         try:
-            self._check_size(request)
             return self._ask(request)
         except _NoSummary as reason:
             self._note_failure(reason, length)

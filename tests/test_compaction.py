@@ -194,6 +194,9 @@ def test_pending_request_fits_and_prefers_newest():
     assert "goal" in shown
 
 
-def test_pending_request_possibly_none():
-    request = pending_request("goal", [Message("user", "x" * 1000)], 1)
-    assert "x" * 10 not in request[1].content
+def test_no_pending_request_when_not_even_the_newest_message_fits():
+    messages = [Message("user", "small"), Message("user", "x" * 1000)]
+    newest = sum(message_tokens(m) for m in pending_request("goal", messages[1:], 10**9))
+    assert "x" * 1000 in pending_request("goal", messages, newest)[1].content
+    assert pending_request("goal", messages, newest - 1) is None
+    assert pending_request("goal", [], 10**9) is None

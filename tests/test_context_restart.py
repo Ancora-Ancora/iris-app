@@ -209,7 +209,10 @@ def test_tools_offered_count_in_the_clean_context():
         return ask(m)
 
     tools = [{"name": "a", "parameters": {}}]
-    size = tokens(sent(None, 2000)) + tools_tokens(tools)
+    clean = sent(None, 2000)
+    # measured with a reference as long as any will be in practice
+    longer = Message("user", clean[1].content.replace("arc-1;", "arc-999999;"))
+    size = tokens([clean[0], longer, clean[2]]) + tools_tokens(tools)
     assert is_handoff(sent(tools, size)[1])
     with pytest.raises(ContextBudgetExceeded) as error:
         sent(tools, size - 1)
@@ -336,13 +339,16 @@ def test_estimate_that_does_not_fit_is_left_out():
     assert m.measures.summaries == Usage(100, 10)
 
 
-def test_no_request_for_the_estimate_above_the_budget(monkeypatch):
-    monkeypatch.setattr("iris.harness.compaction.PENDING_INSTRUCTIONS", "x" * 9000)
+def test_no_estimate_when_the_newest_message_does_not_fit_its_request(caplog):
     model = Model()
     m = manager(model)
-    talk(m)
-    assert ask(m)[1].content.endswith("\nLeft to do: not available.")
+    talk(m, 2)
+    newest = turn(("read", "", "boom " * 1200))
+    with caplog.at_level(logging.INFO, logger=LOGGER):
+        messages = ask(m, newest)
+    assert messages[1].content.endswith("\nLeft to do: not available.")
     assert model.requests == []
+    assert len(warnings(caplog)) == 1 and m._progress.unsummarised is None
 
 
 # --- no Restart ---
@@ -383,6 +389,39 @@ def test_a_handoff_alone_is_not_left_behind_again():
     assert len(archive.saved) == len(model.requests) == m.measures.restarts == 1
 
 
+def test_a_handoff_is_replaced_when_a_smaller_one_makes_room_for_a_protected_turn():
+    archive, model = RecordingArchive(), Model(reply("word " * 100), reply("Call the bank."))
+    m = manager(model, archive=archive)
+    talk(m)
+    first = ask(m)
+    critical = turn(("send", "s" * 5100, None))
+    messages = m.build(open_run(critical))
+    assert m.measures.restarts == 2 and tokens(messages) <= 2000
+    assert is_handoff(messages[1]) and reference(messages[1]) == "arc-2"
+    assert done(messages[1]) == ["- send({}): done"]
+    assert [x.role for x in messages[2:]] == ["assistant", "tool", "user"]
+    assert messages[3].content == "s" * 5100
+    assert first[1].content in archive.saved[1][1]
+
+
+def test_nothing_is_archived_for_a_clean_context_then_refused():
+    def sent(budget):
+        archive = RecordingArchive()
+        for _ in range(9):
+            archive.save("x", "compacted")
+        m = manager(policy=ContextPolicy(budget, 1), archive=archive)
+        talk(m)
+        try:
+            return ask(m), archive
+        except ContextBudgetExceeded:
+            return None, archive
+
+    size = tokens(sent(2000)[0])
+    for budget in range(size - 5, size + 5):
+        messages, archive = sent(budget)
+        assert len(archive.saved) == (9 if messages is None else 10)
+
+
 @pytest.mark.parametrize("threshold", [0.8, 1])
 def test_pending_call_prevents_the_restart(threshold):
     archive, model = RecordingArchive(), Model()
@@ -418,8 +457,9 @@ def test_failing_archive(caplog):
     talk(m)
     m.start("now", at=AT)
     for _ in range(2):
-        with pytest.raises(ContextBudgetExceeded):
+        with pytest.raises(ContextBudgetExceeded) as error:
             m.build(open_run())
+        assert error.value.needed == tokens(whole(talk)) > 2000
     assert model.requests == [] and m.measures.restarts == 0
     assert len(warnings(caplog)) == 2 and "blah" not in caplog.text
 

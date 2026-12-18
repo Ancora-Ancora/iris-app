@@ -141,11 +141,10 @@ def summary_request(messages: Sequence[Message]) -> list[Message]:
     return [Message("system", SUMMARY_INSTRUCTIONS), Message("user", render(messages))]
 
 
-def pending_request(goal: str, messages: Sequence[Message], max_tokens: int) -> list[Message]:
+def pending_request(goal: str, messages: Sequence[Message], max_tokens: int) -> list[Message] | None:
     """The request for what is left to do, over the newest messages whose request fits.
 
-    When not even the instructions with no message fit, the result may still exceed
-    `max_tokens`: the caller checks it.
+    None when not even the newest one does: nothing to estimate from.
     """
 
     def request(first: int) -> list[Message]:
@@ -162,4 +161,4 @@ def pending_request(goal: str, messages: Sequence[Message], max_tokens: int) -> 
             high = middle
         else:
             low = middle + 1
-    return request(low)
+    return request(low) if low < len(messages) else None
