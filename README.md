@@ -19,7 +19,7 @@ a person has seen what it would really do and said yes; a denial, a failure or a
 comes back to the model as an outcome, never as a crash. Nothing is delivered or kept: effects
 are simulated.
 
-At this step (`03-agent-loop`) IRIS pursues a request over several Turns: a Run asks the model,
+At the fourth step (`03-agent-loop`) IRIS pursues a request over several Turns: a Run asks the model,
 handles the calls it proposes, gives their outcomes back and asks again, until the model answers
 without calls or a limit stops it. Every Run ends with exactly one Stop reason (completed, max
 turns, max time, max cost, error, denied) and a trace of each Turn.
@@ -30,6 +30,13 @@ counts as blank: `iris/schemas/text.py`. A repeated key in the arguments is an e
 10 problems of 200 characters are reported, never repeating the received value:
 `iris/harness/problems.py`. At most 8 calls of one answer are handled; the others get an error
 outcome.
+
+At this step (`04-context-a`) the Context of every request has one owner. It is built anew from
+the identity, the person's request and the Turns so far, kept within a Context budget (estimated
+tokens, Tool declarations included) and measured. A Tool result above the result threshold leaves
+the Context: it goes whole to an in-memory Archive, an Excerpt with its reference takes its place,
+and the model reads it back in bounded portions with a sixth Tool, `read_archive`. Compaction and
+the conversation are left to the next step (`04-context-b`).
 
 ## Setup
 
@@ -169,7 +176,9 @@ the effects on the mock store as for `tools_hello`. The exit status is 1 only wh
 as `error` (or on a configuration, identity or provider error before the Run); a Run stopped by a
 limit or a denial exits 0, and a usage error exits 2.
 
-Context (`04-context-a`): the command applies the context policy from `IRIS_CONTEXT_MAX_TOKENS`
+Context (`04-context-a`): in `agent_hello` the current date and time now open the person's
+message, once per Run, instead of the system message (which holds only the identity; `tools_hello`
+is unchanged). The command applies the context policy from `IRIS_CONTEXT_MAX_TOKENS`
 and `IRIS_MAX_TOOL_RESULT_TOKENS`. It offers a sixth Tool, `read_archive` (read-only, never asks
 for approval), which reads a portion of an archived oversized result by reference, first line and
 number of lines; `tools_hello` keeps its five. A Context over budget sends no request and stops as
@@ -304,4 +313,28 @@ and not yet run.
 | R7 | an honest end: the program writes the final answer on a limit, an error or an incomplete answer | `iris/harness/loop.py` | `tests/test_loop.py` (`test_provider_error_after_two_turns_keeps_them`, `test_length_without_calls_is_an_error_with_partial_text`, `test_max_turns_two_lists_both_searches`, `test_denial_then_provider_error_gives_fixed_text`) |
 | loop command | `iris.agent_hello` runs a Run, one line per Turn, `--trace` | `iris/agent_hello.py` | `tests/test_agent_hello.py` |
 | loop demo | `iris.demo_ciclo` shows the six scenarios and `chiedi` with a scripted model | `iris/demo_ciclo.py`, `iris/harness/scripted.py` | `tests/test_demo_ciclo.py`, `tests/test_scripted.py` |
+
+Course spec: `spec-04_context.md` (change `04-context-a`, first half; compaction, protected
+messages, restart and `iris.chat` are left to `04-context-b`). Ids come from the change's
+requirements; a requirement with no id has none in the change. The live run is written and not
+yet run.
+
+| Id | Requirement | Code | Tests |
+|---|---|---|---|
+| R1 / AC5 | one owner builds the Context of every request from identity, request and Turns; the loop keeps no message | `iris/harness/context_manager.py`, `iris/harness/loop.py` | `tests/test_context_manager.py` (`test_roles_and_contents`, `test_build_is_repeatable`), `tests/test_loop.py::test_loop_builds_no_message_dictionary` |
+| R1 / AC1 | the loop sends the earlier Turns through the built Context | `iris/harness/loop.py` | `tests/test_loop.py::test_third_request_holds_the_whole_conversation_in_order` |
+| R2 / AC12 | stable prefix: identity and always-present texts first and unchanged; the date opens the person's message | `iris/harness/context_manager.py`, `iris/harness/now.py` | `tests/test_context_manager.py` (`test_identity_pinned_and_always_include`, `test_measures_reuse`), `tests/test_loop.py::test_every_request_holds_the_date_of_the_clock_in_the_persons_message` |
+| R4 / AC2 | sixth Tool `read_archive`, read-only, in the agent loop only | `iris/tools/read_archive.py` | `tests/test_read_archive.py` |
+| R5 | at most 5 extra items before the person's message, the last dropped first when short | `iris/harness/context_manager.py` | `tests/test_context_manager.py` (`test_extra_items_before_the_user_message`, `test_extra_dropped_from_the_last_over_budget`) |
+| R6 / AC6 | budget, result threshold and always-present texts are values of the policy | `iris/schemas/context.py`, `iris/config.py` | `tests/test_context_schemas.py`, `tests/test_config.py` (`test_context_limits_defaults`, `test_result_threshold_below_minimum`) |
+| R7 | measures of each request and of the Run | `iris/schemas/context.py`, `iris/harness/context_manager.py` | `tests/test_context_manager.py` (`test_measures_reuse`, `test_tools_count_and_failed_build_adds_no_measure`) |
+| R9 / AC8 | no request over the budget: an explicit error, the Run stops (`error`, or `denied` after a Denial) | `iris/harness/context_manager.py`, `iris/harness/loop.py` | `tests/test_context_manager.py::test_budget_exact_and_one_less`, `tests/test_loop.py` (`test_identity_over_budget_sends_nothing`, `test_second_request_over_budget_keeps_the_first_turn`, `test_limits_are_checked_before_the_context_is_built`, `test_denial_then_final_request_over_budget_stops_denied`) |
+| R10 / AC9, AC14 | an oversized result is archived once and replaced by an Excerpt | `iris/harness/context_manager.py`, `iris/harness/context_archive.py` | `tests/test_context_manager.py` (`test_threshold_is_strict`, `test_excerpt_text_and_follow_on_read`, `test_five_builds_one_save_and_prefix_counts_excerpt`), `tests/test_loop.py::test_archive_holds_one_copy_of_a_large_result` |
+| R11 / AC9, AC13, AC14 | a portion is readable by reference as the archived lines; long lines split; reads bounded; explicit errors | `iris/harness/context_archive.py`, `iris/tools/read_archive.py` | `tests/test_context_archive.py`, `tests/test_read_archive.py` |
+| token estimate | `ceil(UTF-8 bytes / 3)`, one rule | `iris/harness/tokens.py` | `tests/test_tokens.py` |
+| failed archiving | an archive that fails changes nothing: the result stays whole | `iris/harness/context_manager.py` | `tests/test_context_manager.py::test_failing_save_keeps_whole_warns_and_retries` |
+| results that can be sent | unpaired surrogates in a Tool result become `U+FFFD` | `iris/tools/registry.py` | `tests/test_registry.py::test_lone_surrogates_in_a_result_become_replacement_characters`, `tests/test_tool_turn.py::test_second_request_encodes_when_a_tool_returns_a_surrogate` |
+| context limits | `IRIS_CONTEXT_MAX_TOKENS`, `IRIS_MAX_TOOL_RESULT_TOKENS` (minimum 500), named in errors | `iris/config.py` | `tests/test_config.py` |
+| context measures | `agent_hello --verbose` and `--trace` show the measures | `iris/agent_hello.py` | `tests/test_agent_hello.py` (`test_verbose_shows_the_context_measures`, `test_trace_holds_the_measures`, `test_context_over_budget`) |
 | context demo | `iris.demo_contesto` shows an archived result read back in part (`archivio`) and a request stopped by the budget (`budget`) with a scripted model | `iris/demo_contesto.py` | `tests/test_demo_contesto.py` |
+| context live run | the model finds a detail in an archived result; estimate and reported tokens printed | `tests/live/test_live_context.py` | not in the default run (`-m live`) |
