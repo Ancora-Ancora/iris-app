@@ -43,6 +43,12 @@ def test_is_pending():
     assert not is_pending([Message("user", "q")])
 
 
+def test_is_pending_counts_per_call_id():
+    group = [Message("assistant", "", tool_calls=[call("a"), call("a")]), outcome_msg("a")]
+    assert is_pending(group)
+    assert not is_pending([*group, outcome_msg("a")])
+
+
 def test_split_recent_extends_to_group_start():
     messages = [Message("system", "s"), Message("user", "q"), *turn(["a", "b", "c"]),
                 Message("assistant", "done")]
@@ -84,6 +90,13 @@ def test_split_same_call_id_stays_with_its_call():
     assert result.replaced == messages[:1]
 
 
+def test_split_keeps_group_with_fewer_outcomes_than_calls():
+    messages = [Message("user", "q"),
+                Message("assistant", "", tool_calls=[call("a"), call("a")]), outcome_msg("a")]
+    result = split(messages, 0)
+    assert result.kept == messages[1:] and result.replaced == messages[:1]
+
+
 def test_render_literal():
     messages = [Message("user", "hi"),
                 Message("assistant", "saving", tool_calls=[call("a", "save_note", '{"x": 1}')]),
@@ -118,14 +131,15 @@ def test_handoff_message_empty():
 
 
 def test_handoff_message_full():
-    handoff = Handoff("book a room", ['- save_note({}): done'], "Call the hotel.\nPay.",
-                      ["arc-4", "note-2"], "arc-9")
+    done = action_line(Outcome(call("a", "save_note", '{"c": 1}'), ToolResult("a", "x")))
+    handoff = Handoff("book a room", [done], "Call the hotel.\nPay.",
+                      ["- arc-4", "- note-2"], "arc-9")
     text = handoff_message(handoff, goal_below=False).content
     assert text == (
         "[restart: the conversation goes on from a clean context. The previous one is archived "
         "whole: arc-9; read details with read_archive]\n"
         "Goal: book a room\n"
-        "Already done (from the record):\n- save_note({}): done\n"
+        f"Already done (from the record):\n{done}\n"
         "Produced:\n- arc-4\n- note-2\n"
         "Left to do (the model's estimate, not verified):\nCall the hotel.\nPay."
     )
@@ -149,6 +163,13 @@ def test_action_line_long_arguments_and_newlines():
     assert line.endswith("): done") and "…" in line
     multi = Outcome(call("a", "save_note", '{"a":\n"b\n\nc"}'), ToolResult("a", "x"))
     assert "\n" not in action_line(multi)
+
+
+def test_action_line_is_bounded_with_a_long_name():
+    long = Outcome(call("a", "n" * 300, "x" * 5000), ToolResult("a", "", error="boom"))
+    line = action_line(long)
+    assert len(line) <= 200 and line.endswith("): failed")
+    assert line.startswith("- " + "n" * 79 + "…(")
 
 
 def test_summary_request_shape():

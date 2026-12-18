@@ -3,6 +3,7 @@
 No state, no I/O, no logging: the context manager decides when to use them.
 """
 
+from collections import Counter
 from collections.abc import Sequence
 from typing import NamedTuple
 
@@ -12,6 +13,7 @@ from iris.harness.tool_turn import Outcome
 from iris.schemas.context import Handoff, Message
 
 MAX_ACTION_LINE = 200
+MAX_NAME = 80
 
 SUMMARY_INSTRUCTIONS = (
     "Summarise the conversation part you are given so that the conversation can go on "
@@ -51,9 +53,10 @@ def groups(messages: Sequence[Message]) -> list[list[Message]]:
 
 
 def is_pending(group: Sequence[Message]) -> bool:
-    """True when a call of the group has no tool message in it."""
-    answered = {m.tool_call_id for m in group if m.role == "tool"}
-    return any(c.id not in answered for m in group for c in m.tool_calls)
+    """True when a call id has fewer tool messages than calls in the group."""
+    calls = Counter(c.id for m in group for c in m.tool_calls)
+    answers = Counter(m.tool_call_id for m in group if m.role == "tool")
+    return any(answers[call_id] < n for call_id, n in calls.items())
 
 
 def split(messages: Sequence[Message], keep_recent: int) -> Split:
@@ -101,6 +104,7 @@ def _items(items: Sequence[str]) -> list[str]:
 
 
 def handoff_message(handoff: Handoff, *, goal_below: bool) -> Message:
+    """`done` and `artifacts` hold complete lines, bullet included; they are used verbatim."""
     lines = [
         "[restart: the conversation goes on from a clean context. The previous one is "
         f"archived whole: {handoff.archive_ref}; read details with read_archive]",
@@ -108,7 +112,7 @@ def handoff_message(handoff: Handoff, *, goal_below: bool) -> Message:
         "Already done (from the record):",
         *_items(handoff.done),
         "Produced:",
-        *_items([f"- {ref}" for ref in handoff.artifacts]),
+        *_items(handoff.artifacts),
     ]
     if handoff.pending is None:
         lines.append("Left to do: not available.")
@@ -118,8 +122,13 @@ def handoff_message(handoff: Handoff, *, goal_below: bool) -> Message:
 
 
 def action_line(outcome: Outcome) -> str:
-    """`- name(arguments): status` on one line of at most 200 characters; only the arguments shrink."""
+    """`- name(arguments): status` on one line of at most 200 characters, whatever the input.
+
+    A name over 80 characters is cut to 80, then the arguments shrink; the status stays whole.
+    """
     name = one_line(outcome.call.name)
+    if len(name) > MAX_NAME:
+        name = name[: MAX_NAME - 1] + "…"
     arguments = one_line(outcome.call.arguments)
     prefix, suffix = f"- {name}(", f"): {outcome.status}"
     room = max(MAX_ACTION_LINE - len(prefix) - len(suffix), 1)
@@ -133,7 +142,11 @@ def summary_request(messages: Sequence[Message]) -> list[Message]:
 
 
 def pending_request(goal: str, messages: Sequence[Message], max_tokens: int) -> list[Message]:
-    """The request for what is left to do, over the newest messages whose request fits."""
+    """The request for what is left to do, over the newest messages whose request fits.
+
+    When not even the instructions with no message fit, the result may still exceed
+    `max_tokens`: the caller checks it.
+    """
 
     def request(first: int) -> list[Message]:
         body = f"Goal: {goal}\n{render(messages[first:])}"
