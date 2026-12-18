@@ -8,7 +8,15 @@ import pytest
 
 from iris.gates.approval import ApprovalGate, ask_on_terminal
 from iris.harness.gateway import ProviderError
-from iris.harness.tool_turn import DENIED, MAX_CALLS, Outcome, TurnResult, run_turn
+from iris.harness.tool_turn import (
+    DENIED,
+    MAX_CALLS,
+    Outcome,
+    TurnResult,
+    handle_calls,
+    offered,
+    run_turn,
+)
 from iris.mock_backend.store import Store
 from iris.schemas.llm import LLMResponse, ToolCall, Usage
 from iris.schemas.tools import RiskLevel, ToolSpec
@@ -240,14 +248,58 @@ def test_name_with_control_characters_is_one_line(caplog):
     assert len(messages) == 1 and "\n" not in messages[0] and "\x1b" not in messages[0]
 
 
-def test_only_the_turn_executes_tools():
+def test_only_handle_calls_executes_tools():
     root = pathlib.Path(__file__).resolve().parent.parent / "iris"
     users = set()
     for path in root.rglob("*.py"):
-        for node in ast.walk(ast.parse(path.read_text())):
-            if isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "execute":
-                users.add(path.relative_to(root).as_posix())
-    assert users == {"harness/tool_turn.py"}
+        for func in ast.walk(ast.parse(path.read_text())):
+            if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for node in ast.walk(func):
+                if isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "execute":
+                    users.add((path.relative_to(root).as_posix(), func.name))
+    assert users == {("harness/tool_turn.py", "handle_calls")}
+
+
+def test_handle_calls_one_outcome_per_call_in_order(caplog):
+    first = call(1, "send_message", MESSAGE)
+    second = call(2, "set_reminder", REMINDER)
+    store, registry, ask, provider, gate = setup([], False)
+    with caplog.at_level(logging.INFO, logger="iris.harness.tool_turn"):
+        outcomes = handle_calls([first, second], "tool_calls", registry, gate)
+    assert [o.call for o in outcomes] == [first, second]
+    assert [o.status for o in outcomes] == ["denied", "done"]
+    assert [r.getMessage() for r in caplog.records] == [
+        "call 1/2: send_message denied",
+        "call 2/2: set_reminder done",
+    ]
+
+
+def test_outcome_message_texts():
+    from iris.schemas.tools import ToolResult
+
+    c = call(1, "x", "{}")
+    assert Outcome(c, ToolResult("c1", "ok")).message == {
+        "role": "tool",
+        "tool_call_id": "c1",
+        "content": "ok",
+    }
+    assert Outcome(c, ToolResult("c1", "", DENIED)).message["content"] == (
+        "DENIED: the person did not approve; the action was NOT performed"
+    )
+    assert Outcome(c, ToolResult("c1", "", "bad")).message["content"] == "ERROR: bad"
+
+
+def test_outcome_line():
+    from iris.schemas.tools import ToolResult
+
+    c = call(1, "send_message", "{}")
+    assert Outcome(c, ToolResult("c1", "", DENIED)).line == "send_message: denied"
+
+
+def test_offered_lists_the_registry_specs():
+    store, registry, ask, provider, gate = setup([])
+    assert [t["name"] for t in offered(registry)] == [s.name for s in registry.specs()]
 
 
 def test_outcome_status_values():

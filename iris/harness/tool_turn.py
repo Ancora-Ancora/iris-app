@@ -1,10 +1,11 @@
 """The single tool turn: one request, the calls it asks for, one more request, the answer.
 
-This module is the only caller of `registry.execute`: the order of the checks below is what
+`handle_calls` is the only caller of `registry.execute`: the order of the checks below is what
 keeps a critical call from running without an approval.
 """
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -34,6 +35,21 @@ class Outcome:
             return "done"
         return "denied" if self.result.error == DENIED else "failed"
 
+    @property
+    def message(self) -> dict[str, str]:
+        result = self.result
+        if result.error is None:
+            content = result.content
+        elif result.error == DENIED:
+            content = _DENIED_TEXT
+        else:
+            content = f"ERROR: {result.error}"
+        return {"role": "tool", "tool_call_id": self.call.id, "content": content}
+
+    @property
+    def line(self) -> str:
+        return f"{one_line(self.call.name)}: {self.status}"
+
 
 @dataclass(frozen=True)
 class TurnResult:
@@ -41,53 +57,57 @@ class TurnResult:
     outcomes: tuple[Outcome, ...]
 
 
-def _offered(registry: ToolRegistry) -> list[dict[str, Any]]:
+def offered(registry: ToolRegistry) -> list[dict[str, Any]]:
     return [
         {"name": s.name, "description": s.description, "parameters": s.parameters}
         for s in registry.specs()
     ]
 
 
-def _handle(
-    call: ToolCall,
-    position: int,
+def handle_calls(
+    calls: Sequence[ToolCall],
     finish_reason: str,
     registry: ToolRegistry,
     gate: ApprovalGate,
-) -> ToolResult:
+) -> tuple[Outcome, ...]:
+    """Handle every call in order, one outcome each; the only place a tool is executed.
+
+    Per call: incomplete request, too many calls, registry check, the gate, then execute.
+    """
+    total = len(calls)
+    outcomes: list[Outcome] = []
+    for position, call in enumerate(calls, start=1):
+        result = _refusal(call, position, finish_reason, registry)
+        if result is None:
+            try:
+                approved = not gate.requires_approval(call) or gate.request(call)
+            except Exception:
+                approved = False
+            if not approved:
+                result = ToolResult(call.id, "", DENIED)
+            else:
+                result = registry.execute(call)
+                if result.error == DENIED:
+                    result = ToolResult(call.id, "", f"the tool failed: {DENIED}")
+        outcome = Outcome(call, result)
+        outcomes.append(outcome)
+        _log.info("call %d/%d: %s %s", position, total, one_line(call.name), outcome.status)
+    return tuple(outcomes)
+
+
+def _refusal(
+    call: ToolCall, position: int, finish_reason: str, registry: ToolRegistry
+) -> ToolResult | None:
     if finish_reason in _INCOMPLETE:
         message = f"not handled: the request was incomplete (finish reason {finish_reason})"
         return ToolResult(call.id, "", message)
     if position > MAX_CALLS:
         return ToolResult(call.id, "", f"not handled: at most {MAX_CALLS} calls per turn")
-    refused = registry.check(call)
-    if refused is not None:
-        return refused
-    try:
-        approved = not gate.requires_approval(call) or gate.request(call)
-    except Exception:
-        approved = False
-    if not approved:
-        return ToolResult(call.id, "", DENIED)
-    result = registry.execute(call)
-    if result.error == DENIED:
-        return ToolResult(call.id, "", f"the tool failed: {DENIED}")
-    return result
-
-
-def _tool_message(outcome: Outcome) -> dict[str, str]:
-    result = outcome.result
-    if result.error is None:
-        content = result.content
-    elif result.error == DENIED:
-        content = _DENIED_TEXT
-    else:
-        content = f"ERROR: {result.error}"
-    return {"role": "tool", "tool_call_id": outcome.call.id, "content": content}
+    return registry.check(call)
 
 
 def _summary(outcomes: tuple[Outcome, ...]) -> str:
-    lines = [f"{one_line(o.call.name)}: {o.status}" for o in outcomes]
+    lines = [o.line for o in outcomes]
     return "\n".join(["The model gave no answer text. What happened:", *lines])
 
 
@@ -98,22 +118,15 @@ def run_turn(
     gate: ApprovalGate,
 ) -> TurnResult:
     """Ask once with the tools; if calls come back, handle them and ask once more, no tools."""
-    first = provider.complete(list(messages), _offered(registry))
+    first = provider.complete(list(messages), offered(registry))
     if not first.tool_calls:
         return TurnResult(first.content, ())
-    total = len(first.tool_calls)
-    outcomes: list[Outcome] = []
-    for position, call in enumerate(first.tool_calls, start=1):
-        result = _handle(call, position, first.finish_reason, registry, gate)
-        outcome = Outcome(call, result)
-        outcomes.append(outcome)
-        _log.info("call %d/%d: %s %s", position, total, one_line(call.name), outcome.status)
+    final = handle_calls(first.tool_calls, first.finish_reason, registry, gate)
     followup = [
         *messages,
         {"role": "assistant", "content": first.content, "tool_calls": list(first.tool_calls)},
-        *(_tool_message(o) for o in outcomes),
+        *(o.message for o in final),
     ]
     second = provider.complete(followup, None)
-    final = tuple(outcomes)
     answer = _summary(final) if is_blank(second.content) else second.content
     return TurnResult(answer, final)
