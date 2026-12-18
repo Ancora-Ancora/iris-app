@@ -490,6 +490,13 @@ def test_protected_turn_keeps_its_results_whole(calls):
     assert m._archive._entries == {}
 
 
+def test_denied_turn_keeps_its_results_whole_without_risk():
+    m = manager(POLICY)
+    denied = turn(("read", text_of(600), None), ("send", "", "DENIED"))
+    assert tool_message(m.build(run([denied]))).content == text_of(600)
+    assert m._archive._entries == {}
+
+
 @pytest.mark.parametrize("risk", [None, RISKS.get])
 def test_oversized_read_only_result_becomes_an_excerpt(risk):
     m = manager(POLICY, risk=risk)

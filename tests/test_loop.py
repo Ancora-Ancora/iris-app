@@ -622,3 +622,41 @@ def test_result_under_the_threshold_stays_whole_until_it_is_over():
 def test_loop_builds_no_message_dictionary():
     source = pathlib.Path(__import__("iris.harness.loop", fromlist=["x"]).__file__).read_text()
     assert '"role"' not in source
+
+
+UNREACHABLE = ProviderError("down")
+CUT = LLMResponse("half an ans", [], Usage(10, 5), "length")
+
+
+@pytest.mark.parametrize(
+    ("steps", "reason", "limits"),
+    [
+        ([calls(SEARCH), answer("All done")], StopReason.COMPLETED, {}),
+        ([calls(SEARCH), answer(" ")], StopReason.COMPLETED, {}),
+        ([calls(SEARCH), calls(NOTE)], StopReason.MAX_TURNS, {"max_turns": 2}),
+        ([UNREACHABLE], StopReason.ERROR, {}),
+        ([calls(SEARCH), UNREACHABLE], StopReason.ERROR, {}),
+        ([calls(SEARCH), CUT], StopReason.ERROR, {}),
+        ([calls(MESSAGE), answer("Not sent")], StopReason.DENIED, {}),
+        ([calls(MESSAGE), UNREACHABLE], StopReason.DENIED, {}),
+        ([calls(MESSAGE), calls(NOTE)], StopReason.DENIED, {}),
+    ],
+    ids=["completed", "blank answer", "turn limit", "error without turns", "error after a turn",
+         "incomplete answer", "denied, answered", "denied, final request failed",
+         "denied, call never handled"],
+)
+def test_second_run_goes_on_from_the_last_request_of_the_first(steps, reason, limits):
+    context = ContextManager("You are IRIS.")
+    loop, provider, _, _, _ = make(
+        [*steps, answer("second answer")], reply=False, context=context, **limits
+    )
+    first = loop.run("first")
+    assert first.stop_reason is reason and len(provider.requests) == len(steps)
+    context.keep(first)
+    loop.run("second")
+    last, following = provider.requests[len(steps) - 1][0], provider.requests[len(steps)][0]
+    assert following[: len(last)] == last
+    assert following[-2] == {"role": "assistant", "content": first.final_message}
+    assert following[-1]["content"].endswith("second")
+    closing = [m for m in following if m["role"] == "assistant" and "tool_calls" not in m]
+    assert len(closing) == 1
