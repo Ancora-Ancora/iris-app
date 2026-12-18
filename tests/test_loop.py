@@ -324,6 +324,17 @@ def test_denial_then_provider_error_is_logged(caplog):
     ]
 
 
+def test_post_denial_turn_records_the_calls_it_proposes_and_runs_none():
+    loop, _, store, _, _ = make(
+        [calls(MESSAGE), calls(NOTE, SEARCH)], reply=False
+    )
+    run = loop.run("go")
+    last = run.turns[-1]
+    assert [c.name for c in last.proposed_calls] == ["save_note", "search_web"]
+    assert last.results == []
+    assert store.list_notes() == Store().list_notes()
+
+
 def test_denial_then_blank_answer_gives_fixed_text():
     loop, _, _, _, _ = make([calls(MESSAGE), answer("  ")], reply=False)
     run = loop.run("go")

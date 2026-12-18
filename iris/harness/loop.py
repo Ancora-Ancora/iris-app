@@ -153,8 +153,8 @@ class AgentLoop:
             _log.warning("final request after a denial failed: %s", one_line(str(error)))
             return finish(StopReason.DENIED, None, fallback)
         turn = Turn(
-            len(turns) + 1, [], [], response.content or None, response.usage,
-            response.finish_reason,
+            len(turns) + 1, list(response.tool_calls), [], response.content or None,
+            response.usage, response.finish_reason,
         )
         turns.append(turn)
         self._notify(turn)
