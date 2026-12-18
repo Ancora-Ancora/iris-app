@@ -6,11 +6,12 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from iris.gates.approval import ApprovalGate
+from iris.harness.gateway import ProviderError
 from iris.harness.loop import AgentLoop
 from iris.harness.scripted import FakeClock, ScriptedProvider, answer, calls
 from iris.harness.turn_controller import TurnController
 from iris.mock_backend.store import Store
-from iris.schemas.llm import Usage
+from iris.schemas.llm import LLMResponse, Usage
 from iris.schemas.run import StopReason
 from iris.tools import build_registry
 
@@ -27,6 +28,8 @@ class Ask:
 
     def __call__(self, description):
         self.asked.append(description)
+        if isinstance(self.reply, list):
+            return self.reply.pop(0)
         return self.reply
 
 
@@ -159,12 +162,12 @@ def test_no_time_or_token_limit_lets_a_long_run_finish():
     clock = FakeClock(START)
     big = Usage(200_000, 0)
     steps = [calls(SEARCH, usage=big)] * 4 + [answer("finally", usage=big)]
-    loop, _, _, _, _ = make(steps, clock=clock, on_turn=lambda t: clock.advance(2000))
+    loop, _, _, _, _ = make(steps, clock=clock, on_turn=lambda t: clock.advance(2500))
     run = loop.run("long")
     assert len(run.turns) == 5
     assert run.stop_reason is StopReason.COMPLETED
     assert run.usage == Usage(1_000_000, 0)
-    assert (run.ended_at - run.started_at) >= timedelta(hours=2)
+    assert (run.ended_at - run.started_at) >= timedelta(hours=3)
 
 
 def test_trace_fields_per_turn_and_summed_usage():
@@ -187,7 +190,9 @@ def test_two_runs_differ_and_duration_is_end_minus_start():
     loop, _, _, _, _ = make([answer("a")], clock=clock)
     one, two = loop.run("x"), loop.run("x")
     assert one.run_id != two.run_id
-    assert one.ended_at > one.started_at
+    step = timedelta(seconds=1)
+    assert one.ended_at - one.started_at == step
+    assert two.ended_at - two.started_at == step
     assert two.started_at > one.started_at
 
 
@@ -195,6 +200,8 @@ def test_fixed_clock_gives_that_instant_for_both_times():
     loop, _, _, _, _ = make([answer("a")])
     run = loop.run("x")
     assert run.started_at == START and run.ended_at == START
+    assert run.started_at.utcoffset() == timedelta(hours=1)
+    assert run.ended_at.utcoffset() == timedelta(hours=1)
 
 
 def test_on_turn_receives_each_turn_and_its_failure_is_logged(caplog):
@@ -238,3 +245,163 @@ def test_loop_reaches_tools_only_through_handle_calls():
     assert ".execute(" not in source
     names = {n.attr for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Attribute)}
     assert "execute" not in names
+
+
+def _length(content=""):
+    return LLMResponse(
+        content=content, tool_calls=[], usage=Usage(10, 5), finish_reason="length"
+    )
+
+
+FIXED = "The action was not performed: it was not approved."
+
+
+def test_call_after_a_denied_one_still_runs():
+    second = ("send_message", {"to": "luca", "text": "Ciao"})
+    loop, provider, store, ask, _ = make(
+        [calls(MESSAGE, NOTE, second), answer("done")], reply=[False, True]
+    )
+    notes, sent = len(store.list_notes()), len(store.list_messages())
+    run = loop.run("go")
+    assert len(store.list_notes()) == notes + 1
+    assert len(store.list_messages()) == sent + 1
+    assert run.turns[0].results[0].error == "DENIED"
+    assert run.stop_reason is StopReason.DENIED
+    assert len(ask.asked) == 2
+
+
+def test_denial_ends_with_a_request_without_tools():
+    loop, provider, _, _, _ = make(
+        [calls(MESSAGE), answer("Non l'ho inviato")], reply=False
+    )
+    run = loop.run("tell Marta")
+    assert provider.requests[-1][1] is None
+    assert run.final_message == "Non l'ho inviato"
+    assert run.stop_reason is StopReason.DENIED
+    assert run.stop_detail is None
+    assert len(run.turns) == 2
+    assert run.turns[1].proposed_calls == []
+
+
+def test_denial_post_request_is_reported_to_on_turn():
+    seen = []
+    loop, _, _, _, _ = make(
+        [calls(MESSAGE), answer("no")], reply=False, on_turn=seen.append
+    )
+    run = loop.run("go")
+    assert seen == run.turns and len(seen) == 2
+
+
+def test_denial_at_last_turn_still_sends_final_request():
+    loop, provider, _, _, _ = make(
+        [calls(MESSAGE), answer("Non inviato")], reply=False, max_turns=1
+    )
+    run = loop.run("go")
+    assert len(provider.requests) == 2
+    assert provider.requests[1][1] is None
+    assert run.stop_reason is StopReason.DENIED
+    assert run.final_message == "Non inviato"
+
+
+def test_denial_then_provider_error_gives_fixed_text():
+    loop, _, _, _, _ = make([calls(MESSAGE), ProviderError("down")], reply=False)
+    run = loop.run("go")
+    assert run.stop_reason is StopReason.DENIED
+    assert run.final_message == f"{FIXED}\nWhat happened:\nsend_message: denied"
+    assert len(run.turns) == 1
+
+
+def test_denial_then_blank_answer_gives_fixed_text():
+    loop, _, _, _, _ = make([calls(MESSAGE), answer("  ")], reply=False)
+    run = loop.run("go")
+    assert run.stop_reason is StopReason.DENIED
+    assert run.final_message.startswith(FIXED + "\nWhat happened:")
+
+
+def test_denial_past_time_limit_sends_no_extra_request():
+    clock = FakeClock(START)
+    loop, provider, _, _, _ = make(
+        [calls(MESSAGE), answer("late")], reply=False, clock=clock,
+        on_turn=lambda t: clock.advance(61), max_seconds=60,
+    )
+    run = loop.run("go")
+    assert len(provider.requests) == 1
+    assert run.stop_reason is StopReason.DENIED
+    assert run.final_message == f"{FIXED}\nWhat happened:\nsend_message: denied"
+
+
+def test_denial_past_token_limit_sends_no_extra_request():
+    loop, provider, _, _, _ = make(
+        [calls(MESSAGE, usage=Usage(900, 200)), answer("x")], reply=False, max_tokens=1000
+    )
+    run = loop.run("go")
+    assert len(provider.requests) == 1
+    assert run.stop_reason is StopReason.DENIED
+
+
+def test_provider_error_after_two_turns_keeps_them():
+    loop, _, store, _, _ = make(
+        [calls(NOTE), calls(SEARCH), ProviderError("rate\nlimited")]
+    )
+    notes = len(store.list_notes())
+    run = loop.run("go")
+    assert run.stop_reason is StopReason.ERROR
+    assert len(run.turns) == 2
+    assert len(store.list_notes()) == notes + 1
+    assert run.stop_detail == "rate limited"
+    assert run.final_message == (
+        "I stopped before finishing: the model could not be reached.\n"
+        "What happened:\nsave_note: done\nsearch_web: done"
+    )
+
+
+def test_provider_error_at_first_request_has_no_turns():
+    loop, _, _, _, _ = make([ProviderError("down")])
+    run = loop.run("go")
+    assert run.turns == []
+    assert run.stop_reason is StopReason.ERROR
+    assert run.final_message.endswith("What happened:\nNo action was taken.")
+
+
+def test_length_without_calls_is_an_error_with_partial_text():
+    loop, provider, _, _, _ = make([_length("Half an ans"), answer("never")])
+    run = loop.run("go")
+    assert len(provider.requests) == 1
+    assert run.stop_reason is StopReason.ERROR
+    assert run.stop_detail == "the model's answer was incomplete (finish reason length)"
+    assert run.final_message == (
+        "I stopped before finishing: the model's answer was incomplete "
+        "(finish reason length).\nHalf an ans\nWhat happened:\nNo action was taken."
+    )
+    assert len(run.turns) == 1 and run.turns[0].finish_reason == "length"
+
+
+def test_incomplete_blank_answer_has_no_partial_text():
+    loop, _, _, _, _ = make([_length("  ")])
+    run = loop.run("go")
+    assert run.final_message == (
+        "I stopped before finishing: the model's answer was incomplete "
+        "(finish reason length).\nWhat happened:\nNo action was taken."
+    )
+
+
+def test_max_turns_two_lists_both_searches():
+    loop, _, _, _, _ = make([calls(SEARCH)], max_turns=2)
+    run = loop.run("go")
+    assert run.final_message.startswith("I stopped before finishing")
+    assert "limit of 2 turns" in run.final_message
+    assert run.final_message.count("search_web: done") == 2
+
+
+def test_every_stop_reason_is_reachable():
+    clock = FakeClock(START)
+    reached = {
+        make([answer("ok")])[0].run("x").stop_reason,
+        make([calls(SEARCH)], max_turns=1)[0].run("x").stop_reason,
+        make([calls(SEARCH), answer("a")], clock=clock,
+             on_turn=lambda t: clock.advance(61), max_seconds=60)[0].run("x").stop_reason,
+        make([calls(SEARCH, usage=Usage(900, 200))], max_tokens=1000)[0].run("x").stop_reason,
+        make([ProviderError("down")])[0].run("x").stop_reason,
+        make([calls(MESSAGE), answer("no")], reply=False)[0].run("x").stop_reason,
+    }
+    assert reached == set(StopReason)

@@ -10,12 +10,13 @@ from collections.abc import Callable
 from typing import Any
 
 from iris.gates.approval import ApprovalGate
-from iris.harness.gateway import LLMProvider
+from iris.harness.gateway import LLMProvider, ProviderError
+from iris.harness.problems import one_line
 from iris.harness.tool_turn import Outcome, handle_calls, offered
 from iris.harness.turn_controller import TurnController, limit_sentence
 from iris.schemas.llm import Usage
 from iris.schemas.run import AgentRun, StopReason, Turn
-from iris.schemas.text import is_blank
+from iris.schemas.text import is_blank, visible_only
 from iris.tools.registry import ToolRegistry
 
 _log = logging.getLogger(__name__)
@@ -25,6 +26,9 @@ def _total(turns: list[Turn]) -> Usage:
     return Usage(
         sum(t.usage.input_tokens for t in turns), sum(t.usage.output_tokens for t in turns)
     )
+
+
+_NOT_APPROVED = "The action was not performed: it was not approved."
 
 
 def _happened(outcomes: list[Outcome]) -> str:
@@ -76,7 +80,14 @@ class AgentLoop:
                 text = f"{limit_sentence(stop)}\n{_happened(outcomes)}"
                 return finish(stop.reason, stop.detail, text)
 
-            response = self._provider.complete(messages, offered(self._registry))
+            try:
+                response = self._provider.complete(messages, offered(self._registry))
+            except ProviderError as error:
+                text = (
+                    "I stopped before finishing: the model could not be reached.\n"
+                    f"{_happened(outcomes)}"
+                )
+                return finish(StopReason.ERROR, one_line(str(error)), text)
             handled = handle_calls(
                 response.tool_calls, response.finish_reason, self._registry, self._gate
             )
@@ -92,12 +103,20 @@ class AgentLoop:
             turns.append(turn)
             self._notify(turn)
 
-            if not response.tool_calls and response.finish_reason == "stop":
-                if is_blank(response.content):
-                    text = f"The model gave no answer text. {_happened(outcomes)}"
-                else:
-                    text = response.content
-                return finish(StopReason.COMPLETED, None, text)
+            if not response.tool_calls:
+                if response.finish_reason == "stop":
+                    if is_blank(response.content):
+                        text = f"The model gave no answer text. {_happened(outcomes)}"
+                    else:
+                        text = response.content
+                    return finish(StopReason.COMPLETED, None, text)
+                reason = response.finish_reason
+                detail = f"the model's answer was incomplete (finish reason {reason})"
+                parts = [f"I stopped before finishing: {detail}."]
+                if not is_blank(response.content):
+                    parts.append(visible_only(response.content))
+                parts.append(_happened(outcomes))
+                return finish(StopReason.ERROR, detail, "\n".join(parts))
 
             messages.append(
                 {
@@ -107,6 +126,38 @@ class AgentLoop:
                 }
             )
             messages.extend(o.message for o in handled)
+
+            if any(o.status == "denied" for o in handled):
+                return self._after_denial(
+                    messages, run_id, started_at, turns, outcomes, finish
+                )
+
+    def _after_denial(
+        self,
+        messages: list[dict[str, Any]],
+        run_id: str,
+        started_at: Any,
+        turns: list[Turn],
+        outcomes: list[Outcome],
+        finish: Callable[[StopReason, str | None, str], AgentRun],
+    ) -> AgentRun:
+        fallback = f"{_NOT_APPROVED}\n{_happened(outcomes)}"
+        progress = AgentRun(run_id, turns, None, None, _total(turns), started_at, None)
+        stop = self._controller.check(progress)
+        if stop is not None and stop.reason in (StopReason.MAX_TIME, StopReason.MAX_COST):
+            return finish(StopReason.DENIED, None, fallback)
+        try:
+            response = self._provider.complete(messages, None)
+        except ProviderError:
+            return finish(StopReason.DENIED, None, fallback)
+        turn = Turn(
+            len(turns) + 1, [], [], response.content or None, response.usage,
+            response.finish_reason,
+        )
+        turns.append(turn)
+        self._notify(turn)
+        text = fallback if is_blank(response.content) else response.content
+        return finish(StopReason.DENIED, None, text)
 
     def _notify(self, turn: Turn) -> None:
         if self._on_turn is None:
