@@ -171,6 +171,13 @@ def test_claude_error_is_not_retried():
     assert len(client.calls) == 1
 
 
+def test_credentials_lost_at_the_call_are_a_provider_error():
+    error = anthropic.CredentialsError("token file not readable")
+    provider = AnthropicProvider(make_settings(), client=FakeClient(error=error))
+    with pytest.raises(ProviderError, match="token file not readable"):
+        provider.complete(MESSAGES)
+
+
 def test_missing_credentials_is_config_error():
     error = TypeError(
         "Could not resolve authentication method. Expected one of api_key, "

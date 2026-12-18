@@ -103,6 +103,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         try:
             run = loop.run(request)
+        except ConfigError as error:  # e.g. no Claude sign-in, known only at the first request
+            print(f"iris: {one_line(str(error))}", file=sys.stderr)
+            return 1
         finally:
             if handler is not None:
                 logger.removeHandler(handler)

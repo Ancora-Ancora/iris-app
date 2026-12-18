@@ -12,7 +12,7 @@ from iris.harness.gateway import LLMProvider, ProviderError
 from iris.schemas.llm import LLMResponse, ToolCall, Usage
 
 MAX_TOKENS = 16000
-NO_CREDENTIALS_PREFIX = "Could not resolve authentication method"
+NO_CREDENTIALS_TEXT = "Could not resolve authentication method"
 
 _FINISH_REASONS = {
     "end_turn": "stop",
@@ -29,7 +29,10 @@ class AnthropicProvider(LLMProvider):
         if client is None:
             # No key check here: without one the SDK resolves credentials itself
             # (auth token, `ant auth login` profile).
-            client = anthropic.Anthropic(api_key=settings.api_key, max_retries=0)
+            try:
+                client = anthropic.Anthropic(api_key=settings.api_key, max_retries=0)
+            except anthropic.AnthropicError as exc:  # e.g. the profile does not exist
+                raise ConfigError(str(exc)) from exc
         self._client = client
 
     def complete(
@@ -58,10 +61,10 @@ class AnthropicProvider(LLMProvider):
             request["system"] = "\n\n".join(system)
         try:
             response = self._client.messages.create(**request)
-        except anthropic.APIError as exc:
+        except anthropic.AnthropicError as exc:  # CredentialsError is not an APIError
             raise ProviderError(str(exc)) from exc
         except TypeError as exc:
-            if not str(exc).startswith(NO_CREDENTIALS_PREFIX):
+            if NO_CREDENTIALS_TEXT not in str(exc):  # the SDK wraps the text in quotes
                 raise
             raise ConfigError(
                 "no Claude credentials: set ANTHROPIC_API_KEY in the environment or "
