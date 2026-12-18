@@ -1,5 +1,6 @@
 import logging
 import re
+import sys
 import json
 
 import pytest
@@ -371,3 +372,48 @@ def test_handlers_and_levels_are_restored_without_verbose(context, ask):
     main(["Search"])
     after = [(logging.getLogger(n).handlers[:], logging.getLogger(n).level) for n in names]
     assert after == before
+
+
+NAMES = ["iris.harness.tool_turn", "iris.harness.context_manager"]
+
+
+def logger_state():
+    return [
+        (logging.getLogger(n).handlers[:], logging.getLogger(n).level, logging.getLogger(n).propagate)
+        for n in NAMES
+    ]
+
+
+@pytest.fixture
+def root_handler():
+    handler = logging.StreamHandler(sys.stderr)
+    logging.getLogger().addHandler(handler)
+    yield handler
+    logging.getLogger().removeHandler(handler)
+
+
+@pytest.mark.parametrize("verbose", [[], ["--verbose"]])
+def test_restart_and_failed_summary_lines_are_printed_once_with_a_root_handler(
+    context, ask, capsys, root_handler, verbose
+):
+    context(4000, 1, *searches(5))
+    assert main([*verbose, "Search"]) == 0
+    err = capsys.readouterr().err
+    assert err.count("restart: the conversation goes on") == 1
+    context(6000, 0.3, calls(SEARCH), answer("All done."), summary=ProviderError("down"))
+    assert main([*verbose, "Search"]) == 0
+    err = capsys.readouterr().err
+    assert err.count("the conversation was not summarised") == 1
+
+
+def test_logger_state_is_restored_when_the_run_raises(script, ask, monkeypatch):
+    from iris.config import ConfigError
+
+    class Failing:
+        def complete(self, messages, tools=None):
+            raise ConfigError("no sign-in")
+
+    monkeypatch.setattr(iris.agent_hello, "create_provider", lambda settings: Failing())
+    before = logger_state()
+    assert main(["--verbose", "Search"]) == 1
+    assert logger_state() == before

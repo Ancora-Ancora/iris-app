@@ -62,13 +62,15 @@ def context_log(verbose: bool) -> Iterator[None]:
     wanted = [(context, logging.INFO if verbose else logging.WARNING)]
     if verbose:
         wanted.append((logging.getLogger(_TURN_LOGGER), logging.INFO))
-    saved = [(logger, logger.level) for logger, _ in wanted]
+    saved = [(logger, logger.level, logger.propagate) for logger, _ in wanted]
     for logger, level in wanted:
         logger.addHandler(handler)
         logger.setLevel(level)
+        logger.propagate = False  # a handler of the process would print the line a second time
     try:
         yield
     finally:
-        for logger, level in saved:
+        for logger, level, propagate in saved:
             logger.removeHandler(handler)
             logger.setLevel(level)
+            logger.propagate = propagate
