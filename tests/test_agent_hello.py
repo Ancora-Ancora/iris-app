@@ -6,7 +6,9 @@ import pytest
 
 import iris.agent_hello
 from iris.agent_hello import main
+from iris.config import PROJECT_ROOT
 from iris.harness.gateway import ProviderError
+from iris.harness.prompt_loader import load_system_prompt
 from iris.harness.scripted import ScriptedProvider, answer, calls
 
 SEARCH = ("search_web", {"query": "python"})
@@ -168,6 +170,33 @@ def test_first_request_offers_six_tools_and_reading_asks_nobody(script, ask):
     names = [t["function"]["name"] if "function" in t else t["name"] for t in provider.requests[0][1]]
     assert len(names) == 6 and names[-1] == "read_archive"
     assert ask == []
+
+
+def test_large_result_is_archived_at_the_configured_size_and_read_back(script, ask, monkeypatch):
+    # About 900 tokens: over the configured threshold, under the default one.
+    monkeypatch.setenv("IRIS_MAX_TOOL_RESULT_TOKENS", "600")
+    monkeypatch.setattr("iris.tools.search_web.search", lambda query: ["x" * 2600 + "THE-END"])
+    provider = script(
+        calls(SEARCH), calls(("read_archive", {"ref": "arc-1", "offset": 10})), answer("Done.")
+    )
+    assert main(["Search"]) == 0
+    excerpt = provider.requests[1][0][-1]["content"]
+    assert excerpt.startswith("[archived result arc-1: ")
+    assert "THE-END" not in excerpt
+    portion = provider.requests[2][0][-1]["content"]
+    assert "THE-END" in portion.replace("\n", "")
+
+
+def test_first_request_is_the_identity_then_the_dated_request(script, ask):
+    provider = script(answer("Done."))
+    assert main(["Search"]) == 0
+    identity, request = provider.requests[0][0]
+    assert identity == {"role": "system", "content": load_system_prompt(str(PROJECT_ROOT / "SOUL.md"))}
+    assert request["role"] == "user"
+    assert re.fullmatch(
+        r"Current date and time: [A-Z][a-z]+day \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d\n\nSearch",
+        request["content"],
+    )
 
 
 def test_context_over_budget(script, ask, capsys, monkeypatch):
