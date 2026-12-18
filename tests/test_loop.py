@@ -517,6 +517,18 @@ def test_second_request_over_budget_keeps_the_first_turn():
     )
 
 
+def test_limits_are_checked_before_the_context_is_built():
+    steps = lambda: [calls(NOTE), answer("ok")]  # noqa: E731
+    first, second = measures_of(steps())
+    assert second > first
+    context = ContextManager("You are IRIS.", ContextPolicy(max_tokens=second - 1))
+    loop, provider, _, _, _ = make(steps(), context=context, max_turns=1)
+    run = loop.run("go")
+    assert len(provider.requests) == 1
+    assert run.stop_reason is StopReason.MAX_TURNS
+    assert run.stop_detail == "limit of 1 turns"
+
+
 LONG_MESSAGE = ("send_message", {"to": "marta", "text": "x" * 20000})
 
 
