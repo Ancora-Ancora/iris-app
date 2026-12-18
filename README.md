@@ -80,6 +80,8 @@ cp .env.example .env     # then edit .env; it is git-ignored, never commit it
 | `IRIS_MAX_TOKENS` | none | token limit (input plus output) of one agent run; a whole number above 0 |
 | `IRIS_CONTEXT_MAX_TOKENS` | `100000` | Context budget: most estimated tokens of one request (`IRIS_MAX_TOKENS` instead limits a whole Run); a whole number above 0 |
 | `IRIS_MAX_TOOL_RESULT_TOKENS` | `2000` | estimated size above which a Tool result is archived and replaced by an excerpt; a whole number, at least 500 |
+| `IRIS_COMPACT_THRESHOLD` | `0.8` | share of the context budget above which the older part of the conversation is to be summarised; a number from 0 to 1, where 1 means no compaction (a restart stays possible) |
+| `IRIS_KEEP_RECENT` | `6` | how many of the latest messages compaction keeps as they are; a whole number, 0 or more |
 
 Precedence, highest first: command-line option > environment variable > `.env` > default.
 An empty value counts as unset (the next source applies).
@@ -334,7 +336,7 @@ yet run.
 | token estimate | `ceil(UTF-8 bytes / 3)`, one rule | `iris/harness/tokens.py` | `tests/test_tokens.py` |
 | failed archiving | an archive that fails changes nothing: the result stays whole | `iris/harness/context_manager.py` | `tests/test_context_manager.py::test_failing_save_keeps_whole_warns_and_retries` |
 | results that can be sent | unpaired surrogates in a Tool result become `U+FFFD` | `iris/tools/registry.py` | `tests/test_registry.py::test_lone_surrogates_in_a_result_become_replacement_characters`, `tests/test_tool_turn.py::test_second_request_encodes_when_a_tool_returns_a_surrogate` |
-| context limits | `IRIS_CONTEXT_MAX_TOKENS`, `IRIS_MAX_TOOL_RESULT_TOKENS` (minimum 500), named in errors | `iris/config.py` | `tests/test_config.py` |
+| context limits | `IRIS_CONTEXT_MAX_TOKENS`, `IRIS_MAX_TOOL_RESULT_TOKENS` (minimum 500), `IRIS_COMPACT_THRESHOLD`, `IRIS_KEEP_RECENT`, named in errors | `iris/config.py` | `tests/test_config.py` |
 | context measures | `agent_hello --verbose` and `--trace` show the measures | `iris/agent_hello.py` | `tests/test_agent_hello.py` (`test_verbose_shows_the_context_measures`, `test_trace_holds_the_measures`, `test_context_over_budget`) |
 | context demo | `iris.demo_contesto` shows an archived result read back in part (`archivio`) and a request stopped by the budget (`budget`) with a scripted model | `iris/demo_contesto.py` | `tests/test_demo_contesto.py` |
 | context live run | the model finds a detail in an archived result; estimate and reported tokens printed | `tests/live/test_live_context.py` | not in the default run (`-m live`) |

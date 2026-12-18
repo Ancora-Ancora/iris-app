@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +20,8 @@ DEFAULT_IDENTITY = "SOUL.md"
 DEFAULT_PROVIDER = "openai"
 DEFAULT_MAX_TURNS = 8
 _CONTEXT_DEFAULTS = ContextPolicy()
+_DIGITS = re.compile(r"[0-9]+")
+_SHARE = re.compile(r"[0-9]+(\.[0-9]+)?")
 
 
 class ConfigError(Exception):
@@ -37,6 +40,8 @@ class Settings:
     max_tokens: int | None = None
     context_max_tokens: int = _CONTEXT_DEFAULTS.max_tokens
     max_tool_result_tokens: int = _CONTEXT_DEFAULTS.max_tool_result_tokens
+    compact_threshold: float = _CONTEXT_DEFAULTS.compact_threshold
+    keep_recent: int = _CONTEXT_DEFAULTS.keep_recent
 
 
 def parse_env_file(path: Path) -> dict[str, str]:
@@ -101,10 +106,26 @@ def load_settings(
     max_seconds = limit("IRIS_MAX_SECONDS", "max_seconds")
     max_tokens = limit("IRIS_MAX_TOKENS", "max_tokens")
 
-    context_max_tokens = limit("IRIS_CONTEXT_MAX_TOKENS", None)
+    context_max_tokens = limit("IRIS_CONTEXT_MAX_TOKENS", "context_max_tokens")
     result_tokens = limit("IRIS_MAX_TOOL_RESULT_TOKENS", None)
     if result_tokens is not None and result_tokens < MIN_TOOL_RESULT_TOKENS:
         raise ConfigError(f"IRIS_MAX_TOOL_RESULT_TOKENS must be at least {MIN_TOOL_RESULT_TOKENS}")
+
+    threshold_raw = pick("IRIS_COMPACT_THRESHOLD")
+    if threshold_raw is None:
+        compact_threshold = _CONTEXT_DEFAULTS.compact_threshold
+    else:
+        if not _SHARE.fullmatch(threshold_raw) or float(threshold_raw) > 1:
+            raise ConfigError("IRIS_COMPACT_THRESHOLD must be a number from 0 to 1")
+        compact_threshold = float(threshold_raw)
+
+    keep_raw = pick("IRIS_KEEP_RECENT")
+    if keep_raw is None:
+        keep_recent = _CONTEXT_DEFAULTS.keep_recent
+    else:
+        if not _DIGITS.fullmatch(keep_raw):
+            raise ConfigError("IRIS_KEEP_RECENT must be a whole number, 0 or more")
+        keep_recent = int(keep_raw)
 
     return Settings(
         api_key=pick(API_KEY_VARIABLES.get(provider, "OPENAI_API_KEY")),
@@ -121,6 +142,18 @@ def load_settings(
         max_tool_result_tokens=(
             _CONTEXT_DEFAULTS.max_tool_result_tokens if result_tokens is None else result_tokens
         ),
+        compact_threshold=compact_threshold,
+        keep_recent=keep_recent,
+    )
+
+
+def context_policy(settings: Settings) -> ContextPolicy:
+    """The context policy the settings describe."""
+    return ContextPolicy(
+        max_tokens=settings.context_max_tokens,
+        compact_threshold=settings.compact_threshold,
+        keep_recent=settings.keep_recent,
+        max_tool_result_tokens=settings.max_tool_result_tokens,
     )
 
 

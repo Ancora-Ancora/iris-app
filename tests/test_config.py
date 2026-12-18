@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from iris.config import ConfigError, PROJECT_ROOT, load_settings, require_api_key
+from iris.config import ConfigError, PROJECT_ROOT, context_policy, load_settings, require_api_key
 
 
 def load(tmp_path, environ, env_text=None, cli=None):
@@ -255,3 +255,71 @@ def test_result_threshold_not_a_whole_number(tmp_path, bad):
 
 def test_result_threshold_minimum_accepted(tmp_path):
     assert load(tmp_path, {"IRIS_MAX_TOOL_RESULT_TOKENS": "500"}).max_tool_result_tokens == 500
+
+
+def test_compaction_defaults(tmp_path):
+    s = load(tmp_path, {})
+    assert (s.compact_threshold, s.keep_recent) == (0.8, 6)
+
+
+def test_compaction_environment_and_env_file(tmp_path):
+    s = load(
+        tmp_path,
+        {"IRIS_COMPACT_THRESHOLD": "1"},
+        env_text="IRIS_KEEP_RECENT=0\n",
+    )
+    assert (s.compact_threshold, s.keep_recent) == (1.0, 0)
+
+
+def test_compaction_empty_value_counts_as_unset(tmp_path):
+    s = load(tmp_path, {"IRIS_COMPACT_THRESHOLD": "", "IRIS_KEEP_RECENT": ""})
+    assert (s.compact_threshold, s.keep_recent) == (0.8, 6)
+
+
+@pytest.mark.parametrize("good,expected", [("0", 0.0), ("0.5", 0.5), ("1.0", 1.0)])
+def test_compact_threshold_accepted(tmp_path, good, expected):
+    assert load(tmp_path, {"IRIS_COMPACT_THRESHOLD": good}).compact_threshold == expected
+
+
+@pytest.mark.parametrize("bad", ["1.5", "-0.1", "0,8", "nan", "1e-1", ".8", "\u0660"])
+def test_compact_threshold_invalid_names_the_variable(tmp_path, bad):
+    with pytest.raises(ConfigError) as excinfo:
+        load(tmp_path, {"IRIS_COMPACT_THRESHOLD": bad})
+    assert str(excinfo.value) == "IRIS_COMPACT_THRESHOLD must be a number from 0 to 1"
+
+
+@pytest.mark.parametrize("bad", ["-1", "due", "1.5"])
+def test_keep_recent_invalid_names_the_variable(tmp_path, bad):
+    with pytest.raises(ConfigError) as excinfo:
+        load(tmp_path, {"IRIS_KEEP_RECENT": bad})
+    assert str(excinfo.value) == "IRIS_KEEP_RECENT must be a whole number, 0 or more"
+
+
+def test_context_budget_command_line_wins_over_environment(tmp_path):
+    s = load(tmp_path, {"IRIS_CONTEXT_MAX_TOKENS": "8000"}, cli={"context_max_tokens": "5000"})
+    assert s.context_max_tokens == 5000
+
+
+def test_context_budget_command_line_zero_names_the_variable(tmp_path):
+    with pytest.raises(ConfigError) as excinfo:
+        load(tmp_path, {}, cli={"context_max_tokens": "0"})
+    assert str(excinfo.value) == "IRIS_CONTEXT_MAX_TOKENS must be a whole number greater than 0"
+
+
+def test_context_policy_carries_the_four_values(tmp_path):
+    s = load(
+        tmp_path,
+        {
+            "IRIS_CONTEXT_MAX_TOKENS": "9000",
+            "IRIS_COMPACT_THRESHOLD": "0.5",
+            "IRIS_KEEP_RECENT": "2",
+            "IRIS_MAX_TOOL_RESULT_TOKENS": "700",
+        },
+    )
+    policy = context_policy(s)
+    assert (
+        policy.max_tokens,
+        policy.compact_threshold,
+        policy.keep_recent,
+        policy.max_tool_result_tokens,
+    ) == (9000, 0.5, 2, 700)
