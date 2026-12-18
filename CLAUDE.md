@@ -53,18 +53,22 @@ an empty value counts as unset. See `README.md`.
   `.request(call)` (`iris/gates/approval.py`); `AgentLoop.run(user_message) -> AgentRun`
   (`iris/harness/loop.py`); `TurnController.should_continue` (`iris/harness/turn_controller.py`);
   `StopReason`, `Turn`, `AgentRun` (`iris/schemas/run.py`); `ContextManager.build(run, extra=None)
-  -> list[Message]` (`iris/harness/context_manager.py`); `ContextArchive.save(content, kind) -> str`
+  -> list[Message]`, `.compact(messages) -> list[Message]`, `.should_compact(messages) -> bool`,
+  `.restart(goal, run) -> list[Message]` (`iris/harness/context_manager.py`); `ContextArchive.save(content, kind) -> str`
   and `.read(ref, offset=0, limit=200) -> str` (`iris/harness/context_archive.py`); `Message`
   (`role, content, tool_call_id, pinned, tool_calls`), `ContextPolicy` (`max_tokens,
   compact_threshold, always_include, keep_recent, max_tool_result_tokens`) and
-  `ContextBudgetExceeded` (`iris/schemas/context.py`).
+  `ContextBudgetExceeded`, `Handoff(goal, done, pending, artifacts, archive_ref)`
+  (`iris/schemas/context.py`).
 - Our own names, not fixed by the course but relied on by later steps: `Schema`
   (`iris/schemas/domain.py`), `VALID` (`tests/examples.py`) and `NotFoundError`
   (`iris/mock_backend/store.py`); `ToolRegistry.check`, `.preview`, `.risk`
   (`iris/tools/registry.py`), `run_turn`, `TurnResult`, `handle_calls`, `Outcome` (with `.message`,
   `.line`, `.status`) and `offered` (`iris/harness/tool_turn.py`); `TurnController.check`,
   `.check_budget` and its `clock` (`iris/harness/turn_controller.py`); `run_as_dict`
-  (`iris/schemas/run.py`); `ContextManager.offer`, `.start` and `.measures`,
+  (`iris/schemas/run.py`); `ContextManager.offer`, `.start`, `.keep` and `.measures`, the compaction helpers
+  (`iris/harness/compaction.py`), the printing of a Run and its context for the commands
+  (`iris/run_output.py`),
   `ContextArchive.size`, `estimate` (`iris/harness/tokens.py`) and `as_provider_dict`
   (`iris/schemas/context.py`); the scripted model and clock for tests and demos
   (`iris/harness/scripted.py`).

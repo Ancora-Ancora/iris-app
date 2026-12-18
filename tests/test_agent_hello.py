@@ -222,7 +222,11 @@ def test_verbose_shows_the_context_measures(script, ask, capsys):
     assert re.fullmatch(r"\[context 1: about \d+ tokens, 0 reused\]", per_request[0])
     assert per_request[2].startswith("[context 3: about ")
     assert any(
-        re.fullmatch(r"\[context: 3 requests, peak about \d+ tokens, total about \d+\]", line)
+        re.fullmatch(
+            r"\[context: 3 requests, peak about \d+ tokens, total about \d+; "
+            r"0 compactions, 0 restarts, summaries 0\+0 tokens\]",
+            line,
+        )
         for line in lines
     )
 
@@ -248,5 +252,122 @@ def test_log_handlers_and_levels_are_restored(script, ask):
     before = [(logging.getLogger(n).handlers[:], logging.getLogger(n).level) for n in names]
     script(*three_steps())
     main(["--verbose", "Search and note"])
+    after = [(logging.getLogger(n).handlers[:], logging.getLogger(n).level) for n in names]
+    assert after == before
+
+
+BIG = "word " * 500  # about 870 tokens of result per Turn, under the archiving threshold
+SUMMARY_TEXT = "short"
+
+
+class SummaryProvider(ScriptedProvider):
+    """A scripted provider that also answers, or fails, the requests made without Tools."""
+
+    def __init__(self, steps, summary=None):
+        super().__init__(steps)
+        self.summary = summary or answer(SUMMARY_TEXT)
+        self.summary_requests = []
+
+    def complete(self, messages, tools=None):
+        if tools is None:
+            self.summary_requests.append(messages)
+            if isinstance(self.summary, ProviderError):
+                raise self.summary
+            return self.summary
+        return super().complete(messages, tools)
+
+
+@pytest.fixture
+def context(monkeypatch, script):
+    monkeypatch.setattr("iris.tools.search_web.search", lambda query: [BIG])
+
+    def install(budget, share, *steps, summary=None, **env):
+        monkeypatch.setenv("IRIS_CONTEXT_MAX_TOKENS", str(budget))
+        monkeypatch.setenv("IRIS_COMPACT_THRESHOLD", str(share))
+        monkeypatch.setenv("IRIS_KEEP_RECENT", "0")
+        provider = SummaryProvider(steps, summary)
+        monkeypatch.setattr(iris.agent_hello, "create_provider", lambda settings: provider)
+        return provider
+
+    return install
+
+
+def searches(count):
+    return [*[calls(SEARCH)] * count, answer("All done.")]
+
+
+def test_compaction_is_shown_only_with_verbose(context, ask, capsys):
+    provider = context(6000, 0.3, *searches(3))
+    assert main(["Search"]) == 0
+    err = capsys.readouterr().err
+    assert provider.summary_requests
+    assert "compaction:" not in err and "[context" not in err
+    context(6000, 0.3, *searches(3))
+    assert main(["--verbose", "Search"]) == 0
+    err = capsys.readouterr().err
+    assert re.search(r"^\[compaction: \d+ messages archived as arc-\d+, summary of about \d+ tokens\]$", err, re.M)
+    assert re.search(r"^\[context: 4 requests, .*; [1-9]\d* compactions, 0 restarts, summaries [1-9]", err, re.M)
+
+
+def test_restart_is_shown_once_by_default(context, ask, capsys):
+    context(4000, 1, *searches(5))
+    assert main(["Search"]) == 0
+    err = capsys.readouterr().err
+    lines = [line for line in err.splitlines() if "restart:" in line]
+    assert len(lines) == 1
+    assert re.fullmatch(
+        r"\[restart: the conversation goes on from a clean context; details may now be only in "
+        r"the archive \(arc-\d+\)\]",
+        lines[0],
+    )
+    assert "compaction:" not in err and "[context" not in err
+
+
+def test_restart_in_the_measures_and_the_trace(context, ask, capsys):
+    context(4000, 1, *searches(5))
+    assert main(["--verbose", "--trace", "Search"]) == 0
+    err = capsys.readouterr().err
+    assert re.search(r"; 0 compactions, 1 restarts, summaries", err)
+    data, _ = json.JSONDecoder().raw_decode(err[err.index("{") :])
+    assert data["context"]["restarts"] == 1
+
+
+def test_failed_summary_is_one_line_and_the_run_goes_on(context, ask, capsys):
+    context(6000, 0.3, calls(SEARCH), answer("All done."), summary=ProviderError("down"))
+    assert main(["Search"]) == 0
+    captured = capsys.readouterr()
+    lines = [line for line in captured.err.splitlines() if "not summarised" in line]
+    assert len(lines) == 1 and lines[0].startswith("[the conversation was not summarised: ")
+    assert captured.out == "All done.\n"
+
+
+def test_limits_warning_when_the_threshold_is_above_half_the_budget(script, ask, capsys, monkeypatch):
+    monkeypatch.setenv("IRIS_CONTEXT_MAX_TOKENS", "2400")
+    script(answer("Done."))
+    assert main(["Search"]) == 0
+    err = capsys.readouterr().err
+    warning = (
+        "iris: warning: IRIS_MAX_TOOL_RESULT_TOKENS (2000) is above half of "
+        "IRIS_CONTEXT_MAX_TOKENS (2400): one result may fill the context"
+    )
+    assert err.splitlines().count(warning) == 1
+    assert err.index(warning) < err.index("turn 1")
+
+
+def test_no_limits_warning_at_4000_or_by_default(script, ask, capsys, monkeypatch):
+    monkeypatch.setenv("IRIS_CONTEXT_MAX_TOKENS", "4000")
+    script(answer("Done."))
+    main(["Search"])
+    monkeypatch.delenv("IRIS_CONTEXT_MAX_TOKENS")
+    script(answer("Done."))
+    main(["Search"])
+    assert "warning" not in capsys.readouterr().err
+
+
+def test_handlers_and_levels_are_restored_without_verbose(context, ask):
+    names = ["iris.harness.tool_turn", "iris.harness.context_manager"]
+    before = [(logging.getLogger(n).handlers[:], logging.getLogger(n).level) for n in names]
+    context(4000, 1, *searches(5))
+    main(["Search"])
     after = [(logging.getLogger(n).handlers[:], logging.getLogger(n).level) for n in names]
     assert after == before

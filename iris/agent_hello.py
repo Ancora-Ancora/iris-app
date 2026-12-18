@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import argparse
 import json
-import logging
 import sys
 
-from iris.config import ConfigError, load_settings
-from iris.effects import print_effects, turn_line
+from iris.config import ConfigError, context_policy, load_settings
+from iris.effects import print_effects
 from iris.gates.approval import ApprovalGate, ask_on_terminal, deny_all
 from iris.harness.gateway import ProviderError, create_provider
 from iris.harness.loop import AgentLoop
@@ -18,13 +17,11 @@ from iris.harness.problems import one_line
 from iris.harness.prompt_loader import load_system_prompt
 from iris.harness.turn_controller import TurnController
 from iris.mock_backend.store import Store
-from iris.schemas.context import ContextPolicy, measures_as_dict
-from iris.schemas.run import StopReason, Turn, run_as_dict
+from iris.run_output import context_log, limits_warning, measures_line, print_turn, stop_line
+from iris.schemas.context import measures_as_dict
+from iris.schemas.run import StopReason, run_as_dict
 from iris.schemas.text import visible_only
 from iris.tools import build_registry
-
-_TURN_LOGGER = "iris.harness.tool_turn"
-_CONTEXT_LOGGER = "iris.harness.context_manager"
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -54,14 +51,9 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _print_turn(turn: Turn) -> None:
-    print(turn_line(turn), file=sys.stderr)
-
-
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     request = " ".join(args.request)
-    loggers = [logging.getLogger(_TURN_LOGGER), logging.getLogger(_CONTEXT_LOGGER)]
     try:
         settings = load_settings(
             {
@@ -78,53 +70,38 @@ def main(argv: list[str] | None = None) -> int:
         archive = ContextArchive(settings.max_tool_result_tokens)
         registry = build_registry(store, archive)
         gate = ApprovalGate(registry, deny_all if args.nega else ask_on_terminal)
-        policy = ContextPolicy(
-            max_tokens=settings.context_max_tokens,
-            max_tool_result_tokens=settings.max_tool_result_tokens,
+        context = ContextManager(
+            identity,
+            context_policy(settings),
+            archive,
+            complete=provider.complete,
+            risk=registry.risk,
         )
-        context = ContextManager(identity, policy, archive)
         controller = TurnController(settings.max_turns, settings.max_seconds, settings.max_tokens)
     except (ConfigError, FileNotFoundError, ValueError, ProviderError) as error:
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
         return 1
-    loop = AgentLoop(provider, registry, gate, context, controller=controller, on_turn=_print_turn)
+    loop = AgentLoop(provider, registry, gate, context, controller=controller, on_turn=print_turn)
     if args.verbose:
         print(
             f"[provider={settings.provider} model={settings.model} "
             f"identity={settings.identity_label}]",
             file=sys.stderr,
         )
-    handler = None
-    saved_levels = [logger.level for logger in loggers]
-    if args.verbose:
-        handler = logging.StreamHandler(sys.stderr)
-        handler.setFormatter(logging.Formatter("[%(message)s]"))
-        for logger in loggers:
-            logger.addHandler(handler)
-            logger.setLevel(logging.INFO)
+    warning = limits_warning(settings)
+    if warning:
+        print(warning, file=sys.stderr)
     before = store.snapshot()
     try:
         try:
-            run = loop.run(request)
+            with context_log(args.verbose):
+                run = loop.run(request)
         except ConfigError as error:  # e.g. no Claude sign-in, known only at the first request
             print(f"iris: {one_line(str(error))}", file=sys.stderr)
             return 1
-        finally:
-            for logger, level in zip(loggers, saved_levels):
-                if handler is not None:
-                    logger.removeHandler(handler)
-                logger.setLevel(level)
-        stop = f"stop: {run.stop_reason.value}"
-        if run.stop_detail:
-            stop += f" ({one_line(run.stop_detail)})"
-        print(stop, file=sys.stderr)
+        print(stop_line(run), file=sys.stderr)
         if args.verbose:
-            measures = context.measures
-            print(
-                f"[context: {len(measures.requests)} requests, peak about {measures.peak} tokens, "
-                f"total about {measures.total}]",
-                file=sys.stderr,
-            )
+            print(measures_line(context.measures), file=sys.stderr)
             print(f"[run_id={run.run_id}]", file=sys.stderr)
         if args.trace:
             data = {**run_as_dict(run), "context": measures_as_dict(context.measures)}

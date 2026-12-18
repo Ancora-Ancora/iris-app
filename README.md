@@ -35,8 +35,13 @@ At this step (`04-context-a`) the Context of every request has one owner. It is 
 the identity, the person's request and the Turns so far, kept within a Context budget (estimated
 tokens, Tool declarations included) and measured. A Tool result above the result threshold leaves
 the Context: it goes whole to an in-memory Archive, an Excerpt with its reference takes its place,
-and the model reads it back in bounded portions with a sixth Tool, `read_archive`. Compaction and
-the conversation are left to the next step (`04-context-b`).
+and the model reads it back in bounded portions with a sixth Tool, `read_archive`. At the next step
+(`04-context-b`) `agent_hello` also compacts: above the share of the budget set by
+`IRIS_COMPACT_THRESHOLD`, the older part of the conversation is archived and replaced by a summary
+the model writes, keeping the latest `IRIS_KEEP_RECENT` messages and the Protected ones as they are.
+When even that does not fit, the Context Restarts from a clean state with a Handoff (what is done
+and produced, taken from the record, and the model's estimate of what is left), the previous one
+archived whole.
 
 ## Setup
 
@@ -186,8 +191,20 @@ for approval), which reads a portion of an archived oversized result by referenc
 number of lines; `tools_hello` keeps its five. A Context over budget sends no request and stops as
 `error`. With `--verbose` stderr shows `[context <n>: about <t> tokens, <r> reused]` for each
 request and, after the Run, `[context: <n> requests, peak about <p> tokens, total about <t>]`;
-`--trace` adds a `context` key to the JSON with the same measures. Without these options nothing
-about the Context is printed.
+`--trace` adds a `context` key to the JSON with the same measures. Without these options no
+measure is printed.
+
+Compaction and Restart (`04-context-b`): `agent_hello` builds its Context manager with
+`context_policy(settings)`, so `IRIS_COMPACT_THRESHOLD` and `IRIS_KEEP_RECENT` apply (a share of 1
+turns compaction off; a Restart stays possible). Whatever the options, stderr holds one line for
+each failed archiving or summary (`[the conversation was not summarised: ...]`) and one for each
+Restart (`[restart: the conversation goes on from a clean context; details may now be only in the
+archive (arc-N)]`); a failed summary does not stop the Run. Successful compactions
+(`[compaction: <k> messages archived as arc-N, summary of about <t> tokens]`) are printed only with
+`--verbose`, whose final line is now `[context: <n> requests, peak about <p> tokens, total about
+<t>; <c> compactions, <r> restarts, summaries <i>+<o> tokens]`. When `IRIS_MAX_TOOL_RESULT_TOKENS`
+is above half of `IRIS_CONTEXT_MAX_TOKENS`, one `iris: warning:` line naming both settings is
+printed before the Run, which starts anyway.
 
 The correction loop demo needs no key and no network.
 
@@ -317,7 +334,8 @@ and not yet run.
 | loop demo | `iris.demo_ciclo` shows the six scenarios and `chiedi` with a scripted model | `iris/demo_ciclo.py`, `iris/harness/scripted.py` | `tests/test_demo_ciclo.py`, `tests/test_scripted.py` |
 
 Course spec: `spec-04_context.md` (change `04-context-a`, first half; compaction, protected
-messages, restart and `iris.chat` are left to `04-context-b`). Ids come from the change's
+messages, restart and `iris.chat` are left to `04-context-b`; its requirements for `agent_hello`
+are in the rows added below). Ids come from the change's
 requirements; a requirement with no id has none in the change. The live run is written and not
 yet run.
 
@@ -337,6 +355,9 @@ yet run.
 | failed archiving | an archive that fails changes nothing: the result stays whole | `iris/harness/context_manager.py` | `tests/test_context_manager.py::test_failing_save_keeps_whole_warns_and_retries` |
 | results that can be sent | unpaired surrogates in a Tool result become `U+FFFD` | `iris/tools/registry.py` | `tests/test_registry.py::test_lone_surrogates_in_a_result_become_replacement_characters`, `tests/test_tool_turn.py::test_second_request_encodes_when_a_tool_returns_a_surrogate` |
 | context limits | `IRIS_CONTEXT_MAX_TOKENS`, `IRIS_MAX_TOOL_RESULT_TOKENS` (minimum 500), `IRIS_COMPACT_THRESHOLD`, `IRIS_KEEP_RECENT`, named in errors | `iris/config.py` | `tests/test_config.py` |
-| context measures | `agent_hello --verbose` and `--trace` show the measures | `iris/agent_hello.py` | `tests/test_agent_hello.py` (`test_verbose_shows_the_context_measures`, `test_trace_holds_the_measures`, `test_context_over_budget`) |
+| context measures | `agent_hello --verbose` and `--trace` show the measures | `iris/agent_hello.py` | `tests/test_agent_hello.py` (`test_verbose_shows_the_context_measures`, `test_trace_holds_the_measures`, `test_restart_in_the_measures_and_the_trace`, `test_context_over_budget`) |
 | context demo | `iris.demo_contesto` shows an archived result read back in part (`archivio`) and a request stopped by the budget (`budget`) with a scripted model | `iris/demo_contesto.py` | `tests/test_demo_contesto.py` |
+| compaction and Restart in the command | `agent_hello` builds the manager with `context_policy(settings)`, the summary request and the risk of each Tool | `iris/agent_hello.py` | `tests/test_agent_hello.py` (`test_compaction_is_shown_only_with_verbose`, `test_restart_is_shown_once_by_default`) |
+| context warnings | one line for a failed archiving or summary and for each Restart, whatever the options; compactions only with `--verbose` | `iris/run_output.py` (`context_log`) | `tests/test_agent_hello.py` (`test_restart_is_shown_once_by_default`, `test_failed_summary_is_one_line_and_the_run_goes_on`, `test_handlers_and_levels_are_restored_without_verbose`) |
+| budget and threshold too close | a warning before the Run when the result threshold is above half the budget | `iris/run_output.py` (`limits_warning`) | `tests/test_agent_hello.py` (`test_limits_warning_when_the_threshold_is_above_half_the_budget`, `test_no_limits_warning_at_4000_or_by_default`) |
 | context live run | the model finds a detail in an archived result; estimate and reported tokens printed | `tests/live/test_live_context.py` | not in the default run (`-m live`) |
