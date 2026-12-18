@@ -21,7 +21,8 @@ python3 -m venv .venv                  # where ensurepip is missing or python3 i
 Configuration: `OPENAI_API_KEY` (or `ANTHROPIC_API_KEY`, or an `ant auth login` sign-in, for
 `IRIS_PROVIDER=anthropic`), `IRIS_MODEL` (defaults per provider: `gpt-6-luna` for `openai`,
 `claude-opus-5-5` for `anthropic`), `IRIS_IDENTITY` (default `SOUL.md`), `IRIS_PROVIDER` (default
-`openai`); precedence CLI > environment > `.env` > default;
+`openai`), `IRIS_MAX_TURNS` (default 8), `IRIS_MAX_SECONDS` and `IRIS_MAX_TOKENS` (default none), the
+limits of an agent run (whole numbers above 0, else `ConfigError`); precedence CLI > environment > `.env` > default;
 an empty value counts as unset. See `README.md`.
 
 ## Rules

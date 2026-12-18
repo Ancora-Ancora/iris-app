@@ -16,6 +16,7 @@ DEFAULT_MODELS: dict[str, str] = {"openai": "gpt-6-luna", "anthropic": "claude-o
 API_KEY_VARIABLES: dict[str, str] = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
 DEFAULT_IDENTITY = "SOUL.md"
 DEFAULT_PROVIDER = "openai"
+DEFAULT_MAX_TURNS = 8
 
 
 class ConfigError(Exception):
@@ -29,6 +30,9 @@ class Settings:
     identity_path: Path
     identity_label: str
     provider: str
+    max_turns: int = DEFAULT_MAX_TURNS
+    max_seconds: int | None = None
+    max_tokens: int | None = None
 
 
 def parse_env_file(path: Path) -> dict[str, str]:
@@ -81,12 +85,27 @@ def load_settings(
 
     provider = pick("IRIS_PROVIDER") or DEFAULT_PROVIDER
 
+    def limit(name: str, cli_key: str) -> int | None:
+        raw = pick(name, cli_key)
+        if raw is None:
+            return None
+        if not raw.isdecimal() or int(raw) <= 0:
+            raise ConfigError(f"{name} must be a whole number greater than 0")
+        return int(raw)
+
+    max_turns = limit("IRIS_MAX_TURNS", "max_turns")
+    max_seconds = limit("IRIS_MAX_SECONDS", "max_seconds")
+    max_tokens = limit("IRIS_MAX_TOKENS", "max_tokens")
+
     return Settings(
         api_key=pick(API_KEY_VARIABLES.get(provider, "OPENAI_API_KEY")),
         model=pick("IRIS_MODEL", "model") or DEFAULT_MODELS.get(provider, DEFAULT_MODEL),
         identity_path=identity_path,
         identity_label=identity_label,
         provider=provider,
+        max_turns=DEFAULT_MAX_TURNS if max_turns is None else max_turns,
+        max_seconds=max_seconds,
+        max_tokens=max_tokens,
     )
 
 

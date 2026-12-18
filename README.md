@@ -63,6 +63,9 @@ cp .env.example .env     # then edit .env; it is git-ignored, never commit it
 | `IRIS_MODEL` | per provider: `gpt-6-luna` for `openai`, `claude-opus-5-5` for `anthropic` | model name |
 | `IRIS_IDENTITY` | the project's `SOUL.md`, whatever the current directory | identity file; an explicit relative path is resolved against the current directory |
 | `IRIS_PROVIDER` | `openai` | provider name in the gateway registry |
+| `IRIS_MAX_TURNS` | `8` | most turns of one agent run; a whole number above 0 |
+| `IRIS_MAX_SECONDS` | none | time limit of one agent run, in seconds; a whole number above 0 |
+| `IRIS_MAX_TOKENS` | none | token limit (input plus output) of one agent run; a whole number above 0 |
 
 Precedence, highest first: command-line option > environment variable > `.env` > default.
 An empty value counts as unset (the next source applies).

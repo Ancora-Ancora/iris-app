@@ -170,3 +170,38 @@ def test_env_file_error_without_errno_keeps_its_message(tmp_path, monkeypatch):
     with pytest.raises(ConfigError) as excinfo:
         load(tmp_path, {})
     assert str(excinfo.value).endswith("device detached")
+
+
+def test_run_limits_defaults(tmp_path):
+    s = load(tmp_path, {})
+    assert (s.max_turns, s.max_seconds, s.max_tokens) == (8, None, None)
+
+
+def test_run_limits_environment_wins_over_env_file(tmp_path):
+    s = load(
+        tmp_path,
+        {"IRIS_MAX_TURNS": "3", "IRIS_MAX_SECONDS": "30"},
+        env_text="IRIS_MAX_TURNS=5\nIRIS_MAX_TOKENS=900\n",
+    )
+    assert (s.max_turns, s.max_seconds, s.max_tokens) == (3, 30, 900)
+
+
+def test_run_limits_command_line_wins_over_environment(tmp_path):
+    s = load(
+        tmp_path,
+        {"IRIS_MAX_TURNS": "3", "IRIS_MAX_TOKENS": "100"},
+        cli={"max_turns": "4", "max_seconds": "9", "max_tokens": None},
+    )
+    assert (s.max_turns, s.max_seconds, s.max_tokens) == (4, 9, 100)
+
+
+@pytest.mark.parametrize("name", ["IRIS_MAX_TURNS", "IRIS_MAX_SECONDS", "IRIS_MAX_TOKENS"])
+@pytest.mark.parametrize("bad", ["0", "-5", "molti", "1.5", "²"])
+def test_run_limit_invalid_names_the_variable(tmp_path, name, bad):
+    with pytest.raises(ConfigError, match=f"{name} must be a whole number greater than 0"):
+        load(tmp_path, {name: bad})
+
+
+def test_run_limit_invalid_on_command_line_names_the_variable(tmp_path):
+    with pytest.raises(ConfigError, match="IRIS_MAX_SECONDS must be a whole number"):
+        load(tmp_path, {}, cli={"max_seconds": "0"})
