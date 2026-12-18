@@ -70,10 +70,8 @@ def test_detail_in_archived_result(provider):
     settings = load_settings(
         {}, {**os.environ, "IRIS_PROVIDER": provider}, PROJECT_ROOT / ".env"
     )
-    policy = ContextPolicy(
-        max_tokens=settings.context_max_tokens,
-        max_tool_result_tokens=settings.max_tool_result_tokens,
-    )
+    # Only the budget comes from the settings: the report must stay above the default threshold.
+    policy = ContextPolicy(max_tokens=settings.context_max_tokens)
     identity = load_system_prompt(str(settings.identity_path))
     run, context = _ask(create_provider(settings), policy, identity)
     # Estimate of each request beside the input tokens the Turn reported, to record.
