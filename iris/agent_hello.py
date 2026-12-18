@@ -9,14 +9,13 @@ import sys
 from datetime import datetime
 
 from iris.config import ConfigError, load_settings
-from iris.effects import print_effects
+from iris.effects import print_effects, turn_line
 from iris.gates.approval import ApprovalGate, ask_on_terminal, deny_all
 from iris.harness.gateway import ProviderError, create_provider
 from iris.harness.loop import AgentLoop
 from iris.harness.now import date_line, local_now
 from iris.harness.problems import one_line
 from iris.harness.prompt_loader import load_system_prompt
-from iris.harness.tool_turn import DENIED
 from iris.harness.turn_controller import TurnController
 from iris.mock_backend.store import Store
 from iris.schemas.run import StopReason, Turn, run_as_dict
@@ -58,25 +57,8 @@ def _now() -> datetime:
     return local_now()
 
 
-def _turn_line(turn: Turn) -> str:
-    if not turn.proposed_calls:
-        return f"turn {turn.index}: answer"
-    results = {r.call_id: r for r in turn.results}
-    parts = []
-    for call in turn.proposed_calls:
-        result = results.get(call.id)
-        if result is None:
-            status = "failed"
-        elif result.error is None:
-            status = "done"
-        else:
-            status = "denied" if result.error == DENIED else "failed"
-        parts.append(f"{one_line(call.name)} {status}")
-    return f"turn {turn.index}: " + ", ".join(parts)
-
-
 def _print_turn(turn: Turn) -> None:
-    print(_turn_line(turn), file=sys.stderr)
+    print(turn_line(turn), file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:

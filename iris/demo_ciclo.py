@@ -15,16 +15,15 @@ import argparse
 import sys
 from datetime import datetime, timedelta
 
+from iris.effects import turn_line
 from iris.gates.approval import ApprovalGate, ask_on_terminal
 from iris.harness.gateway import ProviderError
 from iris.harness.loop import AgentLoop
 from iris.harness.problems import one_line
 from iris.harness.scripted import FakeClock, ScriptedProvider, answer, calls
-from iris.harness.tool_turn import DENIED
 from iris.harness.turn_controller import TurnController
 from iris.mock_backend.store import Store
 from iris.schemas.llm import LLMResponse, Usage
-from iris.schemas.run import Turn
 from iris.tools import build_registry
 
 _MESSAGE = ("send_message", {"to": "Marta Rossi", "text": "I arrive at 8."})
@@ -41,21 +40,6 @@ class _PrintingProvider(ScriptedProvider):
         print(f"request {len(self.requests) + 1}: tools offered: {names}")
         print(f"  messages: {', '.join(m['role'] for m in messages)}")
         return super().complete(messages, tools)
-
-
-def _turn_line(turn: Turn) -> str:
-    if not turn.proposed_calls:
-        return f"turn {turn.index}: answer"
-    results = {r.call_id: r for r in turn.results}
-    parts = []
-    for call in turn.proposed_calls:
-        result = results.get(call.id)
-        if result is None or result.error is not None:
-            status = "denied" if result is not None and result.error == DENIED else "failed"
-        else:
-            status = "done"
-        parts.append(f"{one_line(call.name)} {status}")
-    return f"turn {turn.index}: " + ", ".join(parts)
 
 
 def _simulated(description: str) -> bool:
@@ -108,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
         gate,
         "You are IRIS.",
         controller=controller,
-        on_turn=lambda turn: print(_turn_line(turn)),
+        on_turn=lambda turn: print(turn_line(turn)),
     )
     run = loop.run("Do it.")
     stop = f"stop: {run.stop_reason.value}"

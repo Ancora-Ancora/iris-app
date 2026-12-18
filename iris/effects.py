@@ -3,6 +3,8 @@
 import sys
 
 from iris.harness.problems import one_line
+from iris.harness.tool_turn import Outcome
+from iris.schemas.run import Turn
 
 
 def effect_lines(before: dict, after: dict) -> list[str]:
@@ -26,3 +28,16 @@ def print_effects(before: dict, after: dict) -> None:
     print("[effects, simulated and not kept]", file=sys.stderr)
     for line in lines:
         print(f"  {line}", file=sys.stderr)
+
+
+def turn_line(turn: Turn) -> str:
+    """One line for a Turn: `turn N: answer`, or each call with its status."""
+    if not turn.proposed_calls:
+        return f"turn {turn.index}: answer"
+    results = {r.call_id: r for r in turn.results}
+    parts = []
+    for call in turn.proposed_calls:
+        result = results.get(call.id)
+        status = "failed" if result is None else Outcome(call, result).status
+        parts.append(f"{one_line(call.name)} {status}")
+    return f"turn {turn.index}: " + ", ".join(parts)
