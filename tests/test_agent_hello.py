@@ -117,6 +117,13 @@ def test_trace(script, ask, capsys):
     assert data["stop_reason"] == "completed"
     assert len(data["turns"]) == 3
     assert {"run_id", "usage", "started_at", "ended_at"} <= data.keys()
+    names = [[c["name"] for c in t["proposed_calls"]] for t in data["turns"]]
+    assert names == [["search_web"], ["save_note"], []]
+    for turn in data["turns"]:
+        ids = [c["id"] for c in turn["proposed_calls"]]
+        assert [r["call_id"] for r in turn["results"]] == ids
+        assert all(r["error"] is None for r in turn["results"])
+    assert data["turns"][2]["message"] == "All done."
 
 
 def test_trace_escapes_control_characters(script, ask, capsys):
