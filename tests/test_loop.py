@@ -660,3 +660,54 @@ def test_second_run_goes_on_from_the_last_request_of_the_first(steps, reason, li
     assert following[-1]["content"].endswith("second")
     closing = [m for m in following if m["role"] == "assistant" and "tool_calls" not in m]
     assert len(closing) == 1
+
+
+# --- Restart inside a Run
+
+LONG_NOTE = ("save_note", {"content": "w" * 1500})
+
+
+def restarting(steps, budget, **limits):
+    """A loop whose second Turn takes the Context over the budget, with compaction off."""
+    store = Store()
+    registry = build_registry(store)
+    summaries = []
+
+    def complete(messages):
+        summaries.append(messages)
+        return LLMResponse("Answer the person.", [], Usage(700, 50), "stop")
+
+    context = ContextManager(
+        "You are IRIS.", ContextPolicy(max_tokens=budget, compact_threshold=1),
+        complete=complete, risk=registry.risk,
+    )
+    loop, provider, *_ = make(steps, context=context, registry=registry, **limits)
+    return loop, provider, store, context, summaries
+
+
+def test_run_goes_on_after_a_restart():
+    steps = lambda: [calls(LONG_NOTE), calls(LONG_NOTE), answer("All done")]  # noqa: E731
+    sizes = measures_of(steps())
+    budget = sizes[2] - 1
+    assert sizes[1] < budget
+    loop, provider, store, context, summaries = restarting(steps(), budget)
+    before = len(store.list_notes())
+    run = loop.run("note it twice")
+    assert run.stop_reason is StopReason.COMPLETED and run.final_message == "All done"
+    assert [t.index for t in run.turns] == [1, 2, 3] and run.run_id
+    assert len(store.list_notes()) == before + 2
+    assert context.measures.restarts == len(summaries) == 1
+    assert len(provider.requests) == 3
+    last = provider.requests[2][0]
+    assert [m["role"] for m in last] == ["system", "user", "user"]
+    assert last[1]["content"].count("): done") == 2
+    assert all("pinned" not in m for messages, _ in provider.requests for m in messages)
+
+
+def test_summaries_do_not_count_towards_the_token_limit():
+    steps = [calls(LONG_NOTE), calls(LONG_NOTE), calls(SEARCH), answer("ok")]
+    loop, _, _, context, _ = restarting(steps, measures_of(steps)[2] - 1, max_tokens=100)
+    run = loop.run("go")
+    assert run.stop_reason is StopReason.COMPLETED and len(run.turns) == 4
+    turns, summaries = run.usage, context.measures.summaries
+    assert turns == Usage(40, 20) and summaries == Usage(700, 50)

@@ -6,15 +6,27 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from fractions import Fraction
 
-from iris.harness.compaction import render, split, summary_message, summary_request
+from iris.harness.compaction import (
+    MAX_ACTION_LINE,
+    action_line,
+    groups,
+    handoff_message,
+    pending_request,
+    render,
+    split,
+    summary_message,
+    summary_request,
+)
 from iris.harness.context_archive import ContextArchive, split_lines
 from iris.harness.now import date_line
+from iris.harness.problems import one_line
 from iris.harness.tokens import estimate, message_tokens, tools_tokens
 from iris.harness.tool_turn import DENIED, Outcome
 from iris.schemas.context import (
     ContextBudgetExceeded,
     ContextMeasures,
     ContextPolicy,
+    Handoff,
     Message,
     RequestMeasure,
     as_provider_dict,
@@ -26,6 +38,7 @@ from iris.schemas.tools import RiskLevel
 
 MAX_EXTRA = 5
 EXCERPT_TOKENS = 200
+_SHORTEST_REF = "arc-1"  # stands for the reference while measuring, before anything is archived
 
 _log = logging.getLogger(__name__)
 
@@ -54,12 +67,31 @@ class _Progress:
     previous: tuple[list[dict] | None, list[dict]] | None = None  # Tools and messages last sent
     checkpoint: _Checkpoint = _Checkpoint()
     tried: int | None = None  # transcript length at the last attempt to compact, whatever its result
+    unsummarised: int | None = None  # transcript length at which a summary could last not be had
     compactions: int = 0
+    restarts: int = 0
     summaries: Usage = Usage(0, 0)
 
 
 class _NoSummary(Exception):
     """A summary cannot be had; the text goes to the log, so it never holds conversation text."""
+
+
+class _RequestTooLarge(_NoSummary):
+    """Nothing was asked: a smaller request may still be answered."""
+
+
+def _warn_not_summarised(reason: _NoSummary) -> None:
+    _log.warning("the conversation was not summarised: %s", reason)
+
+
+def _has_pending_call(run: AgentRun) -> bool:
+    return any(len(turn.results) < len(turn.proposed_calls) for turn in run.turns)
+
+
+def _short_line(text: str) -> str:
+    line = one_line(text)
+    return line if len(line) <= MAX_ACTION_LINE else line[: MAX_ACTION_LINE - 1] + "…"
 
 
 class ContextManager:
@@ -85,15 +117,19 @@ class ContextManager:
         self._complete = complete
         self._risk = risk
         self._kept: list[_KeptRun] = []
-        self._request: str | None = None
+        self._goal: str | None = None  # the open request as the person wrote it
+        self._request: str | None = None  # the same, dated
         self._tools: list[dict] | None = None
         self._progress = _Progress()
         self._progress_at_keep = self._progress
-        self._excerpts: dict[tuple[str, int, int], str] = {}
-        self._references: dict[str, tuple[str, ...]] = {}  # by text of each summary written here
+        # (reference, Excerpt) of each archived result, by run id, Turn and position of the call
+        self._excerpts: dict[tuple[str, int, int], tuple[str, str]] = {}
+        self._references: dict[str, tuple[str, ...]] = {}  # by text of each summary or Handoff written here
+        self._handoffs: set[str] = set()  # the texts of the Handoffs among them
 
     def start(self, request: str, *, at: datetime) -> None:
-        """Open a request; a Run not kept is dropped, with its measures and compactions."""
+        """Open a request; a Run not kept is dropped, with its measures, compactions and Restarts."""
+        self._goal = request
         self._request = f"{date_line(at)}\n\n{request}"
         self._progress = self._progress_at_keep
 
@@ -120,13 +156,15 @@ class ContextManager:
     def measures(self) -> ContextMeasures:
         progress = self._progress
         return ContextMeasures(
-            progress.requests, compactions=progress.compactions, summaries=progress.summaries
+            progress.requests, progress.compactions, progress.restarts, progress.summaries
         )
 
     def build(self, run: AgentRun, extra: list | None = None) -> list[Message]:
-        """The Context of the next request of the open Run, whose Turns are all handled.
+        """The Context of the next request of the open Run.
 
-        It may call the model, at most once for each length of the Conversation, to compact it.
+        It may call the model, to compact the Conversation and then, still above the budget, to
+        restart from a clean Context: at most once each for each length of the Conversation. With a
+        call still waiting for its outcome it does neither.
         """
         if self._request is None:
             raise RuntimeError("build called with no open request")
@@ -135,20 +173,25 @@ class ContextManager:
             raise ValueError("extra items must have the role user")
         items = items[:MAX_EXTRA]
 
-        head = [Message("system", self._system, pinned=True)]
-        head += [Message("system", text, pinned=True) for text in self._policy.always_include]
-        transcript, opening = self._reduced(head, *self._transcript(self._request, run))
-
-        fixed = (tools_tokens(self._tools) if self._tools else 0) + sum(
-            message_tokens(m) for m in head + transcript
-        )
-        needed = fixed + sum(message_tokens(m) for m in items)
-        while items and needed > self._policy.max_tokens:
-            needed -= message_tokens(items.pop())
+        head = self._head()
+        transcript, opening = self._transcript(self._request, run)
+        pending = _has_pending_call(run)
+        if pending:
+            messages, request = self._standing(transcript, opening)
+        else:
+            messages, request = self._reduced(head, transcript, opening)
+        needed = self._size(head + messages)
         if needed > self._policy.max_tokens:
-            raise ContextBudgetExceeded(needed, self._policy.max_tokens)
+            if pending:
+                raise ContextBudgetExceeded(needed, self._policy.max_tokens)
+            messages = self._restarted(self._goal, run, transcript, opening)[len(head) :]
+            request = len(messages) - 1
+            needed = self._size(head + messages)
 
-        messages = head + transcript[:opening] + items + transcript[opening:]
+        needed += sum(message_tokens(m) for m in items)
+        while needed > self._policy.max_tokens:
+            needed -= message_tokens(items.pop())
+        messages = [*head, *messages[:request], *items, *messages[request:]]
         self._record(messages, needed)
         return messages
 
@@ -158,36 +201,125 @@ class ContextManager:
             return False
         # The share as written: 0.29 * 100 is below 29 in binary floating point.
         limit = Fraction(str(self._policy.compact_threshold)) * self._policy.max_tokens
-        tools = tools_tokens(self._tools) if self._tools else 0
-        return tools + sum(message_tokens(m) for m in messages) > limit
+        return self._size(messages) > limit
 
     def compact(self, messages: list[Message]) -> list[Message]:
         """The messages with the older part archived and replaced by one summary.
 
         The same messages when there is nothing to replace or no summary can be had.
         """
+        try:
+            return self._compacted(messages)
+        except _NoSummary as reason:
+            _warn_not_summarised(reason)
+            return messages
+
+    def restart(self, goal: str, run: AgentRun) -> list[Message]:
+        """A clean Context: head, Handoff, Protected messages, the request in progress.
+
+        What it leaves behind is archived whole, and later requests go on from it. With no request
+        open, `goal` becomes the request. Raises `ValueError` for a call still waiting for its
+        outcome, `ContextBudgetExceeded` when no clean Context can be had.
+        """
+        if _has_pending_call(run):
+            raise ValueError("a call of the run still waits for its outcome")
+        if self._request is None:
+            self.start(goal, at=run.started_at)
+        return self._restarted(goal, run, *self._transcript(self._request, run))
+
+    def _restarted(
+        self, goal: str, run: AgentRun, transcript: list[Message], opening: int
+    ) -> list[Message]:
+        budget, length = self._policy.max_tokens, len(transcript)
+        head, request = self._head(), transcript[opening]
+        left, _ = self._standing(transcript, opening)
+        protected = [
+            m for group in groups(transcript) if any(m.pinned for m in group) for m in group
+            if m is not request
+        ]
+        done, artifacts = self._actions(run)
+
+        def clean(ref: str, pending: str | None) -> list[Message]:
+            handoff = Handoff(goal, done, pending, artifacts, ref)
+            message = handoff_message(handoff, goal_below=goal == self._goal)
+            return [*head, message, *protected, request]
+
+        smallest = self._size(clean(_SHORTEST_REF, None))
+        needed = min(self._size(head + left), smallest)
+        if smallest > budget or all(m.pinned or self._is_handoff(m) for m in left):
+            raise ContextBudgetExceeded(needed, budget)
+        try:
+            ref = self._archived(head + left)
+        except _NoSummary as reason:
+            _warn_not_summarised(reason)
+            raise ContextBudgetExceeded(needed, budget) from reason
+
+        messages = clean(ref, None)
+        if self._size(messages) > budget:  # only when the real reference is longer
+            raise ContextBudgetExceeded(self._size(messages), budget)
+        estimated = self._left_to_do(goal, left, length)
+        if estimated is not None and self._size(clean(ref, estimated)) <= budget:
+            messages = clean(ref, estimated)
+
+        handoff = messages[len(head)].content
+        self._references[handoff] = (ref,)
+        self._handoffs.add(handoff)
+        standing = tuple(messages[len(head) :])
+        self._progress = replace(
+            self._progress,
+            checkpoint=_Checkpoint(length, standing, len(standing) - 1),
+            restarts=self._progress.restarts + 1,
+        )
+        _log.warning(
+            "restart: the conversation goes on from a clean context; "
+            "details may now be only in the archive (%s)",
+            ref,
+        )
+        return messages
+
+    def _left_to_do(self, goal: str, messages: list[Message], length: int) -> str | None:
+        """The model's estimate of what is left; not asked when a summary already failed here."""
+        if self._complete is None or self._progress.unsummarised == length:
+            return None
+        request = pending_request(goal, messages, self._policy.max_tokens)
+        try:
+            self._check_size(request)
+            return self._ask(request)
+        except _NoSummary as reason:
+            self._note_failure(reason, length)
+            return None
+
+    def _actions(self, run: AgentRun) -> tuple[list[str], list[str]]:
+        """The lines of what was done and of what was produced, from every recorded outcome."""
+        done: list[str] = []
+        artifacts: list[str] = []
+        for record in (*(kept.run for kept in self._kept), run):
+            for turn in record.turns:
+                for position, (call, result) in enumerate(zip(turn.proposed_calls, turn.results)):
+                    done.append(action_line(Outcome(call, result)))
+                    archived = self._excerpts.get((record.run_id, turn.index, position))
+                    if archived is not None:
+                        artifacts.append(_short_line(f"- {archived[0]}: result of {call.name}"))
+                    risk = self._risk(call.name) if self._risk is not None else None
+                    if result.error is None and risk is not RiskLevel.READ_ONLY:
+                        artifacts.append(_short_line(f"- {call.name}: {result.content}"))
+        return done, artifacts
+
+    def _is_handoff(self, message: Message) -> bool:
+        return message.role == "user" and message.content in self._handoffs
+
+    def _compacted(self, messages: list[Message]) -> list[Message]:
+        """The messages compacted, or the same when nothing can be replaced; may raise `_NoSummary`."""
         head, replaced, kept, recent = split(messages, self._policy.keep_recent)
         if self._complete is None or all(self._references_of(m) for m in replaced):
             return messages
-        try:
-            summary = self._summarise(replaced)
-        except _NoSummary as reason:
-            _log.warning("the conversation was not summarised: %s", reason)
-            return messages
-        return [*head, summary, *kept, *recent]
+        return [*head, self._summarise(replaced), *kept, *recent]
 
     def _summarise(self, replaced: list[Message]) -> Message:
         """Archive the messages, then ask for the summary that replaces them."""
         request = summary_request(replaced)
-        needed = sum(message_tokens(m) for m in request)
-        if needed > self._policy.max_tokens:
-            raise _NoSummary(
-                f"its request of about {needed} tokens exceeds the budget of {self._policy.max_tokens}"
-            )
-        try:
-            ref = self._archive.save(render(replaced), "compacted")
-        except Exception as error:
-            raise _NoSummary(f"could not archive the original ({type(error).__name__})") from error
+        self._check_size(request)
+        ref = self._archived(replaced)
         text = self._ask(request)
         refs = (*(old for m in replaced for old in self._references_of(m)), ref)
         summary = summary_message(text, refs)
@@ -200,6 +332,22 @@ class ContextManager:
             "compaction: %d messages archived as %s, summary of about %d tokens", len(replaced), ref, size
         )
         return summary
+
+    def _check_size(self, request: list[Message]) -> None:
+        needed, budget = sum(message_tokens(m) for m in request), self._policy.max_tokens
+        if needed > budget:
+            raise _RequestTooLarge(f"its request of about {needed} tokens exceeds the budget of {budget}")
+
+    def _archived(self, messages: list[Message]) -> str:
+        try:
+            return self._archive.save(render(messages), "compacted")
+        except Exception as error:
+            raise _NoSummary(f"could not archive the original ({type(error).__name__})") from error
+
+    def _note_failure(self, reason: _NoSummary, length: int) -> None:
+        _warn_not_summarised(reason)
+        if not isinstance(reason, _RequestTooLarge):
+            self._progress = replace(self._progress, unsummarised=length)
 
     def _ask(self, request: list[Message]) -> str:
         """The model's text for a summary request; its usage counts even when it is refused."""
@@ -219,24 +367,40 @@ class ContextManager:
         return response.content
 
     def _references_of(self, message: Message) -> tuple[str, ...]:
-        """The Archive references of a summary written by this manager; empty for any other message."""
+        """The Archive references of a summary or Handoff written here; empty for any other message."""
         return self._references.get(message.content, ()) if message.role == "user" else ()
+
+    def _head(self) -> list[Message]:
+        texts = (self._system, *self._policy.always_include)
+        return [Message("system", text, pinned=True) for text in texts]
+
+    def _size(self, messages: list[Message]) -> int:
+        """Tokens of a request with these messages and the Tools offered."""
+        tools = tools_tokens(self._tools) if self._tools else 0
+        return tools + sum(message_tokens(m) for m in messages)
+
+    def _standing(self, transcript: list[Message], opening: int) -> tuple[list[Message], int]:
+        """The transcript with the checkpoint in place of its start, and where the request is."""
+        checkpoint = self._progress.checkpoint
+        messages = [*checkpoint.messages, *transcript[checkpoint.length :]]
+        if checkpoint.request is not None:
+            return messages, checkpoint.request
+        return messages, opening + len(checkpoint.messages) - checkpoint.length
 
     def _reduced(
         self, head: list[Message], transcript: list[Message], opening: int
     ) -> tuple[list[Message], int]:
         """The messages after the head, compacted when due, and the position of the request in progress."""
         length = len(transcript)
-        checkpoint = self._progress.checkpoint
-        messages = [*checkpoint.messages, *transcript[checkpoint.length :]]
-        if checkpoint.request is not None:
-            opening = checkpoint.request
-        else:
-            opening += len(checkpoint.messages) - checkpoint.length
+        messages, opening = self._standing(transcript, opening)
         if length == self._progress.tried or not self.should_compact(head + messages):
             return messages, opening
 
-        compacted = self.compact(head + messages)[len(head) :]
+        try:
+            compacted = self._compacted(head + messages)[len(head) :]
+        except _NoSummary as reason:
+            self._note_failure(reason, length)
+            compacted = messages
         self._progress = replace(self._progress, tried=length)
         if compacted == messages:
             return messages, opening
@@ -297,7 +461,7 @@ class ContextManager:
         """The Excerpt replacing an oversized result, archiving it once; None to keep it whole."""
         key = (run_id, turn, position)
         if key in self._excerpts:
-            return self._excerpts[key]
+            return self._excerpts[key][1]
         if estimate(content) <= self._policy.max_tool_result_tokens:
             return None
         try:
@@ -320,8 +484,9 @@ class ContextManager:
             f'Read on with read_archive(ref="{ref}", offset={k})]'
         )
         notice = ["[Lines longer than 200 characters were split.]"] if split else []
-        self._excerpts[key] = "\n".join([head, *notice, *shown])
-        return self._excerpts[key]
+        excerpt = "\n".join([head, *notice, *shown])
+        self._excerpts[key] = (ref, excerpt)
+        return excerpt
 
     def _record(self, messages: list[Message], tokens: int) -> None:
         sent = [as_provider_dict(m) for m in messages]
