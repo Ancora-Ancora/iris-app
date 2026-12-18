@@ -27,7 +27,7 @@ def _output(result: subprocess.CompletedProcess) -> str:
 def test_live_tests_not_collected_by_default():
     result = _collect()
     assert result.returncode in (0, NOTHING_COLLECTED), _output(result)
-    for module in ("test_live.py::", "test_live_loop.py::"):
+    for module in ("test_live.py::", "test_live_loop.py::", "test_live_context.py::"):
         assert module not in result.stdout, _output(result)
 
 
@@ -49,6 +49,10 @@ def test_live_tests_collected_with_marker():
     for name in ("test_two_step_task", "test_denied_message"):
         for provider in ("openai", "anthropic"):
             assert f"test_live_loop.py::{name}[{provider}]" in result.stdout, _output(result)
+    for provider in ("openai", "anthropic"):
+        assert (
+            f"test_live_context.py::test_detail_in_archived_result[{provider}]" in result.stdout
+        ), _output(result)
 
 
 @pytest.mark.parametrize(

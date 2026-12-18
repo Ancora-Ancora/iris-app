@@ -19,3 +19,18 @@ Tests: `tests/live/test_live_loop.py`, run for each Provider with credentials (a
 Record each run as a row in the table above (Change `03-agent-loop`), with the trace printed to stderr (`--trace`) kept in Notes or linked. Failures are recorded too; a failed run is never retried until it passes.
 
 Outcome: pending credentials. No run has been made on this host; no rows yet.
+
+## 04-context-a: live run of the Archive
+
+Test: `tests/live/test_live_context.py::test_detail_in_archived_result`, run for each Provider with credentials (a Provider without them is skipped).
+
+```
+.venv/bin/python -m pytest -m live tests/live/test_live_context.py -s
+```
+
+- The model must read a long `read_report` result (400 lines, the detail on line 237), which the Archive stores. The Run must stop `completed`, call `read_archive`, and answer with the invented code `ZX-FAKE-0000`.
+- The test prints, per request, the Context's estimate beside the input tokens the Turn reported.
+
+Record each Provider's run as a row in the table above (Change `04-context-a`), with the estimate against reported tokens in Notes. Failures are recorded too; a failed run is never retried until it passes.
+
+Outcome: pending credentials. No run has been made on this host; no rows yet.
