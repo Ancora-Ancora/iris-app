@@ -119,6 +119,14 @@ def test_trace(script, ask, capsys):
     assert {"run_id", "usage", "started_at", "ended_at"} <= data.keys()
 
 
+def test_trace_escapes_control_characters(script, ask, capsys):
+    script(*two_steps()[:2], answer("a\u202eb\x85c"))
+    main(["--trace", "Search and note"])
+    err = capsys.readouterr().err
+    assert "\u202e" not in err and "\x85" not in err
+    assert "\\u202e" in err and "\\u0085" in err
+
+
 def test_verbose_prints_run_id(script, ask, capsys):
     script(*two_steps())
     main(["--verbose", "Search and note"])

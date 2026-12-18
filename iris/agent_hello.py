@@ -114,7 +114,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.verbose:
             print(f"[run_id={run.run_id}]", file=sys.stderr)
         if args.trace:
-            print(json.dumps(run_as_dict(run), ensure_ascii=False, indent=2), file=sys.stderr)
+            print(json.dumps(run_as_dict(run), indent=2), file=sys.stderr)
     finally:
         print_effects(before, store.snapshot())
     print(visible_only(run.final_message or ""))
