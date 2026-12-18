@@ -268,6 +268,9 @@ def test_call_after_a_denied_one_still_runs():
     assert run.turns[0].results[0].error == "DENIED"
     assert run.stop_reason is StopReason.DENIED
     assert len(ask.asked) == 2
+    names = [m.name for m in store.list_messages()]
+    assert any("Luca" in n for n in names)
+    assert not any("Marta" in n for n in names)
 
 
 def test_denial_ends_with_a_request_without_tools():
@@ -337,6 +340,30 @@ def test_denial_past_token_limit_sends_no_extra_request():
     run = loop.run("go")
     assert len(provider.requests) == 1
     assert run.stop_reason is StopReason.DENIED
+    assert run.final_message == f"{FIXED}\nWhat happened:\nsend_message: denied"
+
+
+def test_denial_past_time_limit_at_the_turn_limit_sends_no_extra_request():
+    clock = FakeClock(START)
+    loop, provider, _, _, _ = make(
+        [calls(MESSAGE), answer("late")], reply=False, clock=clock,
+        on_turn=lambda t: clock.advance(61), max_turns=1, max_seconds=60,
+    )
+    run = loop.run("go")
+    assert len(provider.requests) == 1
+    assert run.stop_reason is StopReason.DENIED
+    assert run.final_message == f"{FIXED}\nWhat happened:\nsend_message: denied"
+
+
+def test_denial_past_token_limit_at_the_turn_limit_sends_no_extra_request():
+    loop, provider, _, _, _ = make(
+        [calls(MESSAGE, usage=Usage(900, 200)), answer("x")], reply=False,
+        max_turns=1, max_tokens=1000,
+    )
+    run = loop.run("go")
+    assert len(provider.requests) == 1
+    assert run.stop_reason is StopReason.DENIED
+    assert run.final_message == f"{FIXED}\nWhat happened:\nsend_message: denied"
 
 
 def test_provider_error_after_two_turns_keeps_them():

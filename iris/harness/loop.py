@@ -6,6 +6,7 @@ critical call. The loop holds no condition on what the person asked.
 
 import logging
 import uuid
+from datetime import datetime
 from collections.abc import Callable
 from typing import Any
 
@@ -29,6 +30,10 @@ def _total(turns: list[Turn]) -> Usage:
 
 
 _NOT_APPROVED = "The action was not performed: it was not approved."
+
+
+def _progress(run_id: str, turns: list[Turn], started_at: datetime) -> AgentRun:
+    return AgentRun(run_id, turns, None, None, _total(turns), started_at, None)
 
 
 def _happened(outcomes: list[Outcome]) -> str:
@@ -72,10 +77,7 @@ class AgentLoop:
             )
 
         while True:
-            progress = AgentRun(
-                run_id, turns, None, None, _total(turns), started_at, None
-            )
-            stop = self._controller.check(progress)
+            stop = self._controller.check(_progress(run_id, turns, started_at))
             if stop is not None:
                 text = f"{limit_sentence(stop)}\n{_happened(outcomes)}"
                 return finish(stop.reason, stop.detail, text)
@@ -136,15 +138,14 @@ class AgentLoop:
         self,
         messages: list[dict[str, Any]],
         run_id: str,
-        started_at: Any,
+        started_at: datetime,
         turns: list[Turn],
         outcomes: list[Outcome],
         finish: Callable[[StopReason, str | None, str], AgentRun],
     ) -> AgentRun:
         fallback = f"{_NOT_APPROVED}\n{_happened(outcomes)}"
-        progress = AgentRun(run_id, turns, None, None, _total(turns), started_at, None)
-        stop = self._controller.check(progress)
-        if stop is not None and stop.reason in (StopReason.MAX_TIME, StopReason.MAX_COST):
+        stop = self._controller.check_budget(_progress(run_id, turns, started_at))
+        if stop is not None:
             return finish(StopReason.DENIED, None, fallback)
         try:
             response = self._provider.complete(messages, None)

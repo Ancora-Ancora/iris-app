@@ -89,3 +89,18 @@ def test_clock_attribute():
 def test_limit_sentence():
     s = limit_sentence(Stop(StopReason.MAX_TURNS, "limit of 8 turns"))
     assert s == "I stopped before finishing: the limit of 8 turns was reached."
+
+
+def test_check_budget_ignores_the_turn_count():
+    clock = FakeClock(START)
+    c = TurnController(max_turns=1, max_seconds=30, max_tokens=100, clock=clock)
+    assert c.check_budget(make_run(5)) is None
+    clock.advance(30)
+    assert c.check_budget(make_run(5)) == Stop(StopReason.MAX_TIME, "limit of 30 seconds")
+    assert c.check_budget(make_run(5, Usage(60, 40))) == Stop(
+        StopReason.MAX_TIME, "limit of 30 seconds"
+    )
+    c2 = TurnController(max_turns=1, max_tokens=100)
+    assert c2.check_budget(make_run(5, Usage(60, 40))) == Stop(
+        StopReason.MAX_COST, "limit of 100 tokens"
+    )

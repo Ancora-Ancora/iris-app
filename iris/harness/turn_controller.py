@@ -37,6 +37,10 @@ class TurnController:
         """The limit the Run has reached, checked in order turns, time, tokens."""
         if len(run.turns) >= self.max_turns:
             return Stop(StopReason.MAX_TURNS, f"limit of {self.max_turns} turns")
+        return self.check_budget(run)
+
+    def check_budget(self, run: AgentRun) -> Stop | None:
+        """The time or token limit the Run has reached, ignoring the turn count."""
         if self.max_seconds is not None:
             elapsed = (self.clock() - run.started_at).total_seconds()
             if elapsed >= self.max_seconds:
