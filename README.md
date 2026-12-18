@@ -168,6 +168,13 @@ the answer to the approval question is simulated and shown (`simulated answer: n
 .venv/bin/python -m iris.demo_strumenti errore      # a reminder due "domani": the tool's error
 .venv/bin/python -m iris.demo_strumenti segnaposto  # recall, the placeholder: []
 .venv/bin/python -m iris.demo_strumenti chiedi      # you are really asked on the terminal (s/y)
+.venv/bin/python -m iris.demo_ciclo               # a task of two steps: search, note, 3 Turns, completed
+.venv/bin/python -m iris.demo_ciclo limite        # a model that never stops: max_turns after 3 Turns
+.venv/bin/python -m iris.demo_ciclo diniego       # a denied message: denied
+.venv/bin/python -m iris.demo_ciclo errore        # the provider fails: error
+.venv/bin/python -m iris.demo_ciclo tempo         # a simulated clock past the time limit: max_time
+.venv/bin/python -m iris.demo_ciclo costo         # a simulated usage past the token limit: max_cost
+.venv/bin/python -m iris.demo_ciclo chiedi        # you are really asked on the terminal (s/y)
 ```
 
 Mock backend: the same operations give the same results, no key needed.
