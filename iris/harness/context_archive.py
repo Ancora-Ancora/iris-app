@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from iris.harness.tokens import estimate
+from iris.harness.tokens import bytes_to_tokens, estimate
 
 MAX_LINE = 200
 _KINDS = ("tool_result", "compacted")
@@ -15,8 +15,17 @@ class _Entry:
     split: bool
 
 
-def _tokens(size: int) -> int:
-    return -(-size // 3)
+def split_lines(text: str) -> tuple[list[str], bool]:
+    """The lines of a text, none longer than MAX_LINE, and whether any line was split."""
+    lines: list[str] = []
+    split = False
+    for line in text.split("\n"):
+        if len(line) <= MAX_LINE:
+            lines.append(line)
+        else:
+            split = True
+            lines.extend(line[i : i + MAX_LINE] for i in range(0, len(line), MAX_LINE))
+    return lines, split
 
 
 class ContextArchive:
@@ -27,14 +36,7 @@ class ContextArchive:
     def save(self, content: str, kind: str) -> str:
         if kind not in _KINDS:
             raise ValueError(f"unknown archive kind {kind!r}")
-        lines: list[str] = []
-        split = False
-        for line in content.split("\n"):
-            if len(line) <= MAX_LINE:
-                lines.append(line)
-            else:
-                split = True
-                lines.extend(line[i : i + MAX_LINE] for i in range(0, len(line), MAX_LINE))
+        lines, split = split_lines(content)
         ref = f"arc-{len(self._entries) + 1}"
         self._entries[ref] = _Entry(lines, estimate(content), split)
         return ref
@@ -60,7 +62,7 @@ class ContextArchive:
             added = len(line.encode("utf-8", errors="surrogatepass")) + (1 if kept else 0)
             note = self._note(offset, offset + kept, total)
             # +1 for the newline before the note
-            if kept and _tokens(size + added + 1 + len(note.encode("utf-8"))) > self._max_read_tokens:
+            if kept and bytes_to_tokens(size + added + 1 + len(note.encode("utf-8"))) > self._max_read_tokens:
                 break
             size += added
             kept += 1

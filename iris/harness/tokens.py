@@ -8,9 +8,13 @@ from iris.schemas.context import Message
 _OVERHEAD = 4
 
 
-def estimate(text: str) -> int:
-    size = len(text.encode("utf-8", errors="surrogatepass"))
+def bytes_to_tokens(size: int) -> int:
+    """The one rounding rule: ceil(bytes / 3)."""
     return -(-size // 3)
+
+
+def estimate(text: str) -> int:
+    return bytes_to_tokens(len(text.encode("utf-8", errors="surrogatepass")))
 
 
 def message_tokens(message: Message) -> int:

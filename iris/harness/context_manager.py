@@ -3,7 +3,7 @@
 import logging
 from datetime import datetime
 
-from iris.harness.context_archive import MAX_LINE, ContextArchive
+from iris.harness.context_archive import ContextArchive, split_lines
 from iris.harness.now import date_line
 from iris.harness.tokens import estimate, message_tokens, tools_tokens
 from iris.harness.tool_turn import Outcome
@@ -98,7 +98,7 @@ class ContextManager:
             )
             return None
         n, t, split = self._archive.size(ref)
-        lines = [piece for line in content.split("\n") for piece in _pieces(line)]
+        lines, _ = split_lines(content)
         shown = [lines[0]]
         for line in lines[1:]:
             if estimate("\n".join([*shown, line])) > EXCERPT_TOKENS:
@@ -125,6 +125,3 @@ class ContextManager:
         self._measures.append(RequestMeasure(tokens, reused))
         _log.info("context %d: about %d tokens, %d reused", len(self._measures), tokens, reused)
 
-
-def _pieces(line: str) -> list[str]:
-    return [line[i : i + MAX_LINE] for i in range(0, len(line), MAX_LINE)] or [line]
