@@ -8,8 +8,8 @@ from iris.harness.context_manager import MAX_EXTRA, ContextManager
 from iris.harness.tokens import estimate, message_tokens, tools_tokens
 from iris.schemas.context import ContextBudgetExceeded, ContextPolicy, Message
 from iris.schemas.llm import ToolCall, Usage
-from iris.schemas.run import AgentRun, Turn
-from iris.schemas.tools import ToolResult
+from iris.schemas.run import AgentRun, StopReason, Turn
+from iris.schemas.tools import RiskLevel, ToolResult
 
 AT = datetime.fromisoformat("2026-12-18T10:00:00+01:00")
 USER = "Current date and time: Friday 2026-12-18T10:00:00+01:00\n\nhello"
@@ -68,7 +68,7 @@ def test_identity_pinned_and_always_include():
     msgs = m.build(run([]))
     assert msgs[0] == Message("system", "ID", pinned=True)
     assert msgs[1:3] == [Message("system", "A", pinned=True), Message("system", "B", pinned=True)]
-    assert msgs[3] == Message("user", USER)
+    assert msgs[3] == Message("user", USER, pinned=True)
 
 
 def test_prefix_is_identical_in_consecutive_requests():
@@ -342,3 +342,180 @@ def test_two_runs_on_one_manager():
     out = tool_message(m.build(one_result(text_of(600), cid="z", run_id="r3"))).content
     assert "arc-2" in out
     assert len(m.measures.requests) == 2
+
+
+# --- several Runs in one Conversation ---
+
+LATER = datetime.fromisoformat("2026-12-18T11:00:00+01:00")
+SECOND = "Current date and time: Friday 2026-12-18T11:00:00+01:00\n\nsecond"
+RISKS = {"note": RiskLevel.SIDE_EFFECT, "send": RiskLevel.CRITICAL, "read": RiskLevel.READ_ONLY}
+
+
+def finished(
+    turns: list[Turn], text: str = "answer", reason: StopReason = StopReason.COMPLETED, run_id: str = "r1"
+) -> AgentRun:
+    return AgentRun(run_id, turns, text, reason, Usage(0, 0), AT, AT)
+
+
+def open_run(turns: list[Turn] | None = None) -> AgentRun:
+    return AgentRun("r2", turns or [], None, None, Usage(0, 0), LATER, None)
+
+
+def turn(*calls: tuple[str, str, str | None], index: int = 1) -> Turn:
+    """A handled Turn: one (tool name, content, error) per call."""
+    ids = [f"{index}-{i}" for i in range(len(calls))]
+    return Turn(
+        index,
+        [call(i, name) for i, (name, _, _) in zip(ids, calls)],
+        [ToolResult(i, content, error) for i, (_, content, error) in zip(ids, calls)],
+        None,
+    )
+
+
+def second_context(first: AgentRun, *, protected: bool = False, **kw) -> list[Message]:
+    m = manager(**kw)
+    m.keep(first, protected=protected)
+    m.start("second", at=LATER)
+    return m.build(open_run())
+
+
+def shape(messages: list[Message]) -> list[tuple[str, str]]:
+    return [(m.role, m.content) for m in messages]
+
+
+def test_second_run_sees_the_first():
+    first = finished([turn(("note", "saved", None)), Turn(2, [], [], "answer")])
+    msgs = second_context(first)
+    assert shape(msgs) == [
+        ("system", "ID"), ("user", USER), ("assistant", ""), ("tool", "saved"),
+        ("assistant", "answer"), ("user", SECOND),
+    ]
+    assert msgs[2].tool_calls == first.turns[0].proposed_calls
+    assert msgs[3].tool_call_id == msgs[2].tool_calls[0].id
+
+
+def test_three_runs_in_order_and_extra_before_the_open_request():
+    m = manager()
+    m.keep(finished([Turn(1, [], [], "one")], "one"))
+    m.start("second", at=LATER)
+    m.keep(finished([Turn(1, [], [], "two")], "two", run_id="r2"))
+    m.start("third", at=LATER)
+    msgs = m.build(open_run([turn(("note", "ok", None))]), [Message("user", "extra")])
+    assert [x.content.split("\n")[-1] for x in msgs] == [
+        "ID", "hello", "one", "second", "two", "extra", "third", "", "ok",
+    ]
+
+
+def test_final_message_follows_a_turn_with_outcomes():
+    msgs = second_context(finished([turn(("note", "saved", None))], "limit reached", StopReason.MAX_TURNS))
+    assert shape(msgs)[2:] == [
+        ("assistant", ""), ("tool", "saved"), ("assistant", "limit reached"), ("user", SECOND),
+    ]
+
+
+def test_calls_never_handled_are_left_out():
+    unhandled = Turn(2, [call("never", "send")], [], "let me try again")
+    msgs = second_context(finished([turn(("send", "", "DENIED")), unhandled], "not sent", StopReason.DENIED))
+    assert [m.role for m in msgs] == ["system", "user", "assistant", "tool", "assistant", "user"]
+    assert (msgs[4].content, msgs[4].tool_calls) == ("not sent", [])
+    assert all(c.id != "never" for m in msgs for c in m.tool_calls)
+    assert all("try again" not in m.content for m in msgs)
+
+
+def test_run_stopped_with_no_turns():
+    msgs = second_context(finished([], "model unreachable", StopReason.ERROR))
+    assert shape(msgs)[1:] == [("user", USER), ("assistant", "model unreachable"), ("user", SECOND)]
+
+
+@pytest.mark.parametrize("protected", [True, False])
+def test_second_run_reuses_the_whole_last_request(protected):
+    m = manager(risk=RISKS.get)
+    m.offer(TOOLS)
+    handled = turn(("note", "saved", None))
+    m.build(run([]))
+    m.build(run([handled]))
+    m.keep(finished([handled, Turn(2, [], [], "answer")]), protected=protected)
+    m.start("second", at=LATER)
+    m.build(open_run())
+    r = m.measures.requests
+    assert len(r) == 3
+    assert r[2].reused == r[1].tokens < r[2].tokens
+
+
+def test_start_without_keep_goes_back_to_the_last_keep():
+    m = manager()
+    m.build(run([]))
+    m.keep(finished([Turn(1, [], [], "answer")]))
+    kept = m.measures
+    m.start("dropped", at=LATER)
+    m.build(open_run([turn(("note", "dropped too", None))]))
+    assert len(m.measures.requests) == 2
+    m.start("second", at=LATER)
+    assert m.measures == kept
+    msgs = m.build(open_run())
+    assert all("dropped" not in x.content for x in msgs)
+    assert m.measures.requests[1].reused == kept.requests[0].tokens
+
+
+@pytest.mark.parametrize("protected", [True, False])
+def test_request_pinned_while_open_then_only_if_protected(protected):
+    msgs = second_context(finished([Turn(1, [], [], "answer")]), protected=protected)
+    assert [m.pinned for m in msgs] == [True, protected, False, True]
+
+
+@pytest.mark.parametrize(
+    ("calls", "with_risk", "without_risk"),
+    [
+        ([("send", "", "DENIED"), ("note", "saved", None)], True, True),
+        ([("send", "sent", None), ("read", "x", None)], True, True),
+        ([("send", "", "boom")], False, False),
+        ([("note", "saved", None)], False, True),
+        ([("read", "x", None)], False, True),
+    ],
+)
+def test_protected_turns_are_pinned_whole(calls, with_risk, without_risk):
+    for kw, expected in (({"risk": RISKS.get}, with_risk), ({}, without_risk)):
+        open_turn = manager(**kw).build(run([turn(*calls)]))[2:]
+        assert [m.pinned for m in open_turn] == [expected] * (1 + len(calls))
+        kept = second_context(finished([turn(*calls)]), **kw)[2:-1]
+        assert [m.pinned for m in kept] == [expected] * (1 + len(calls)) + [False]
+
+
+@pytest.mark.parametrize(
+    "calls", [[("send", text_of(600), None)], [("read", text_of(600), None), ("send", "", "DENIED")]]
+)
+def test_protected_turn_keeps_its_results_whole(calls):
+    m = manager(POLICY, risk=RISKS.get)
+    assert tool_message(m.build(run([turn(*calls)]))).content == text_of(600)
+    assert m._archive._entries == {}
+
+
+@pytest.mark.parametrize("risk", [None, RISKS.get])
+def test_oversized_read_only_result_becomes_an_excerpt(risk):
+    m = manager(POLICY, risk=risk)
+    big = turn(("read", text_of(600), None))
+    out = tool_message(m.build(run([big]))).content
+    assert out.startswith("[archived result arc-1")
+    m.keep(finished([big]))
+    m.start("second", at=LATER)
+    assert tool_message(m.build(open_run())).content == out
+    assert len(m._archive._entries) == 1
+
+
+def test_keep_needs_an_open_request():
+    with pytest.raises(RuntimeError):
+        ContextManager("ID").keep(finished([]))
+    m = manager()
+    m.keep(finished([]))
+    with pytest.raises(RuntimeError):
+        m.keep(finished([]))
+    with pytest.raises(RuntimeError):
+        m.build(open_run())
+
+
+@pytest.mark.parametrize(("text", "reason"), [(None, StopReason.ERROR), ("answer", None)])
+def test_keep_refuses_an_unfinished_run_and_leaves_it_open(text, reason):
+    m = manager()
+    with pytest.raises(ValueError):
+        m.keep(finished([], text, reason))
+    assert len(m.build(run([]))) == 2
