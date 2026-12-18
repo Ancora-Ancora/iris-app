@@ -142,3 +142,12 @@ def test_deny_without_asking(script, ask, capsys):
     assert ask == []
     assert "stop: denied" in captured.err
     assert "[no effects]" in captured.err
+
+
+def test_call_proposed_after_a_denial_is_shown_as_not_run(script, ask, capsys):
+    script(calls(MESSAGE), calls(MESSAGE))
+    assert main(["--nega", "Tell Marta"]) == 0
+    err = capsys.readouterr().err
+    assert "turn 1: send_message denied" in err
+    assert "turn 2: send_message not run" in err
+    assert "failed" not in err

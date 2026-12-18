@@ -38,6 +38,6 @@ def turn_line(turn: Turn) -> str:
     parts = []
     for call in turn.proposed_calls:
         result = results.get(call.id)
-        status = "failed" if result is None else Outcome(call, result).status
+        status = "not run" if result is None else Outcome(call, result).status
         parts.append(f"{one_line(call.name)} {status}")
     return f"turn {turn.index}: " + ", ".join(parts)

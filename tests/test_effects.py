@@ -13,14 +13,14 @@ def test_answer_turn():
     assert turn_line(Turn(3, [], [], "hi", Usage(1, 1), "stop")) == "turn 3: answer"
 
 
-def test_done_denied_and_failed_statuses():
+def test_done_denied_failed_and_not_run_statuses():
     calls = [ToolCall("a", "search_web", "{}"), ToolCall("b", "send_message", "{}"),
              ToolCall("c", "save_note", "{}"), ToolCall("d", "recall", "{}")]
     results = [ToolResult("a", "ok", None), ToolResult("b", "", DENIED),
                ToolResult("c", "", "boom")]
     line = turn_line(turn(calls, results))
     assert line == (
-        "turn 2: search_web done, send_message denied, save_note failed, recall failed"
+        "turn 2: search_web done, send_message denied, save_note failed, recall not run"
     )
 
 
