@@ -5,7 +5,7 @@ import pytest
 
 from iris.harness.context_archive import ContextArchive
 from iris.harness.context_manager import MAX_EXTRA, ContextManager
-from iris.harness.tokens import message_tokens, tools_tokens
+from iris.harness.tokens import estimate, message_tokens, tools_tokens
 from iris.schemas.context import ContextBudgetExceeded, ContextPolicy, Message
 from iris.schemas.llm import ToolCall, Usage
 from iris.schemas.run import AgentRun, Turn
@@ -164,3 +164,147 @@ def test_log_line(caplog):
 def test_keeps_given_archive():
     archive = ContextArchive()
     assert ContextManager("ID", archive=archive)._archive is archive
+
+
+# --- oversized results ---
+
+POLICY = ContextPolicy(max_tool_result_tokens=500)
+
+
+def text_of(tokens: int) -> str:
+    return "x" * (3 * tokens)
+
+
+def one_result(content: str, cid: str = "c1", error: str | None = None, run_id: str = "r1") -> AgentRun:
+    turn = Turn(1, [call(cid)], [ToolResult(cid, content, error)], None)
+    return AgentRun(run_id, [turn], None, None, Usage(0, 0), AT, None)
+
+
+def tool_message(msgs: list[Message]) -> Message:
+    return [m for m in msgs if m.role == "tool"][0]
+
+
+def test_threshold_is_strict():
+    m = manager(POLICY)
+    assert tool_message(m.build(one_result(text_of(500)))).content == text_of(500)
+    assert tool_message(m.build(one_result(text_of(501)))).content.startswith("[archived result arc-1")
+
+
+def test_oversized_error_and_denial_stay_whole():
+    m = manager(POLICY)
+    big = text_of(900)
+    assert tool_message(m.build(one_result("", error=big))).content == f"ERROR: {big}"
+    assert tool_message(m.build(one_result("", error="DENIED"))).content.startswith("DENIED")
+    assert m._archive._entries == {}
+
+
+def test_excerpt_text_and_follow_on_read():
+    lines = [f"line {i:03d} " + "y" * 40 for i in range(100)]
+    content = "\n".join(lines)
+    archive = ContextArchive()
+    m = manager(POLICY, archive=archive)
+    r = one_result(content)
+    out = tool_message(m.build(r)).content
+    head, *shown = out.split("\n")
+    n, t, split = archive.size("arc-1")
+    k = len(shown)
+    assert not split and 1 <= k < n
+    assert head == (
+        f'[archived result arc-1: {n} lines, about {t} tokens; the first {k} lines follow. '
+        f'Read on with read_archive(ref="arc-1", offset={k})]'
+    )
+    assert t == -(-len(content) // 3)
+    assert shown == lines[:k]
+    assert estimate("\n".join(shown)) <= 200 < estimate("\n".join(lines[: k + 1]))
+    assert archive.read("arc-1", k, 5) == "\n".join(lines[k : k + 5])
+    assert content not in out
+    assert r.turns[0].results[0].content == content
+
+
+def test_excerpt_split_notice_and_one_line_minimum():
+    content = "\U0001f600" * 600
+    m = manager(POLICY)
+    out = tool_message(m.build(one_result(content))).content.split("\n")
+    assert out[1] == "[Lines longer than 200 characters were split.]"
+    assert out[2] == "\U0001f600" * 200 and len(out) == 3
+    assert "the first 1 lines follow" in out[0] and 'offset=1)]' in out[0]
+
+
+def test_excerpt_split_notice_with_several_lines():
+    content = ("b" * 250 + "\n") * 40
+    out = tool_message(manager(POLICY).build(one_result(content))).content.split("\n")
+    assert out[1] == "[Lines longer than 200 characters were split.]"
+    k = len(out) - 2
+    assert f"the first {k} lines follow" in out[0]
+
+
+def test_five_builds_one_save_and_prefix_counts_excerpt():
+    class Counting(ContextArchive):
+        saves = 0
+
+        def save(self, content, kind):
+            Counting.saves += 1
+            return super().save(content, kind)
+
+    m = manager(POLICY, archive=Counting())
+    content = "\n".join(f"row {i}" + "z" * 30 for i in range(80))
+    turns = [Turn(1, [call("c1")], [ToolResult("c1", content, None)], None)]
+    for n in range(5):
+        if n:
+            turns.append(Turn(n + 1, [call(f"d{n}")], [ToolResult(f"d{n}", "small", None)], None))
+        msgs = m.build(run(turns))
+        assert tool_message(msgs).content.startswith("[archived result arc-1")
+    assert Counting.saves == 1
+    reqs = m.measures.requests
+    excerpt = tool_message(msgs)
+    assert reqs[1].reused == reqs[0].tokens
+    assert reqs[0].tokens < estimate(content)
+    assert message_tokens(excerpt) < reqs[0].tokens
+
+
+def test_two_oversized_results_in_one_turn_same_call_id():
+    turn = Turn(1, [call("c1"), call("c1")], [ToolResult("c1", text_of(600), None), ToolResult("c1", text_of(700), None)], None)
+    msgs = manager(POLICY).build(run([turn]))
+    tools = [m for m in msgs if m.role == "tool"]
+    assert tools[0].content.startswith("[archived result arc-1")
+    assert tools[1].content.startswith("[archived result arc-2")
+
+
+class FailingArchive(ContextArchive):
+    def save(self, content, kind):
+        raise OSError("disk says " + content[:5])
+
+
+def test_failing_save_keeps_whole_warns_and_retries(caplog):
+    m = manager(POLICY, archive=FailingArchive())
+    big = text_of(600)
+    with caplog.at_level(logging.WARNING, logger="iris.harness.context_manager"):
+        assert tool_message(m.build(one_result(big))).content == big
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1 and "xxxxx" not in warnings[0].getMessage()
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="iris.harness.context_manager"):
+        m.build(one_result(big))
+    assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1
+
+
+def test_failing_save_with_small_budget_raises():
+    size = sum(message_tokens(x) for x in manager().build(one_result("ok")))
+    m = manager(ContextPolicy(max_tokens=size + 50, max_tool_result_tokens=500), archive=FailingArchive())
+    with pytest.raises(ContextBudgetExceeded):
+        m.build(one_result(text_of(600)))
+
+
+def test_two_runs_on_one_manager():
+    m = manager(POLICY)
+    first = tool_message(m.build(one_result(text_of(600), run_id="r1"))).content
+    assert "arc-1" in first
+    m.build(run([]))
+    m.start("second", at=AT)
+    assert m.measures.requests == ()
+    msgs = m.build(one_result("tiny", cid="z", run_id="r2"))
+    assert all(first not in x.content and "hello" not in x.content for x in msgs)
+    assert m._archive.read("arc-1", 0, 1)
+    out = tool_message(m.build(one_result(text_of(600), cid="z", run_id="r3"))).content
+    assert "arc-2" in out
+    assert len(m.measures.requests) == 2
