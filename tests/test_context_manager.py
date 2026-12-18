@@ -71,6 +71,14 @@ def test_identity_pinned_and_always_include():
     assert msgs[3] == Message("user", USER)
 
 
+def test_prefix_is_identical_in_consecutive_requests():
+    m = manager(ContextPolicy(always_include=("A", "B")))
+    first = m.build(run([]))
+    second = m.build(run(two_turns()))
+    assert [x.content for x in first[:3]] == ["ID", "A", "B"]
+    assert second[:3] == first[:3]
+
+
 def test_extra_items_before_the_user_message():
     m = manager()
     extra = [Message("user", f"e{i}") for i in range(7)]
@@ -80,7 +88,7 @@ def test_extra_items_before_the_user_message():
 
 def test_extra_dropped_from_the_last_over_budget():
     base = manager().build(run([]))
-    extra = [Message("user", "x" * 30) for _ in range(3)]
+    extra = [Message("user", letter * 30) for letter in "xyz"]
     size = sum(message_tokens(x) for x in base) + message_tokens(extra[0])
     m = manager(ContextPolicy(max_tokens=size))
     assert [x.content for x in m.build(run([]), extra)][1:-1] == [extra[0].content]
@@ -134,6 +142,15 @@ def test_tools_change_resets_reuse_and_unchanged_run_reuses_all():
     r = m.measures.requests
     assert r[1].reused == 0
     assert r[2].reused == r[2].tokens
+
+
+def test_other_tools_reset_reuse():
+    m = manager()
+    m.offer(TOOLS)
+    m.build(run([]))
+    m.offer([{"type": "function", "function": {"name": "b", "parameters": {}}}])
+    m.build(run([]))
+    assert m.measures.requests[1].reused == 0
 
 
 def test_start_resets():
