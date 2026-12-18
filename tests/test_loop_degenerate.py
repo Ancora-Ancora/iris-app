@@ -31,6 +31,10 @@ def proposed_names(run):
     return [[c.name for c in turn.proposed_calls] for turn in run.turns]
 
 
+def ran(run):
+    return [[(r.call_id, r.error) for r in turn.results] for turn in run.turns]
+
+
 def test_same_request_different_proposals_run_each_models_tools():
     first = run_with([calls(SEARCH), answer("done")])
     second = run_with([calls(RECALL), calls(SEARCH), answer("done")])
@@ -38,6 +42,11 @@ def test_same_request_different_proposals_run_each_models_tools():
     assert proposed_names(second) == [["recall"], ["search_web"], []]
     assert first.stop_reason is StopReason.COMPLETED
     assert second.stop_reason is StopReason.COMPLETED
+    for run in (first, second):
+        for turn in run.turns:
+            assert [r.call_id for r in turn.results] == [c.id for c in turn.proposed_calls]
+        assert all(error is None for turn in ran(run) for _, error in turn)
+        assert run.final_message == "done"
 
 
 def assert_stopped_at_four_turns(run):
