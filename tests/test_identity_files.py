@@ -70,3 +70,18 @@ def test_soul_for_tasks_of_several_steps():
         "If a tool keeps failing or a search finds nothing, do not repeat it more than once: "
         "say what you could not do."
     ) in boundaries
+
+
+def test_soul_tells_the_memory_of_this_conversation():
+    boundaries = SOUL.split("## Boundaries", 1)[1].split("## What you cannot do yet", 1)[0]
+    limits = SOUL.split("## What you cannot do yet", 1)[1]
+    assert (
+        "- When a summary or a note about a restart names an archive reference and you need a "
+        "detail it lacks, look it up there with the tool offered, before saying that you do "
+        "not know."
+    ) in " ".join(boundaries.split())
+    assert (
+        "- You have no memory of past conversations. You remember this one; its older parts "
+        "may have moved to an archive, which you can read when the tool is offered."
+    ) in " ".join(limits.split())
+    assert "each request stands alone" not in SOUL
