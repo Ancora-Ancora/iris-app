@@ -16,6 +16,10 @@ ANSWER_BUDGET = "Non ci sta più nulla: scrivi un messaggio più breve o apri un
 ANSWER_CUT_SHORT = "Il modello si è interrotto prima di rispondere."
 ANSWER_NO_TEXT = "Non ho scritto una risposta."
 ANSWER_NO_TEXT_STEPS = "Non ho scritto una risposta: qui sotto trovi cosa ho fatto."
+ANSWER_NOT_AFTER_DENIAL = (
+    "Dopo il messaggio non inviato non sono riuscita a scrivere una risposta: "
+    "qui sotto trovi cosa ho fatto."
+)
 ANSWER_ACCESS = "Non ho accesso al modello. Non ricorderò questa richiesta."
 ANSWER_UNEXPECTED = "Qualcosa è andato storto. Non ricorderò questa richiesta."
 

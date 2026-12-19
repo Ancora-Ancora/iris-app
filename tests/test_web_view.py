@@ -365,18 +365,51 @@ def test_no_text_from_the_model_points_to_the_steps():
     assert one(Model(answer(" \n")))["answer"] == "Non ho scritto una risposta."
 
 
-def test_a_denied_run_whose_answer_the_program_wrote():
-    class Fails(Model):
-        def complete(self, messages, tools=None):
-            if tools is None:
-                raise ProviderError("down")
-            return super().complete(messages, tools)
+AFTER_DENIAL = "Dopo il messaggio non inviato non sono riuscita a scrivere una risposta: qui sotto trovi cosa ho fatto."
 
-    exchange = one(Fails(calls(MESSAGE)))
-    assert exchange["answer"] == "Non ho scritto una risposta: qui sotto trovi cosa ho fatto."
-    assert exchange["stopped"] is None and len(exchange["unsent"]) == 1
-    # and with the model's own words
-    assert one(Model(calls(MESSAGE), answer("Non l'ho inviato.")))["answer"] == "Non l'ho inviato."
+
+@pytest.mark.parametrize(
+    "steps, options",
+    [
+        ([calls(MESSAGE), ProviderError("down")], {}),
+        ([calls(MESSAGE), answer("x")], {"controller": TurnController(max_tokens=15)}),
+        ([calls(NOTE), calls(NOTE, MESSAGE), ProviderError("down")], {}),
+        (
+            [calls(("send_message", {"to": "Marta", "text": "ciao " * 3000})), answer("x")],
+            {"policy": ContextPolicy(max_tokens=2000, max_tool_result_tokens=500)},
+        ),
+    ],
+    ids=["model down", "token limit", "model down after a note", "budget"],
+)
+def test_no_answer_after_a_denial(steps, options):
+    conversation = live(Model(*steps), **options)
+    (exchange,) = shown(conversation, "Scrivi a Marta")
+    assert conversation.state().exchanges[0].run.stop_reason is StopReason.DENIED
+    assert (exchange["stopped"], exchange["answer"]) == ("Fermata prima di finire", AFTER_DENIAL)
+    assert exchange["details"] is None and len(exchange["unsent"]) == 1
+
+
+@pytest.mark.parametrize("reason", ["length", "content_filter", "other"])
+@pytest.mark.parametrize(
+    "text, answer_",
+    [
+        ("Non ho inviato il", "Non ho inviato il"),
+        ("", "Il modello si è interrotto prima di rispondere."),
+        (" \n", "Il modello si è interrotto prima di rispondere."),
+    ],
+)
+def test_an_answer_cut_short_after_a_denial(reason, text, answer_):
+    exchange = one(Model(calls(MESSAGE), LLMResponse(text, [], Usage(1, 1), reason)))
+    assert (exchange["stopped"], exchange["answer"]) == ("Risposta incompleta", answer_)
+
+
+def test_a_complete_answer_after_a_denial():
+    exchange = one(Model(calls(MESSAGE), answer("Non l'ho inviato.")))
+    assert (exchange["stopped"], exchange["answer"]) == (None, "Non l'ho inviato.")
+    blank = one(Model(calls(MESSAGE), answer(" ")))
+    assert (blank["stopped"], blank["answer"]) == (
+        None, "Non ho scritto una risposta: qui sotto trovi cosa ho fatto.",
+    )
 
 
 @pytest.mark.parametrize(

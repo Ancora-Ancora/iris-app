@@ -10,7 +10,7 @@ from typing import Any
 from iris.harness.tool_turn import Outcome
 from iris.live_conversation import ConversationState, Exchange, Fault, Limits
 from iris.schemas.context import BUDGET_EXCEEDED
-from iris.schemas.run import StopReason, Turn
+from iris.schemas.run import AgentRun, StopReason, Turn
 from iris.schemas.text import is_blank, visible_only
 from iris.web import texts
 
@@ -160,6 +160,12 @@ def _model_text(exchange: Exchange) -> str | None:
     return final
 
 
+def _cut_short(run: AgentRun) -> bool:
+    """Whether the last thing the model gave is an incomplete answer."""
+    last = run.turns[-1] if run.turns else None
+    return last is not None and not last.proposed_calls and last.finish_reason != "stop"
+
+
 def _outcome(exchange: Exchange, limits: Limits, has_steps: bool) -> tuple[str | None, str, str | None]:
     """(stopped, answer, details) of an ended exchange."""
     failure, run = exchange.failure, exchange.run
@@ -172,14 +178,15 @@ def _outcome(exchange: Exchange, limits: Limits, has_steps: bool) -> tuple[str |
         unit = _LIMIT_UNITS[run.stop_reason]
         value = {"turns": limits.turns, "seconds": limits.seconds, "tokens": limits.tokens}[unit]
         return texts.STOPPED, texts.limit_answer(unit, value), None
+    if run.stop_reason is StopReason.ERROR and (detail or "").startswith(BUDGET_EXCEEDED):
+        return texts.STOPPED, texts.ANSWER_BUDGET, detail
+    if run.stop_reason in (StopReason.ERROR, StopReason.DENIED) and _cut_short(run):
+        return texts.STOPPED_INCOMPLETE, _text(run.turns[-1].message) or texts.ANSWER_CUT_SHORT, detail
     if run.stop_reason is StopReason.ERROR:
-        if (detail or "").startswith(BUDGET_EXCEEDED):
-            return texts.STOPPED, texts.ANSWER_BUDGET, detail
-        last = run.turns[-1] if run.turns else None
-        if last is not None and not last.proposed_calls and last.finish_reason != "stop":
-            written = last.message if last.message and not is_blank(last.message) else None
-            return texts.STOPPED_INCOMPLETE, written or texts.ANSWER_CUT_SHORT, detail
         return texts.STOPPED, texts.ANSWER_NO_MODEL, detail
+    if run.stop_reason is StopReason.DENIED and run.turns[-1].results:
+        # The denied Turn is the last one: the final request failed, or a limit left no room for it.
+        return texts.STOPPED, texts.ANSWER_NOT_AFTER_DENIAL, detail
     written = _model_text(exchange)
     if written is not None:
         return None, written, None
