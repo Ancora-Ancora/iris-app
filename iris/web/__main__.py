@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import argparse
 import io
+import logging
 import os
 import signal
 import sys
 import threading
-from contextlib import redirect_stderr
+from collections.abc import Iterator
+from contextlib import contextmanager, redirect_stderr
+from dataclasses import replace
 
 from iris.config import ConfigError, context_policy, load_settings
 from iris.effects import print_effects
@@ -19,8 +22,8 @@ from iris.harness.turn_controller import TurnController
 from iris.live_conversation import LiveConversation
 from iris.mock_backend.store import Store
 from iris.run_output import context_log, limits_warning, measures_line, stop_line
-from iris.schemas.context import ContextMeasures
-from iris.schemas.run import AgentRun
+from iris.schemas.context import BUDGET_EXCEEDED, ContextMeasures
+from iris.schemas.run import AgentRun, StopReason
 from iris.web.server import open_socket, parse_port, serve
 
 
@@ -51,6 +54,34 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+_LIMITS = (StopReason.MAX_TURNS, StopReason.MAX_TIME, StopReason.MAX_COST)
+
+
+def _without_provider_text(run: AgentRun) -> AgentRun:
+    """The Run with its stop detail only when that is ours: an error text may repeat the request."""
+    ours = run.stop_reason in _LIMITS or (run.stop_detail or "").startswith(BUDGET_EXCEEDED)
+    return run if ours else replace(run, stop_detail=None)
+
+
+@contextmanager
+def _loop_faults_only() -> Iterator[None]:
+    """Of what the loop logs, let through only the faults.
+
+    Its warning about the final request after a denial holds the text of the provider's error.
+    The other logs of the harness name the type of an error only.
+    """
+
+    def wanted(record: logging.LogRecord) -> bool:
+        return record.levelno >= logging.ERROR
+
+    logger = logging.getLogger("iris.harness.loop")
+    logger.addFilter(wanted)
+    try:
+        yield
+    finally:
+        logger.removeFilter(wanted)
+
+
 class _Report:
     """What standard error gets about the Runs, each in its thread, and then about the end.
 
@@ -64,7 +95,8 @@ class _Report:
     def run_ended(self, run: AgentRun, measures: ContextMeasures) -> None:
         with self._lock:
             if not self._ended:  # else its thread was late: the effects are the last thing said
-                print(f"{stop_line(run)}\n{measures_line(measures)}\n", end="", file=sys.stderr)
+                stop = stop_line(_without_provider_text(run))
+                print(f"{stop}\n{measures_line(measures)}\n", end="", file=sys.stderr)
 
     def end(self, before: dict, after: dict) -> None:
         with self._lock:
@@ -125,7 +157,7 @@ def _run(args: argparse.Namespace) -> int:
         store = Store().snapshot()
         report.end(store, store)
         return 0
-    with context_log(args.verbose):
+    with context_log(args.verbose), _loop_faults_only():
         try:
             try:
                 if args.verbose:

@@ -18,6 +18,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import iris.web.__main__ as command
+from iris import live_conversation
 from iris.config import PROJECT_ROOT, ConfigError
 from iris.harness.scripted import ScriptedProvider, answer, calls
 from iris.harness.turn_controller import TurnController
@@ -277,11 +278,16 @@ CHILD = textwrap.dedent(
     import runpy, signal, sys, threading
     import iris.harness.gateway as gateway
     import iris.web.server as server
-    from iris.harness.gateway import LLMProvider
+    from iris.harness.gateway import LLMProvider, ProviderError
     from iris.harness.scripted import answer, calls
 
     class Model(LLMProvider):
         def complete(self, messages, tools=None):
+            fails = [m for m in messages if "DOWN" in m["content"]]
+            if fails and (tools is None or "AT ONCE" in messages[-1]["content"]):
+                raise ProviderError("MARKER " + messages[-1]["content"])
+            if "MESSAGE" in messages[-1]["content"]:
+                return calls(("send_message", {"to": "Marta", "text": "Hello"}))
             if messages[-1]["role"] == "tool":
                 return answer("ANSWER")
             if "WAIT" in messages[-1]["content"]:
@@ -386,6 +392,70 @@ def test_verbose(tmp_path):
     assert "[call 1/1: save_note done]\n" in err
     assert "stop: completed\n[context: 2 requests, " in err
     assert "REQUEST" not in err and "ANSWER" not in err
+
+
+@pytest.mark.parametrize("options", [[], ["--verbose"]])
+@pytest.mark.parametrize(
+    "requests, stop",
+    [
+        (["DOWN AT ONCE"], "error"),
+        (["DOWN, MESSAGE"], "denied"),
+        (["DOWN" + " blah" * 300] * 8, "completed"),  # no summary can be had
+    ],
+    ids=["request", "final request after a denial", "summary"],
+)
+def test_error_text_of_the_provider_is_never_printed(tmp_path, options, requests, stop):
+    with Child(tmp_path, "--budget", "6000", *options, IRIS_MAX_TOOL_RESULT_TOKENS="1000") as child:
+        child.line()
+        for text in requests:
+            ask(child.client, text)
+            state = state_at_rest(child.client)
+        if options:
+            wait_until(lambda: child.err().count("compactions,") == len(requests), child.err)
+        child.interrupt()
+        assert child.wait() == 0
+        err = child.err()
+    assert "MARKER" not in err and "DOWN" not in err
+    assert [line for line in err.splitlines() if line.startswith("stop:")] == (
+        [f"stop: {stop}"] * len(requests) if options else []
+    )
+    if len(requests) > 1:
+        assert "[the conversation was not summarised: the model call failed (ProviderError)]\n" in err
+    elif not options:
+        assert err == "\n[no effects]\n"
+    if stop == "error":
+        assert state["exchanges"][0]["details"].startswith("MARKER")  # only the page tells it
+
+
+def test_verbose_tells_the_limits_and_the_budget(started, capsys):
+    def visit(client):
+        ask(client)
+        state_at_rest(client)
+
+    def stop(*args):
+        started(calls(NOTE), answer("x"), args=["--verbose", *args], visit=visit)
+        return [line for line in capsys.readouterr().err.splitlines() if line.startswith("stop:")]
+
+    assert stop("--max-turns", "1") == ["stop: max_turns (limit of 1 turns)"]
+    [line] = stop("--budget", "100")
+    assert re.fullmatch(r"stop: error \(context budget of 100 tokens exceeded: .*\)", line)
+
+
+def test_fault_met_by_the_loop_stays_visible(started, monkeypatch, caplog):
+    def broken(store, turn):
+        raise KeyError("x")
+
+    monkeypatch.setattr(live_conversation, "_unsent", broken)
+
+    def visit(client):
+        ask(client)
+        state_at_rest(client)
+
+    logger = logging.getLogger("iris.harness.loop")
+    before = list(logger.filters)
+    started(calls(NOTE), answer("Saved."), visit=visit)
+    assert "on_turn callback failed" in caplog.messages
+    assert logger.filters == before
 
 
 @pytest.mark.parametrize("times", [1, 2, 50])
