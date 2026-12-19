@@ -212,7 +212,7 @@ Context, the actions on one mock store and the originals in one Archive, until t
 
 ```bash
 .venv/bin/python -m iris.chat
-.venv/bin/python -m iris.chat --budget 2400 --verbose    # a small Context budget, to see compactions
+.venv/bin/python -m iris.chat --budget 4000 --verbose    # a small Context budget, to see compactions
 printf 'Cerca notizie su Python\nRiassumile\n' | .venv/bin/python -m iris.chat
 ```
 

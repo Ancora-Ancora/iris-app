@@ -43,9 +43,9 @@ Test: `tests/live/test_live_long_context.py::test_long_conversation_with_a_tight
 .venv/bin/python -m pytest -m live tests/live/test_live_long_context.py -s
 ```
 
-- A real model holds the 30 exchanges of `iris/harness/sample.py`, each a Run kept in one Conversation, with the budget of the "on" entry of `SAMPLE_POLICIES` (2400 tokens). Every Run must stop `completed`; the summary requests go to the same model.
+- A real model holds the 30 exchanges of `iris/harness/sample.py`, each a Run kept in one Conversation, with the "on" entry of `SAMPLE_POLICIES` at a budget of 4000 tokens (the demo's 2400 is too tight with the real identity: `SOUL.md` and the Tool declarations take about 1,490 estimated tokens, so the chat would compact about 20 times in 30 exchanges or restart in a loop). Every Run must stop `completed`; the summary requests go to the same model.
 - Asserted: at least one compaction, every request (summary requests included) within the budget, and the marked instruction of the first exchange in the last request.
-- Printed, not asserted (a real model may lose some): peak, total, compactions, the summaries, the facts kept out of the three (locker code, date, name), and the cached tokens the provider reports (`not reported` when it does not).
+- Printed, not asserted (a real model may lose some), also when an exchange fails or raises, so that a failed run is recorded: peak, total, compactions, the summaries, the facts kept out of the three (locker code, date, name), and the cached tokens the provider reports (`not reported` when it does not).
 
 Record each Provider's run as a row in the table above (Change `04-context-b`), with peak, total, facts kept and cached tokens in Notes. Failures are recorded too; a failed run is never retried until it passes.
 

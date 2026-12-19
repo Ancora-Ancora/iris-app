@@ -64,7 +64,9 @@ The point where the fact is lost belongs to the simulated summary, not to a real
 the sentences marked as facts, newest first, up to a fixed length, so what is cut depends only on
 when a configuration compacts, and is the same at every run. A real model summarises differently:
 a Live run, kept apart from the tests (see `docs/live-runs.md`), holds the same Conversation with a
-real model and the tight budget of "on". In every case the lost fact is not
+real model and the "on" policy at a budget of 4000 tokens, since the real identity and the Tool
+declarations alone take about 1,490 estimated tokens; the table above stays at 2400. The measures are
+printed also when an exchange fails. In every case the lost fact is not
 gone: it is in the Archive at the reference named above, and the model can read it back.
 
 `python -m iris.demo_contesto ripartenza` shows a Restart: a scripted Run saves a note and reads

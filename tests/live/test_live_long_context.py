@@ -4,6 +4,7 @@ Run with `python -m pytest -m live tests/live/test_live_long_context.py -s`. Wri
 not run on a host without credentials: outcomes go to docs/live-runs.md.
 """
 
+import dataclasses
 import os
 from pathlib import Path
 
@@ -28,7 +29,9 @@ from tests.live.credentials import PROVIDERS, has_credentials
 
 pytestmark = pytest.mark.live
 
-POLICY = dict(SAMPLE_POLICIES)["on"]  # the tight budget
+# The demo's 2400 is too tight with the real identity (SOUL.md and the Tool declarations take about
+# 1,490 estimated tokens): it would compact about 20 times or restart in a loop.
+POLICY = dataclasses.replace(dict(SAMPLE_POLICIES)["on"], max_tokens=4000)
 BUDGET = POLICY.max_tokens
 
 
@@ -82,20 +85,22 @@ def test_long_conversation_with_a_tight_budget(provider):
     loop = AgentLoop(llm, registry, ApprovalGate(registry, deny_all), context)
 
     final = ""
-    for number, exchange in enumerate(EXCHANGES, start=1):
-        run = loop.run(exchange.request)
-        context.keep(run, protected=exchange.protected)
-        assert run.stop_reason is StopReason.COMPLETED, f"exchange {number}: {run.stop_detail}"
-        final = run.final_message or ""
-
-    measures = context.measures
-    kept = [fact for fact in FACTS if fact in final]
-    print(f"\n{provider}: peak {measures.peak}, total {measures.total} (budget {BUDGET})")
-    print(f"compactions {measures.compactions}, restarts {measures.restarts}")
-    for number, text in enumerate(summaries, start=1):
-        print(f"summary {number}: {text}")
-    print(f"facts kept: {len(kept)} of {len(FACTS)} {kept}")
-    print(f"cached tokens: {cached.text()}")
+    try:
+        for number, exchange in enumerate(EXCHANGES, start=1):
+            run = loop.run(exchange.request)
+            context.keep(run, protected=exchange.protected)
+            assert run.stop_reason is StopReason.COMPLETED, f"exchange {number}: {run.stop_detail}"
+            final = run.final_message or ""
+    finally:
+        # Printed also when an exchange fails or raises: a failed live run is recorded.
+        measures = context.measures
+        kept = [fact for fact in FACTS if fact in final]
+        print(f"\n{provider}: peak {measures.peak}, total {measures.total} (budget {BUDGET})")
+        print(f"compactions {measures.compactions}, restarts {measures.restarts}")
+        for number, text in enumerate(summaries, start=1):
+            print(f"summary {number}: {text}")
+        print(f"facts kept: {len(kept)} of {len(FACTS)} {kept}")
+        print(f"cached tokens: {cached.text()}")
 
     assert measures.compactions >= 1
     assert all(m.tokens <= BUDGET for m in measures.requests)
