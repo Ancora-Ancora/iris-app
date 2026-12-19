@@ -197,7 +197,8 @@ def test_extreme_outcomes_of_every_tool_never_break_the_page(time_zone, zone):
         [("send_message", {"to": "Marta", "text": long})],
     ]
     provider = Model(*(calls(*turn) for turn in turns), answer(long))
-    conversation = live(provider, policy=ContextPolicy(max_tokens=10**6, max_tool_result_tokens=500))
+    policy = ContextPolicy(max_tokens=10**8, max_tool_result_tokens=500)  # nothing is summarised
+    conversation = live(provider, policy=policy)
     (exchange,) = shown(conversation, "Fai tutto")
     assert exchange["ended"] and len(exchange["steps"]) == sum(map(len, turns))
     done = {s.tool for s in read_steps(conversation.state().exchanges[0]) if s.status == "done"}
