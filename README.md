@@ -239,6 +239,20 @@ printf 'Cerca notizie su Python\nRiassumile\n' | .venv/bin/python -m iris.chat
 - A character that the encoding of standard output cannot hold is printed as `?`. When standard
   output is closed (e.g. `| head -1`) the chat ends as at the end of the input.
 
+Demo of the page: the same page with a simulated model, so it needs no key and no network.
+
+```bash
+.venv/bin/python -m iris.demo_pagina           # then open http://localhost:8700
+.venv/bin/python -m iris.demo_pagina --port 8800
+```
+
+- On standard error it says that the model is simulated and lists the requests to try: a search and
+  a note, a reminder first refused and then set, a message denied, searches until the limit, a model
+  that does not answer, a long story. Any other text gets an answer that says it is simulated. Each
+  step takes a second, so that it can be followed.
+- The Context budget is small: within ten requests (the six above, then the story again) the older
+  messages are summarised and the page says so. Ctrl-C ends it with exit 0.
+
 Page (`web-conversation`): the same conversation in a page of your browser, in Italian. It needs a
 provider and its key, as the chat does.
 

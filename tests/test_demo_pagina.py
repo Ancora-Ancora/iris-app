@@ -1,0 +1,178 @@
+"""The demo of the page: a simulated model, the real identity, no key and no network."""
+
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+import iris.demo_pagina as demo
+from iris.config import PROJECT_ROOT
+from iris.harness.compaction import SUMMARY_INSTRUCTIONS
+from iris.harness.gateway import ProviderError
+from iris.web.server import create_app
+
+HERE = "http://localhost:8700"
+RECIPE, REMINDER, MESSAGE, ENDLESS, FAILURE, STORY = demo.REQUESTS
+
+
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+@pytest.fixture
+def client():
+    live = demo.demo_live(pause=0, spawn=lambda job: job())
+    return TestClient(create_app(live, 8700), base_url=HERE, headers={"origin": HERE})
+
+
+def send(client, text: str) -> dict:
+    state = client.get("/api/conversation").json()
+    body = {"conversation": state["id"], "text": text, "keep": False}
+    response = client.post("/api/requests", json=body)
+    assert response.status_code == 200
+    return response.json()["exchanges"][-1]
+
+
+def test_a_search_a_note_and_an_answer(client):
+    exchange = send(client, RECIPE)
+    assert [step["status"] for step in exchange["steps"]] == ["done", "done"]
+    assert [step["text"] for step in exchange["steps"]][1] == "Ha salvato una nota"
+    assert "nota" in exchange["answer"]
+    assert [note["title"] for note in client.get("/api/conversation").json()["column"]["notes"]]
+
+
+def test_a_reminder_refused_and_then_set(client):
+    exchange = send(client, REMINDER)
+    assert [step["status"] for step in exchange["steps"]] == ["failed", "done"]
+    assert exchange["steps"][0]["detail"] == "due_at: the timezone offset is missing"
+    assert "domani alle 9" in exchange["answer"]
+
+
+def test_a_message_denied_and_said_not_sent(client):
+    exchange = send(client, MESSAGE)
+    assert [step["status"] for step in exchange["steps"]] == ["denied"]
+    assert "Non ho inviato" in exchange["answer"]
+    assert len(client.get("/api/conversation").json()["column"]["missed"]) == 1
+
+
+def test_searches_until_the_limit(client):
+    exchange = send(client, ENDLESS)
+    assert len(exchange["steps"]) == 4
+    assert exchange["stopped"] and "limite di 4 turni" in exchange["answer"]
+
+
+def test_a_model_that_does_not_answer(client):
+    exchange = send(client, FAILURE)
+    assert exchange["steps"] == []
+    assert exchange["details"] == "Il modello simulato non risponde."
+
+
+def test_a_long_story(client):
+    answer = send(client, STORY)["answer"]
+    assert len(answer.split("\n\n")) >= 3
+
+
+@pytest.mark.parametrize("text", ["Ciao", "x" * 300])
+def test_anything_else_says_it_is_simulated(client, text):
+    answer = send(client, text)["answer"]
+    assert "simulato" in answer and all(request in answer for request in demo.REQUESTS)
+
+
+def test_the_answer_depends_only_on_the_messages():
+    provider = demo.DemoProvider(pause=0)
+    messages = [{"role": "system", "content": "x"}, {"role": "user", "content": RECIPE}]
+    assert provider.complete(messages, [{}]) == provider.complete(messages, [{}])
+
+
+def test_a_summary_request_gets_a_short_summary():
+    provider = demo.DemoProvider(pause=0)
+    messages = [
+        {"role": "system", "content": SUMMARY_INSTRUCTIONS},
+        {"role": "user", "content": RECIPE},
+    ]
+    response = provider.complete(messages)
+    assert response.finish_reason == "stop" and not response.tool_calls
+    assert 0 < len(response.content) < 200
+
+
+def test_the_model_that_does_not_answer_raises():
+    messages = [{"role": "system", "content": "x"}, {"role": "user", "content": FAILURE}]
+    with pytest.raises(ProviderError):
+        demo.DemoProvider(pause=0).complete(messages, [{}])
+
+
+def test_pause_is_kept_between_steps(monkeypatch):
+    slept = []
+    monkeypatch.setattr(demo.time, "sleep", slept.append)
+    messages = [{"role": "system", "content": "x"}, {"role": "user", "content": "Ciao"}]
+    demo.DemoProvider(pause=0.5).complete(messages, [{}])
+    assert slept == [0.5]
+
+
+def test_ten_requests_compact_the_context_without_a_budget_error(client):
+    texts = [*demo.REQUESTS, *[STORY] * 4]
+    exchanges = [send(client, text) for text in texts]
+    state = client.get("/api/conversation").json()
+    assert len(exchanges) == 10
+    assert any(e["notice"] for e in state["exchanges"])  # the summary of the older messages
+    assert all(e["details"] is None for e in state["exchanges"] if e["request"] != FAILURE)
+    assert all(e["answer"] for e in exchanges)
+
+
+def test_main_says_the_model_is_simulated(monkeypatch, capsys):
+    served = []
+    monkeypatch.setattr(demo, "serve", lambda live, listener, port: (served.append(port), listener.close()))
+    port = free_port()
+    before = signal.getsignal(signal.SIGINT)
+    assert demo.main(["--port", str(port)]) == 0
+    err = capsys.readouterr().err
+    assert served == [port]
+    assert "simulated" in err and all(request in err for request in demo.REQUESTS)
+    assert signal.getsignal(signal.SIGINT) is before
+
+
+def test_main_needs_no_environment(monkeypatch, capsys):
+    for name in ("IRIS_PROVIDER", "IRIS_MODEL", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(demo, "serve", lambda live, listener, port: listener.close())
+    assert demo.main(["--port", str(free_port())]) == 0
+
+
+def test_a_port_that_is_not_valid(capsys):
+    assert demo.main(["--port", "80"]) == 1
+    assert capsys.readouterr().err == "iris: --port must be a whole number from 1024 to 65535\n"
+
+
+def test_a_busy_port(capsys):
+    with socket.socket() as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        assert demo.main(["--port", str(busy.getsockname()[1])]) == 1
+    assert "is not available" in capsys.readouterr().err
+
+
+def test_as_a_command_it_serves_and_ends_on_ctrl_c():
+    port = free_port()
+    process = subprocess.Popen(
+        [sys.executable, "-m", "iris.demo_pagina", "--port", str(port)],
+        cwd=PROJECT_ROOT,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert process.stdout.readline() == f"http://localhost:{port}\n"
+        process.send_signal(signal.SIGINT)
+        process.send_signal(signal.SIGINT)
+        assert process.wait(timeout=10) == 0
+        assert "simulated" in process.stderr.read()
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()

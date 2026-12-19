@@ -1,0 +1,194 @@
+"""Demo of the page: a simulated model, no key, no network.
+
+    python -m iris.demo_pagina               # then open http://localhost:8700
+    python -m iris.demo_pagina --port 8800
+
+The model is simulated: its answer depends only on the messages it is sent. The requests to try
+are in `REQUESTS`; any other text gets an answer that says so. The Context budget is small, so
+that a summary of the Conversation is written within about ten requests.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import signal
+import sys
+import time
+from datetime import datetime, timedelta
+from typing import Any
+
+from iris.config import PROJECT_ROOT, ConfigError
+from iris.harness.compaction import PENDING_INSTRUCTIONS, SUMMARY_INSTRUCTIONS
+from iris.harness.gateway import LLMProvider, ProviderError
+from iris.harness.problems import one_line
+from iris.harness.prompt_loader import load_system_prompt
+from iris.harness.turn_controller import TurnController
+from iris.live_conversation import LiveConversation
+from iris.schemas.context import ContextPolicy
+from iris.schemas.llm import LLMResponse, ToolCall, Usage
+from iris.web.server import open_socket, parse_port, serve
+
+REQUESTS: tuple[str, ...] = (
+    "Cerca una ricetta e salvala in una nota",
+    "Ricordami di chiamare il dentista",
+    "Scrivi a Marta che arrivo alle 8",
+    "Continua a cercare finché non ti fermi",
+    "Fai finta che il modello non risponda",
+    "Raccontami una storia lunga",
+)
+_RECIPE, _REMINDER, _MESSAGE, _ENDLESS, _FAILURE, _STORY = REQUESTS
+_MAX_TURNS = 4
+_DATE_LINE = re.compile(r"\ACurrent date and time: [^\n]*\n\n")  # what the Context puts before the request
+_BUDGET = 3500  # tokens of one request: the steps and stories of ten requests pass 80% of it
+_SUMMARY = "Riassunto simulato: la persona ha chiesto ricette, promemoria, messaggi e storie."
+_STORY_TEXT = "\n\n".join(
+    f"Capitolo {number}. C'era una volta un assistente che teneva un taccuino sulla scrivania "
+    "e vi scriveva ogni cosa che gli era stata chiesta, con pazienza e senza fretta. "
+    "Ogni mattina apriva la finestra, guardava il cortile e rileggeva le note del giorno prima."
+    for number in range(1, 6)
+)
+_DEFAULT_TEXT = (
+    "Sono un modello simulato: rispondo solo a poche richieste. Prova a chiedermi: "
+    + "; ".join(f"«{request}»" for request in REQUESTS)
+    + "."
+)
+
+
+def _tool(name: str, arguments: dict, number: int) -> LLMResponse:
+    call = ToolCall(f"call-{number}", name, json.dumps(arguments, ensure_ascii=False))
+    return LLMResponse("", [call], Usage(100, 20), "tool_calls")
+
+
+def _text(text: str) -> LLMResponse:
+    return LLMResponse(text, [], Usage(100, 20), "stop")
+
+
+def _tomorrow_at_nine() -> datetime:
+    return (datetime.now().astimezone() + timedelta(days=1)).replace(
+        hour=9, minute=0, second=0, microsecond=0
+    )
+
+
+class DemoProvider(LLMProvider):
+    """A model with no state: the answer follows from the last request and the outcomes after it."""
+
+    def __init__(self, pause: float = 1.0) -> None:
+        self._pause = pause
+
+    def complete(
+        self, messages: list[dict[str, Any]], tools: list[dict] | None = None
+    ) -> LLMResponse:
+        if not tools and _is_summary_request(messages):
+            return _text(_SUMMARY)
+        time.sleep(self._pause)  # so that the steps can be followed on the page
+        last = max((i for i, m in enumerate(messages) if m["role"] == "user"), default=-1)
+        request = _DATE_LINE.sub("", str(messages[last]["content"]), count=1).strip() if last >= 0 else ""
+        outcomes = [str(m["content"]) for m in messages[last + 1 :] if m["role"] == "tool"]
+        return _answer(request, outcomes)
+
+
+def _is_summary_request(messages: list[dict[str, Any]]) -> bool:
+    first = str(messages[0]["content"]) if messages and messages[0]["role"] == "system" else ""
+    return first in (SUMMARY_INSTRUCTIONS, PENDING_INSTRUCTIONS)
+
+
+def _answer(request: str, outcomes: list[str]) -> LLMResponse:
+    step = len(outcomes)
+    if request == _RECIPE:
+        if step == 0:
+            return _tool("search_web", {"query": "ricetta risotto"}, 1)
+        if step == 1:
+            note = {"content": "Ricetta: risotto ai funghi (dalla ricerca simulata)", "tags": ["ricette"]}
+            return _tool("save_note", note, 2)
+        return _text("Ho cercato una ricetta e l'ho salvata in una nota.")
+    if request == _REMINDER:
+        if step == 0:  # the date has no offset: the Tool refuses it
+            due = _tomorrow_at_nine().replace(tzinfo=None).isoformat()
+            return _tool("set_reminder", {"text": "Chiamare il dentista", "due_at": due}, 1)
+        if step == 1:
+            due = _tomorrow_at_nine().isoformat()
+            return _tool("set_reminder", {"text": "Chiamare il dentista", "due_at": due}, 2)
+        return _text("Ho impostato il promemoria per domani alle 9.")
+    if request == _MESSAGE:
+        if step == 0:
+            message = {"to": "Marta Rossi", "text": "Arrivo alle 8."}
+            return _tool("send_message", message, 1)
+        return _text("Non ho inviato il messaggio a Marta: non è stato approvato.")
+    if request == _ENDLESS:
+        return _tool("search_web", {"query": f"ricetta numero {step + 1}"}, step + 1)
+    if request == _FAILURE:
+        raise ProviderError("Il modello simulato non risponde.")
+    if request == _STORY:
+        return _text(_STORY_TEXT)
+    return _text(_DEFAULT_TEXT)
+
+
+def demo_live(pause: float = 1.0, **options: Any) -> LiveConversation:
+    """The Conversation of the demo: the simulated model, the real identity, a small budget."""
+    return LiveConversation(
+        DemoProvider(pause),
+        load_system_prompt(str(PROJECT_ROOT / "SOUL.md")),
+        policy=ContextPolicy(max_tokens=_BUDGET),
+        controller=TurnController(max_turns=_MAX_TURNS),
+        **options,
+    )
+
+
+def _ignore_interruptions() -> None:
+    """From here on Ctrl-C does not cut the end short; `serve` took the handler over."""
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+
+def _discard_output() -> None:
+    """Send what standard output still holds nowhere, so that the flush at exit does not fail."""
+    nowhere = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(nowhere, sys.stdout.fileno())
+    os.close(nowhere)
+
+
+def _run(argv: list[str] | None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="iris.demo_pagina",
+        description="The page of IRIS with a simulated model: no key, no network.",
+    )
+    parser.add_argument("--port", help="port of the page, from 1024 to 65535 (default 8700)")
+    args = parser.parse_args(argv)
+    try:
+        port = parse_port(args.port)
+        listener = open_socket(port)
+    except ConfigError as error:
+        print(f"iris: {one_line(str(error))}", file=sys.stderr)
+        return 1
+    live = demo_live()
+    try:
+        try:
+            print("The model is simulated: no key and no network. Requests to try:", file=sys.stderr)
+            for request in REQUESTS:
+                print(f"  {request}", file=sys.stderr)
+            serve(live, listener, port)
+        finally:
+            _ignore_interruptions()
+    except KeyboardInterrupt:
+        pass
+    except BrokenPipeError:  # nobody can read the address, e.g. `| true`
+        _discard_output()
+    finally:
+        live.close()
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    handler = signal.getsignal(signal.SIGINT)
+    try:
+        return _run(argv)
+    finally:
+        if signal.getsignal(signal.SIGINT) is not handler:
+            signal.signal(signal.SIGINT, handler)
+
+
+if __name__ == "__main__":
+    # Not `main`: the process is about to end, and an interruption would print a stack trace.
+    sys.exit(_run(None))
