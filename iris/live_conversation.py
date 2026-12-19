@@ -294,13 +294,15 @@ class LiveConversation:
 
     def _add_turn(self, conversation: _Conversation, turn: Turn) -> None:
         exchange = conversation.state.exchanges[-1]  # only the thread of its Run changes it
-        self._update(
+        shown = self._update(
             conversation,
             working=True,
             turns=(*exchange.turns, turn),
             unsent=(*exchange.unsent, *_unsent(conversation.store, turn)),
             **self._reduced(conversation),
         )
+        if not shown:  # here, before the loop builds another Context and the manager warns of it
+            raise _Abandoned
 
     def _fail(self, conversation: _Conversation, error: BaseException) -> None:
         """End the exchange without a Run: the Context will never hold its request."""

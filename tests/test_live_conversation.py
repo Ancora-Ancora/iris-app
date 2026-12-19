@@ -625,3 +625,25 @@ def test_a_run_abandoned_at_its_very_end_changes_nothing_more(monkeypatch, caplo
     live = opened(Model(), on_run=lambda run, measures: kept.append(run))
     live.ask(live.state().id, "Hello")
     assert states == [live.state()] and kept == [] and caplog.records == []
+
+
+@pytest.mark.parametrize("abandon", [restart, close])
+def test_a_run_abandoned_during_a_tool_builds_no_other_context(monkeypatch, caplog, abandon):
+    """The next one would be too large even to be summarised, and the manager would warn of it."""
+    abandoned = []
+
+    class AbandoningStore(Store):
+        def add_note(self, content, tags):
+            if not abandoned:
+                abandoned.append(live.state().id)
+                abandon(live)
+            return super().add_note(content, tags)
+
+    monkeypatch.setattr(live_conversation, "Store", AbandoningStore)
+    long = ("save_note", {"content": "blah " * 900})
+    provider = Model(calls(long, long, long), answer("Saved."))
+    policy = ContextPolicy(max_tokens=1500, keep_recent=0)
+    live = opened(provider, policy=policy)
+    live.ask(live.state().id, "Save them")
+    assert abandoned and len(provider.requests) == 1
+    assert caplog.records == []
