@@ -6,8 +6,18 @@ browser can send requests here too, and they are refused.
 
 from __future__ import annotations
 
+import logging
+import os
+import re
+import signal
+import socket
+import threading
+import traceback
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
+import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -17,9 +27,15 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from starlette.websockets import WebSocketClose
 
+from iris.config import ConfigError
 from iris.live_conversation import Busy, Closed, LiveConversation
 from iris.web.view import page
 
+_ADDRESS = "127.0.0.1"  # never another: only this computer may reach the page
+_DEFAULT_PORT = 8700
+_LOWEST_PORT, _HIGHEST_PORT = 1024, 65535
+_PORT = re.compile(r"[0-9]{1,5}")
+_SECONDS_TO_END = 2  # for the answers in progress, once interrupted
 _STATIC = Path(__file__).parent / "static"
 _SECURITY_HEADERS = {
     "Content-Security-Policy": (
@@ -140,3 +156,74 @@ def create_app(live: LiveConversation, port: int) -> FastAPI:
         return state()
 
     return app
+
+
+def parse_port(value: str | None) -> int:
+    """The port an option asks for, or the default one without the option."""
+    if value is None:
+        return _DEFAULT_PORT
+    if not _PORT.fullmatch(value) or not _LOWEST_PORT <= int(value) <= _HIGHEST_PORT:
+        raise ConfigError(f"--port must be a whole number from {_LOWEST_PORT} to {_HIGHEST_PORT}")
+    return int(value)
+
+
+def open_socket(port: int) -> socket.socket:
+    """A socket that already listens, so that a busy port is known before anything is served."""
+    try:
+        return socket.create_server((_ADDRESS, port))
+    except OSError as error:
+        reason = os.strerror(error.errno) if error.errno else str(error)
+        raise ConfigError(f"port {port} is not available: {reason}") from None
+
+
+@contextmanager
+def _faults_only(server: uvicorn.Server) -> Iterator[None]:
+    """Of what uvicorn logs, let through only the faults met while it serves.
+
+    Its warnings are about what others send, e.g. an upgrade to WebSocket, and the requests cut at
+    the end are no fault. The text of an error is left out: it may repeat a request or an answer.
+    """
+
+    def wanted(record: logging.LogRecord) -> bool:
+        if record.levelno < logging.ERROR or server.should_exit:
+            return False
+        if record.exc_info and (error := record.exc_info[1]):
+            frames = "".join(traceback.format_tb(error.__traceback__))
+            record.exc_text = f"{frames}{type(error).__name__}"  # used in place of `exc_info`
+        return True
+
+    logger = logging.getLogger("uvicorn.error")
+    logger.addFilter(wanted)
+    try:
+        yield
+    finally:
+        logger.removeFilter(wanted)
+
+
+def serve(live: LiveConversation, listener: socket.socket, port: int) -> None:
+    """Print the address of the page and serve it on `listener` until interrupted.
+
+    From the main thread it takes over SIGINT, and does not give it back: an interruption ends the
+    server, and any other, also after the return, does nothing, so that the caller can end in
+    peace. Restoring the handler is up to the caller.
+    """
+    server = uvicorn.Server(
+        uvicorn.Config(
+            create_app(live, port),
+            access_log=False,
+            log_config=None,
+            lifespan="off",
+            timeout_graceful_shutdown=_SECONDS_TO_END,
+        )
+    )
+
+    def end(signum: int, frame: object) -> None:
+        # uvicorn has a handler of its own while it serves; this one covers the moments before
+        # and after, and receives the interruptions that uvicorn raises again when it ends.
+        server.should_exit = True
+
+    with listener, _faults_only(server):
+        if threading.current_thread() is threading.main_thread():  # no other thread may set it
+            signal.signal(signal.SIGINT, end)
+        print(f"http://localhost:{port}", flush=True)
+        server.run(sockets=[listener])

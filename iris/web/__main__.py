@@ -1,0 +1,149 @@
+"""Entry point: the page of one Conversation, served to this computer until Ctrl-C."""
+
+from __future__ import annotations
+
+import argparse
+import io
+import signal
+import sys
+import threading
+from contextlib import redirect_stderr
+
+from iris.config import ConfigError, context_policy, load_settings
+from iris.effects import print_effects
+from iris.harness.gateway import ProviderError, create_provider
+from iris.harness.problems import one_line
+from iris.harness.prompt_loader import load_system_prompt
+from iris.harness.turn_controller import TurnController
+from iris.live_conversation import LiveConversation
+from iris.run_output import context_log, limits_warning, measures_line, stop_line
+from iris.schemas.context import ContextMeasures
+from iris.schemas.run import AgentRun
+from iris.web.server import open_socket, parse_port, serve
+
+
+def _parse_args(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="iris.web",
+        description="Talk with IRIS in a page of this computer (actions are simulated, nothing is kept).",
+        epilog="Messages are never sent: the page cannot ask for an approval yet. Ctrl-C ends.",
+    )
+    parser.add_argument("--port", help="port of the page, from 1024 to 65535 (default 8700)")
+    parser.add_argument("--model", help="model name (overrides IRIS_MODEL)")
+    parser.add_argument("--identity", help="identity file (overrides IRIS_IDENTITY)")
+    parser.add_argument(
+        "--verbose",
+        action="store_true",
+        help="print provider, model, identity, each call and the measures of the context to stderr",
+    )
+    parser.add_argument("--max-turns", help="most Turns of each Run (overrides IRIS_MAX_TURNS)")
+    parser.add_argument(
+        "--max-seconds", help="most seconds of each Run (overrides IRIS_MAX_SECONDS)"
+    )
+    parser.add_argument(
+        "--max-tokens", help="most tokens of each Run (overrides IRIS_MAX_TOKENS)"
+    )
+    parser.add_argument(
+        "--budget", help="most tokens of one request (overrides IRIS_CONTEXT_MAX_TOKENS)"
+    )
+    return parser.parse_args(argv)
+
+
+class _Report:
+    """What standard error gets about the Runs, each in its thread, and then about the end.
+
+    Each record goes out in one write, so that the lines of other threads cannot come inside it.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._ended = False
+
+    def run_ended(self, run: AgentRun, measures: ContextMeasures) -> None:
+        with self._lock:
+            if not self._ended:  # else its thread was late: the effects are the last thing said
+                print(f"{stop_line(run)}\n{measures_line(measures)}\n", end="", file=sys.stderr)
+
+    def end(self, before: dict, after: dict) -> None:
+        with self._lock:
+            self._ended = True
+            text = io.StringIO()
+            with redirect_stderr(text):
+                print_effects(before, after)
+            # The first line break is for the terminal, which leaves the cursor after `^C`.
+            print(f"\n{text.getvalue()}", end="", file=sys.stderr)
+
+
+def _ignore_interruptions() -> None:
+    """From here on Ctrl-C does not cut the end short; `main` restores the handler."""
+    if threading.current_thread() is threading.main_thread():  # no other thread may set it
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+
+def _run(args: argparse.Namespace) -> int:
+    report = _Report()
+    try:
+        settings = load_settings(
+            {
+                "model": args.model,
+                "identity": args.identity,
+                "max_turns": args.max_turns,
+                "max_seconds": args.max_seconds,
+                "max_tokens": args.max_tokens,
+                "context_max_tokens": args.budget,
+            }
+        )
+        provider = create_provider(settings)
+        identity = load_system_prompt(str(settings.identity_path))
+        port = parse_port(args.port)
+        live = LiveConversation(
+            provider,
+            identity,
+            policy=context_policy(settings),
+            controller=TurnController(
+                settings.max_turns, settings.max_seconds, settings.max_tokens
+            ),
+            on_run=report.run_ended if args.verbose else None,
+        )
+        listener = open_socket(port)
+    except (ConfigError, FileNotFoundError, ValueError, ProviderError) as error:
+        print(f"iris: {one_line(str(error))}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:  # no Conversation was open: there is nothing to tell
+        return 0
+    with context_log(args.verbose):
+        try:
+            try:
+                if args.verbose:
+                    print(
+                        f"[provider={settings.provider} model={settings.model} "
+                        f"identity={settings.identity_label}]",
+                        file=sys.stderr,
+                    )
+                warning = limits_warning(settings)
+                if warning:
+                    print(warning, file=sys.stderr)
+                serve(live, listener, port)
+            finally:
+                _ignore_interruptions()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            report.end(*live.close())
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parse_args(argv)
+    handler = signal.getsignal(signal.SIGINT)
+    try:
+        return _run(args)
+    finally:
+        if signal.getsignal(signal.SIGINT) is not handler:
+            signal.signal(signal.SIGINT, handler)
+
+
+if __name__ == "__main__":
+    code = main()
+    _ignore_interruptions()  # the interpreter takes a moment to end, and would print a stack trace
+    sys.exit(code)

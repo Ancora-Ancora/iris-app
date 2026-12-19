@@ -63,9 +63,10 @@ On our development host Python 3.14.4 crashes at random (segmentation fault in t
 collector, with or without IRIS code); the same suite on 3.13 does not.
 
 As an alternative to the editable install, `pip install -r requirements.txt` installs the
-dependencies (`openai`, `anthropic`, `pydantic`, `jsonschema`, `pytest`).
+dependencies (`openai`, `anthropic`, `pydantic`, `jsonschema`, `fastapi`, `uvicorn`, `pytest`, `httpx2`).
 
-Runtime dependencies: `openai`, `anthropic`, `pydantic`, `jsonschema`. Dev dependency: `pytest`. Nothing else.
+Runtime dependencies: `openai`, `anthropic`, `pydantic`, `jsonschema`, `fastapi`, `uvicorn`. Dev
+dependencies: `pytest`, `httpx2`. Nothing else.
 
 ## Configuration
 
@@ -237,6 +238,35 @@ printf 'Cerca notizie su Python\nRiassumile\n' | .venv/bin/python -m iris.chat
   discarded. A configuration or identity error exits 1.
 - A character that the encoding of standard output cannot hold is printed as `?`. When standard
   output is closed (e.g. `| head -1`) the chat ends as at the end of the input.
+
+Page (`web-conversation`): the same conversation in a page of your browser, in Italian. It needs a
+provider and its key, as the chat does.
+
+```bash
+.venv/bin/python -m iris.web                # then open http://localhost:8700
+.venv/bin/python -m iris.web --port 8800 --verbose
+```
+
+- The command prints the address once the page can be opened, opens no browser and stays up until
+  Ctrl-C. The conversation lives in the command, not in the page: reloading the page, closing it or
+  opening a second one changes nothing.
+- Nothing is kept: when the command ends, or a new conversation is started from the page, its
+  messages, notes and reminders are gone. The actions are simulated, on a mock store.
+- Critical calls are denied for now, without asking: the page cannot ask for an approval yet, so
+  `send_message` sends nothing and the page shows the message that was not sent.
+- Who can use the page: any program and any user of this computer, with no password. No other
+  device can: the command listens only on `127.0.0.1`, no option changes that, and requests that
+  come from the pages of other sites are refused.
+- Options: `--model`, `--identity`, `--max-turns`, `--max-seconds`, `--max-tokens` and `--budget` as
+  for the chat; `--port`, a whole number from 1024 to 65535 (default 8700), has no variable in the
+  environment. `--verbose` prints on standard error the provider, model and identity, the status of
+  each call and, after each Run, `stop: ...` and the measures of the Context.
+- Standard output holds only the address. Without `--verbose` standard error shows the warnings on
+  the Context, as in the chat, and unexpected faults; requests and answers are never printed.
+- Ctrl-C ends the command within a few seconds, also while IRIS is working, with the effects of the
+  open conversation and exit status 0. A configuration or identity error, an invalid port or one
+  already in use prints one `iris: ...` line and exits 1. A missing sign-in known only at the first
+  request is shown in the page, and the command goes on.
 
 The correction loop demo needs no key and no network.
 

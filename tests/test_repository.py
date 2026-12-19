@@ -44,6 +44,6 @@ def test_env_example_keeps_model_and_provider_commented():
 
 
 def test_commands_of_the_loop_name_no_vendor():
-    for name in ("agent_hello.py", "chat.py"):
+    for name in ("agent_hello.py", "chat.py", "web/__main__.py"):
         source = (ROOT / "iris" / name).read_text(encoding="utf-8")
         assert re.findall(r"(?i)openai|anthropic|claude", source) == [], name
