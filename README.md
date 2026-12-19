@@ -31,12 +31,12 @@ counts as blank: `iris/schemas/text.py`. A repeated key in the arguments is an e
 `iris/harness/problems.py`. At most 8 calls of one answer are handled; the others get an error
 outcome.
 
-At this step (`04-context-a`) the Context of every request has one owner. It is built anew from
+Since `04-context-a` the Context of every request has one owner. It is built anew from
 the identity, the person's request and the Turns so far, kept within a Context budget (estimated
 tokens, Tool declarations included) and measured. A Tool result above the result threshold leaves
 the Context: it goes whole to an in-memory Archive, an Excerpt with its reference takes its place,
-and the model reads it back in bounded portions with a sixth Tool, `read_archive`. At the next step
-(`04-context-b`) `agent_hello` also compacts: above the share of the budget set by
+and the model reads it back in bounded portions with a sixth Tool, `read_archive`. Since `04-context-b`
+`agent_hello` also compacts: above the share of the budget set by
 `IRIS_COMPACT_THRESHOLD`, the older part of the conversation is archived and replaced by a summary
 the model writes, keeping the latest `IRIS_KEEP_RECENT` messages and the Protected ones as they are.
 When even that does not fit, the Context Restarts from a clean state with a Handoff (what is done
@@ -367,9 +367,9 @@ and not yet run.
 | loop command | `iris.agent_hello` runs a Run, one line per Turn, `--trace` | `iris/agent_hello.py` | `tests/test_agent_hello.py` |
 | loop demo | `iris.demo_ciclo` shows the six scenarios and `chiedi` with a scripted model | `iris/demo_ciclo.py`, `iris/harness/scripted.py` | `tests/test_demo_ciclo.py`, `tests/test_scripted.py` |
 
-Course spec: `spec-04_context.md` (change `04-context-a`, first half; compaction, protected
-messages, restart and `iris.chat` are left to `04-context-b`; its requirements for `agent_hello`
-are in the rows added below). Ids come from the change's
+Course spec: `spec-04_context.md` (changes `04-context-a`, first half, and `04-context-b`, second
+half: compaction, Protected messages, Restart, `iris.chat`; the rows of the second half come after
+those of the first). Ids come from the change's
 requirements; a requirement with no id has none in the change. The live run is written and not
 yet run.
 
@@ -398,5 +398,13 @@ yet run.
 | chat marks and commands | `!` protects a message for the whole chat; `/context`, `/exit`; an unknown command is not sent | `iris/chat.py` | `tests/test_chat.py` (`test_protected_message_survives_a_compaction`, `test_measures_on_request`, `test_unknown_command`) |
 | end of the chat | `/exit`, end of input and Ctrl-C end with the effects and exit 0; Ctrl-C at the approval question denies | `iris/chat.py` | `tests/test_chat.py` (`test_effects_at_the_end`, `test_interrupted_while_working`, `test_interrupted_at_the_approval_question`, `test_pty_interruption_denies_at_the_question_and_ends_at_the_prompt`) |
 | chat options and budget | `--budget`, measures with `--verbose`, a suggestion when the Context does not fit | `iris/chat.py` | `tests/test_chat.py` (`test_tight_budget`, `test_measures_after_every_answer_with_verbose`, `test_no_option_approves`, `test_too_much_protected_content`) |
+| R3 / AC3 | a marked message, and every Turn with a critical call performed or denied, survives every reduction word for word | `iris/harness/context_manager.py`, `iris/chat.py` | `tests/test_context_compaction.py` (`test_marked_request_survives_two_compactions`, `test_protected_turns_stay_word_for_word`), `tests/test_chat.py::test_protected_message_survives_a_compaction` |
+| R4 / AC1, AC2, AC11 | compaction above the share of the budget: the older part becomes one summary, the latest `keep_recent` messages stay identical; over 30 exchanges every request stays within the budget and the instruction and the three facts are kept | `iris/harness/context_manager.py`, `iris/harness/compaction.py`, `iris/harness/sample.py` | `tests/test_long_conversation.py` (`test_on_compacts_within_the_budget_without_restarting`, `test_on_keeps_the_instruction_and_the_three_facts`), `tests/test_context_compaction.py` (`test_recent_messages_are_identical`, `test_summary_comes_right_after_the_head`, `test_share_is_strict_and_counts_the_tools`, `test_failed_summary_leaves_the_context_whole`), `tests/test_compaction.py` (`test_split_recent_extends_to_group_start`, `test_summary_request_shape`) |
+| R4 / AC4 | compaction lowers the tokens and the peak, measured without external tools, with the reused prefix | `iris/harness/context_manager.py`, `iris/schemas/context.py` | `tests/test_long_conversation.py` (`test_on_costs_less_than_off`, `test_prefix_reused_after_each_compaction_is_only_tools_and_head`, `test_aggressive_loses_a_fact_found_in_the_archive`), `tests/test_context_compaction.py::test_measures_of_the_summaries` |
+| R8 / AC7 | a call and its outcomes are one group: kept whole or replaced whole; no orphan outcome, no call still waiting is removed; a protected item makes its whole group protected | `iris/harness/compaction.py`, `iris/harness/context_manager.py` | `tests/test_compaction.py` (`test_groups_sizes`, `test_is_pending`, `test_split_pending_and_pinned_groups_are_kept_whole`, `test_split_same_call_id_stays_with_its_call`, `test_split_keeps_group_with_fewer_outcomes_than_calls`), `tests/test_context_compaction.py` (`test_group_across_the_cut_stays_whole`, `test_pending_group_stays`), `tests/test_context_restart.py::test_pending_turn_is_not_compacted_then_kept` |
+| R12 / AC10 | what a summary replaces is archived whole first and the summary names the reference, so a fact it omits can be read back | `iris/harness/context_manager.py`, `iris/harness/context_archive.py` | `tests/test_context_compaction.py` (`test_fact_missing_from_the_summary_is_in_the_archive`, `test_failed_archive_asks_for_no_summary`), `tests/test_long_conversation.py::test_aggressive_loses_a_fact_found_in_the_archive` |
+| R13 / AC15 | when the Context is still over the budget, between Turns and with no call waiting, the next request starts clean (identity, Protected messages, goal, Handoff), within the budget, the previous Context archived whole; the Run goes on | `iris/harness/context_manager.py`, `iris/harness/loop.py` | `tests/test_context_restart.py` (`test_restart_from_a_clean_context_and_the_previous_one_is_archived`, `test_restart_after_a_compaction_that_is_not_enough`, `test_protected_turn_of_the_run_in_progress_appears_once_with_its_outcomes`), `tests/test_loop.py::test_run_goes_on_after_a_restart`, `tests/test_chat.py::test_restart_is_shown_without_options_and_the_chat_goes_on` |
+| R13 / AC16 | in the Handoff, `done` lists exactly the actions performed with their outcome, from the record and not from the model, even when the estimate claims an action never done | `iris/harness/context_manager.py`, `iris/harness/compaction.py` | `tests/test_context_restart.py` (`test_handoff_lists_only_real_actions`, `test_what_was_produced`, `test_actions_of_earlier_requests_survive_two_restarts`), `tests/test_compaction.py` (`test_handoff_message_full`, `test_action_line_short_and_statuses`) |
+| R13 / AC17 | when even the clean Context exceeds the budget, or a call is waiting, `ContextBudgetExceeded`, no request to the provider, an `error` outcome, and no Restart | `iris/harness/context_manager.py`, `iris/harness/loop.py` | `tests/test_context_restart.py` (`test_protected_messages_above_the_budget`, `test_pending_call_prevents_the_restart`, `test_nothing_is_archived_for_a_clean_context_then_refused`), `tests/test_chat.py::test_too_much_protected_content` |
 | context live run | the model finds a detail in an archived result; estimate and reported tokens printed | `tests/live/test_live_context.py` | not in the default run (`-m live`) |
 | long conversation live run | a real model holds the 30-exchange Conversation with the tight budget; peak, total, summaries, facts kept and cached tokens printed | `tests/live/test_live_long_context.py`, `tests/live/cached_tokens.py` | `tests/test_live_cached_tokens.py`; the live test is not in the default run (`-m live`) |
