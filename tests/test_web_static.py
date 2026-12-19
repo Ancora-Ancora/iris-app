@@ -151,6 +151,14 @@ def test_page_holds_the_words_of_the_column_and_of_a_new_conversation(start):
         assert text in words
 
 
+def test_a_new_conversation_with_no_answer_is_told_wherever_the_person_looks(start):
+    """With the sheet open on a phone the messages are not above the notice."""
+    words = (
+        "Non so se la nuova conversazione è iniziata: guarda se ci sono ancora i messaggi di prima."
+    )
+    assert words in start.texts
+
+
 def test_dialog_starts_closed_on_the_harmless_choice(start):
     assert [attrs.get("open", "closed") for tag, attrs in start.tags if tag == "dialog"] == ["closed"]
     focused = [attrs for _, attrs in start.tags if "autofocus" in attrs]

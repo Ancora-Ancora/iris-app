@@ -17,6 +17,7 @@ const bar = byId("bar");
 const dialog = byId("restart");
 const restartButton = byId("new");
 const confirmButton = byId("confirm");
+const cancelButton = byId("cancel");
 const needServer = document.querySelectorAll("#send, .examples button");
 const refusals = document.querySelectorAll("[data-refusal]");
 const placeholder = draft.placeholder;
@@ -34,6 +35,28 @@ let atEnd = true; // the person is looking at the end of the thread
 let outdated = false; // the state is wanted again at once
 let leaving = null; // the id of the Conversation the open dialog is about
 let endPause = () => {};
+
+// The keyboard
+
+/** Whether the keyboard can go on from the element. */
+const holds = (element) =>
+  element.isConnected && !element.matches(":disabled") && element.checkVisibility({ visibilityProperty: true });
+
+/** Make a change of the page; what it removes, hides or disables gives the focus to its neighbour. */
+function keepingFocus(change) {
+  const focused = document.activeElement;
+  const beside = [dialog, desk].find((part) => part.contains(focused));
+  change();
+  if (holds(focused)) return;
+  if (beside === dialog && dialog.open) {
+    cancelButton.focus();
+  } else if (beside === desk) {
+    bar.focus(); // it takes the focus on a narrow screen only
+    if (document.activeElement !== bar) desk.focus({ preventScroll: true });
+  } else {
+    thread.focus({ preventScroll: true });
+  }
+}
 
 // Drawing
 
@@ -159,7 +182,6 @@ function draw(state, text) {
   if (text === shown) return;
   const now = state.exchanges.map((exchange) => JSON.stringify(exchange)); // before any change
   const first = shown === null;
-  const held = [thread, desk].find((part) => part.contains(document.activeElement));
   if (state.id !== conversation) {
     conversation = state.id;
     drawn = [];
@@ -180,17 +202,12 @@ function draw(state, text) {
   working = state.working;
   shown = text;
   if (atEnd) scrollToEnd();
-  if (held && !held.contains(document.activeElement)) {
-    // What had the focus is gone: the keyboard goes on from beside it.
-    if (held === desk) bar.focus(); // it takes the focus on a narrow screen only
-    if (document.activeElement !== bar) held.focus({ preventScroll: true });
-  }
 }
 
 /** Draw a state and tell whether it could be drawn; if not, the next one is drawn from nothing. */
 function show(state, text) {
   try {
-    draw(state, text);
+    keepingFocus(() => draw(state, text));
     return true;
   } catch (error) {
     console.error(error);
@@ -202,9 +219,11 @@ function show(state, text) {
 
 function drawControls() {
   const ready = online && !working && !sending;
-  for (const button of needServer) button.disabled = !ready;
-  restartButton.disabled = !online;
-  confirmButton.disabled = !online || sending;
+  keepingFocus(() => {
+    for (const button of needServer) button.disabled = !ready;
+    restartButton.disabled = !online;
+    confirmButton.disabled = !online || sending;
+  });
   draft.placeholder = working ? draft.dataset.working : placeholder;
 }
 
@@ -268,6 +287,7 @@ function updateNow() {
 
 /** Do one action of the person, with no update beside it. Return the refusal, or null. */
 async function act(path, body) {
+  const focused = document.activeElement; // the button just used is disabled meanwhile
   sending = true;
   drawControls();
   drawRefusal(null);
@@ -276,6 +296,7 @@ async function act(path, body) {
   } finally {
     sending = false;
     drawControls();
+    if (document.activeElement === thread && holds(focused)) focused.focus({ preventScroll: true });
   }
 }
 
@@ -289,8 +310,6 @@ async function send(text, { fromBox }) {
     }
     keep.checked = false;
     scrollToEnd();
-    // The button just used is disabled or gone: the keyboard goes on from the thread.
-    if (document.activeElement.matches("body, :disabled")) thread.focus({ preventScroll: true });
   } else {
     drawRefusal(code);
     updateNow();
@@ -363,7 +382,12 @@ restartButton.addEventListener("click", () => {
   leaving = conversation; // if another page starts a new one meanwhile, that one is not lost
   dialog.showModal();
 });
-byId("cancel").addEventListener("click", () => dialog.close());
+// The browser gives the focus back to the button that opened the dialog, unless it is disabled.
+dialog.addEventListener("close", () => {
+  const focused = document.activeElement;
+  if (focused === document.body || !holds(focused)) thread.focus({ preventScroll: true });
+});
+cancelButton.addEventListener("click", () => dialog.close());
 confirmButton.addEventListener("click", () => {
   dialog.close();
   restart(leaving);
