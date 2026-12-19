@@ -261,8 +261,12 @@ class ContextManager:
         if self._size(messages) > budget:  # only with a reference longer still
             raise ContextBudgetExceeded(self._size(messages), budget)
         estimated = self._left_to_do(goal, left, length)
-        if estimated is not None and self._size(clean(ref, estimated)) <= budget:
-            messages = clean(ref, estimated)
+        if estimated is not None:
+            if self._size(clean(ref, estimated)) <= budget:
+                messages = clean(ref, estimated)
+            else:
+                reason = "the estimate of what is left does not fit the clean context"
+                _warn_not_summarised(_NoSummary(reason))
 
         handoff = messages[len(head)].content
         self._references[handoff] = (ref,)
@@ -285,9 +289,9 @@ class ContextManager:
         if self._complete is None or self._progress.unsummarised == length:
             return None
         request = pending_request(goal, messages, self._policy.max_tokens)
-        if request is None:
-            return None
         try:
+            if request is None:
+                raise _RequestTooLarge("not even the newest message fits the request for what is left")
             return self._ask(request)
         except _NoSummary as reason:
             self._note_failure(reason, length)

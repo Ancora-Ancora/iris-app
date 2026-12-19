@@ -367,11 +367,15 @@ def test_compaction_request_too_large_does_not_prevent_the_estimate():
     assert model.kinds == ["estimate"]
 
 
-def test_estimate_that_does_not_fit_is_left_out():
+def test_estimate_that_does_not_fit_is_left_out(caplog):
     model = Model(reply("z" * 9000))
     m = manager(model)
     talk(m)
-    assert ask(m)[1].content.endswith("\nLeft to do: not available.")
+    with caplog.at_level(logging.INFO, logger=LOGGER):
+        assert ask(m)[1].content.endswith("\nLeft to do: not available.")
+    lines = warnings(caplog)
+    assert len(lines) == 2 and lines[0].startswith("the conversation was not summarised: ")
+    assert "zzz" not in caplog.text
     assert m.measures.summaries == Usage(100, 10)
 
 
@@ -384,7 +388,9 @@ def test_no_estimate_when_the_newest_message_does_not_fit_its_request(caplog):
         messages = ask(m, newest)
     assert messages[1].content.endswith("\nLeft to do: not available.")
     assert model.requests == []
-    assert len(warnings(caplog)) == 1 and m._progress.unsummarised is None
+    lines = warnings(caplog)
+    assert len(lines) == 2 and lines[0].startswith("the conversation was not summarised: ")
+    assert "boom" not in caplog.text and m._progress.unsummarised is None
 
 
 # --- no Restart ---
