@@ -16,7 +16,8 @@ from iris.web import server
 from iris.web.server import create_app
 
 STATIC = Path(server.__file__).parent / "static"
-OUTSIDE = re.compile(rb"https?://|//[a-z0-9-]+\.[a-z]", re.IGNORECASE)
+SCHEME = re.compile(rb"https?:", re.IGNORECASE)
+OUTSIDE = re.compile(rb"https?:|//\S", re.IGNORECASE)  # a comment of the script has a space
 MARKUP = ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(")
 
 
@@ -87,7 +88,25 @@ def test_page_asks_only_its_own_server_and_gets_every_file(client, start):
 def test_no_file_names_an_outside_address():
     files = [f for f in STATIC.rglob("*") if f.is_file() and f.name != "OFL.txt"]
     assert {"index.html", "app.js", "style.css"} <= {f.name for f in files}
-    assert [f.name for f in files if OUTSIDE.search(f.read_bytes())] == []
+    # In the bytes of the font two slashes may meet by chance.
+    pattern = {".ttf": SCHEME}
+    found = [f.name for f in files if pattern.get(f.suffix, OUTSIDE).search(f.read_bytes())]
+    assert found == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        b"fetch('//localhost/x')",
+        b"fetch('//127.0.0.1/x')",
+        b"url(//cdn.example/x)",
+        b"src='//[::1]/x'",
+        b"HTTPS://example.com",
+    ],
+)
+def test_outside_addresses_are_recognised(line):
+    assert OUTSIDE.search(line)
+    assert not OUTSIDE.search(b"let a = 1; // a comment")
 
 
 def test_script_never_turns_text_into_markup():

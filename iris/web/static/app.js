@@ -24,7 +24,9 @@ let sending = false; // an action is waiting for its answer
 let sent = 0; // the number of the last request to the server
 let latest = 0; // the number of the last one whose outcome was used
 let atEnd = true; // the person is looking at the end of the thread
-let updateNow = () => {};
+let refused = false; // the notice of a refusal is shown
+let outdated = false; // the state is wanted again at once
+let endPause = () => {};
 
 // Drawing
 
@@ -100,27 +102,40 @@ function scrollToEnd() {
 }
 
 /** Draw a state, that came as `text`, touching only the exchanges that changed. */
-function show(state, text) {
+function draw(state, text) {
   if (text === shown) return;
+  const now = state.exchanges.map((exchange) => JSON.stringify(exchange)); // before any change
   const first = shown === null;
   if (state.id !== conversation) {
     conversation = state.id;
     drawn = [];
     exchanges.replaceChildren();
-    announce("");
+    if (!refused) announce("");
   }
   state.exchanges.forEach((exchange, i) => {
-    const now = JSON.stringify(exchange);
-    if (now === drawn[i]) return;
+    if (now[i] === drawn[i]) return;
     if (i === drawn.length) exchanges.append(copy("exchange"));
     fill(exchanges.children[i], exchange);
-    drawn[i] = now;
-    if (!first && i === state.exchanges.length - 1) announceRun(exchange);
+    drawn[i] = now[i];
+    if (!first && !refused && i === state.exchanges.length - 1) announceRun(exchange);
   });
   byId("empty").hidden = state.exchanges.length > 0;
   working = state.working;
   shown = text;
   if (atEnd) scrollToEnd();
+}
+
+/** Draw a state and tell whether it could be drawn; if not, the next one is drawn from nothing. */
+function show(state, text) {
+  try {
+    draw(state, text);
+    return true;
+  } catch (error) {
+    console.error(error);
+    shown = conversation = null;
+    drawn = [];
+    return false;
+  }
 }
 
 function drawControls() {
@@ -137,8 +152,9 @@ function drawOnline(answers) {
   notice.hidden = online;
 }
 
-/** Show the notice for the refusal `code`, or none. */
+/** Show the notice for the refusal `code`, or none. While it is shown, it stays the last news. */
 function drawRefusal(code) {
+  refused = code !== null;
   const known = [...refusals].some((notice) => notice.dataset.refusal === code);
   for (const notice of refusals) {
     notice.hidden = code === null || notice.dataset.refusal !== (known ? code : "other");
@@ -173,22 +189,34 @@ async function call(path, body) {
   }
   if (number > latest) {
     latest = number;
+    if (refusal === null && !show(answer, text)) refusal = SILENT;
     drawOnline(refusal !== SILENT);
-    if (refusal === null) show(answer, text);
     drawControls();
   }
   return refusal;
 }
 
-async function send(text) {
+function updateNow() {
+  outdated = true; // for an update in progress, which may bring the state of before
+  endPause();
+}
+
+/** Send a request: the text in the box, or an example, which leaves the box alone. */
+async function send(text, { fromBox }) {
   if (!online || working || sending || !text.trim()) return;
   sending = true;
   drawControls();
   drawRefusal(null);
-  const refusal = await call("/api/requests", { conversation, text, keep: keep.checked });
-  sending = false;
+  let refusal;
+  try {
+    refusal = await call("/api/requests", { conversation, text, keep: keep.checked });
+  } finally {
+    sending = false;
+  }
   if (refusal === null) {
-    if (draft.value === text) draft.value = ""; // not what was written beside an example
+    if (fromBox && draft.value.startsWith(text)) {
+      draft.setRangeText("", 0, text.length, "preserve"); // what was added meanwhile stays
+    }
     keep.checked = false;
     scrollToEnd();
     // The button just used is disabled or gone: the keyboard goes on from the thread.
@@ -203,9 +231,13 @@ async function send(text) {
 /** Keep the page up to date, one request at a time and none beside an action. */
 async function follow() {
   for (;;) {
-    if (!sending) await call("/api/conversation");
+    if (!sending) {
+      outdated = false;
+      await call("/api/conversation");
+    }
+    if (outdated && !sending) continue;
     await new Promise((resolve) => {
-      updateNow = resolve;
+      endPause = resolve;
       setTimeout(resolve, PAUSE);
     });
   }
@@ -215,7 +247,7 @@ async function follow() {
 
 byId("composer").addEventListener("submit", (event) => {
   event.preventDefault();
-  send(draft.value);
+  send(draft.value, { fromBox: true });
 });
 
 draft.addEventListener("keydown", (event) => {
@@ -223,14 +255,14 @@ draft.addEventListener("keydown", (event) => {
   const composing = event.isComposing || event.keyCode === 229;
   if (event.key !== "Enter" || event.shiftKey || composing) return;
   event.preventDefault();
-  send(draft.value);
+  send(draft.value, { fromBox: true });
 });
 
 draft.addEventListener("input", () => drawRefusal(null));
 
 document.querySelector(".examples").addEventListener("click", (event) => {
   const example = event.target.closest("button");
-  if (example) send(example.textContent);
+  if (example) send(example.textContent, { fromBox: false });
 });
 
 const look = () => {
