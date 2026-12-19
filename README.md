@@ -376,9 +376,9 @@ yet run.
 | Id | Requirement | Code | Tests |
 |---|---|---|---|
 | R1 / AC5 | one owner builds the Context of every request from identity, request and Turns; the loop keeps no message | `iris/harness/context_manager.py`, `iris/harness/loop.py` | `tests/test_context_manager.py` (`test_roles_and_contents`, `test_build_is_repeatable`), `tests/test_loop.py::test_loop_builds_no_message_dictionary` |
-| R1 / AC1 | the loop sends the earlier Turns through the built Context | `iris/harness/loop.py` | `tests/test_loop.py::test_third_request_holds_the_whole_conversation_in_order` |
+| R1 / AC5 | the loop sends the earlier Turns through the built Context | `iris/harness/loop.py` | `tests/test_loop.py::test_third_request_holds_the_whole_conversation_in_order` |
 | R2 / AC12 | stable prefix: identity and always-present texts first and unchanged; the date opens the person's message | `iris/harness/context_manager.py`, `iris/harness/now.py` | `tests/test_context_manager.py` (`test_identity_pinned_and_always_include`, `test_measures_reuse`), `tests/test_loop.py::test_every_request_holds_the_date_of_the_clock_in_the_persons_message` |
-| R4 / AC2 | sixth Tool `read_archive`, read-only, in the agent loop only | `iris/tools/read_archive.py` | `tests/test_read_archive.py` |
+| R11 / AC13 | sixth Tool `read_archive`, read-only, in the agent loop only | `iris/tools/read_archive.py` | `tests/test_read_archive.py` |
 | R5 | at most 5 extra items before the person's message, the last dropped first when short | `iris/harness/context_manager.py` | `tests/test_context_manager.py` (`test_extra_items_before_the_user_message`, `test_extra_dropped_from_the_last_over_budget`) |
 | R6 / AC6 | budget, result threshold and always-present texts are values of the policy | `iris/schemas/context.py`, `iris/config.py` | `tests/test_context_schemas.py`, `tests/test_config.py` (`test_context_limits_defaults`, `test_result_threshold_below_minimum`) |
 | R7 | measures of each request and of the Run | `iris/schemas/context.py`, `iris/harness/context_manager.py` | `tests/test_context_manager.py` (`test_measures_reuse`, `test_tools_count_and_failed_build_adds_no_measure`) |
