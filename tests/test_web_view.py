@@ -1,5 +1,4 @@
 import json
-import os
 import time
 
 import pytest
@@ -386,7 +385,7 @@ def test_the_page_is_json():
     shown(conversation, "Uno", "Due")
     view = page(conversation.state())
     assert json.loads(json.dumps(view)) == view
-    assert set(view) == {"id", "working", "exchanges"}
+    assert set(view) == {"id", "working", "exchanges", "column"}
     assert set(view["exchanges"][0]) == {
         "request", "kept", "notice", "steps", "steps_title", "unsent", "stopped", "answer",
         "details", "ended",
@@ -405,3 +404,119 @@ def test_odd_outcomes_never_raise():
     assert len(weird["steps"]) == 5
     assert weird["steps"][3]["detail"] == "T"
     json.dumps(weird)
+
+
+# the steps' title, more
+
+def test_two_steps_done_and_two_failed():
+    both = by_hand(ok(call("save_note"), '{"content": "a"}'), ok(call("recall", id="2"), "[]"))
+    assert both["steps_title"] == "2 passaggi"
+    failed = by_hand(bad(call("save_note")), bad(call("set_reminder", id="2")))
+    assert failed["steps_title"] == "2 passaggi, 2 non riusciti"
+
+
+def test_a_failed_note_and_reminder_carry_the_error_as_detail():
+    steps = by_hand(bad(call("save_note"), "no note"), bad(call("set_reminder", id="2"), "no date"))["steps"]
+    assert [s["detail"] for s in steps] == ["no note", "no date"]
+
+
+# the column
+
+
+def column_of(*exchanges, working=False):
+    return page(ConversationState("id", working, Limits(8, None, None), tuple(exchanges)))["column"]
+
+
+def ended(*steps, unsent=()):
+    turns = [Turn(1, [c for c, _ in steps], [r for _, r in steps], None), Turn(2, [], [], "Ok")]
+    run = AgentRun("r", turns, "Ok", StopReason.COMPLETED, Usage(0, 0), None, None, None)
+    return Exchange("Richiesta", turns=tuple(turns), run=run, unsent=tuple(unsent))
+
+
+def test_a_search_a_note_and_a_reminder(monkeypatch):
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    try:
+        reminder = {"text": "Chiamare", "due_at": UTC}
+        conversation = live(
+            Model(calls(("search_web", {"query": "risotto"}), ("save_note", {"content": "Spesa\nlatte\npane"}),
+                        ("set_reminder", reminder)), answer("Fatto."))
+        )
+        shown(conversation, "Fai")
+        column = page(conversation.state())["column"]
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+    assert column["notes"] == [{"title": "Spesa", "text": "latte\npane", "exchange": 0}]
+    assert column["reminders"] == [
+        {"title": "Chiamare", "text": "domenica 20 dicembre 2026, 17:00", "exchange": 0}
+    ]
+    assert column["messages"] == [] and column["missed"] == []
+    assert column["summary"] == "2 cose fatte"
+
+
+def test_a_note_of_one_line_has_no_text():
+    column = column_of(ended(ok(call("save_note"), '{"content": "Risotto"}')))
+    assert column["notes"] == [{"title": "Risotto", "text": None, "exchange": 0}]
+    assert column["summary"] == "1 cosa fatta"
+
+
+def test_a_new_conversation_lists_nothing_though_the_seed_has_notes():
+    conversation = live(Model())
+    column = page(conversation.state())["column"]
+    assert column == {"messages": [], "reminders": [], "notes": [], "missed": [],
+                      "summary": "Ancora niente di fatto"}
+
+
+def test_a_failed_reminder_then_set_is_not_missed_alone_it_is():
+    good = {"text": "Chiamare", "due_at": UTC}
+    both = column_of(ended(bad(call("set_reminder", id="a"), "no"), ok(call("set_reminder", good, "b"), json.dumps(good))))
+    assert both["missed"] == [] and len(both["reminders"]) == 1
+    alone = column_of(ended(bad(call("set_reminder"), "no date")))
+    assert alone["missed"] == [{"title": "Promemoria non creato", "text": "no date", "exchange": 0}]
+    assert alone["summary"] == "Ancora niente di fatto"
+
+
+def test_done_then_failed_is_missed():
+    column = column_of(ended(ok(call("save_note", id="a"), '{"content": "x"}'), bad(call("save_note", id="b"), "no")))
+    assert [m["title"] for m in column["missed"]] == ["Nota non salvata"]
+    assert len(column["notes"]) == 1
+
+
+def test_a_later_done_in_another_request_does_not_put_a_failure_right():
+    first = ended(bad(call("save_note"), "no"))
+    second = ended(ok(call("save_note"), '{"content": "x"}'))
+    assert len(column_of(first, second)["missed"]) == 1
+
+
+def test_a_denied_message_is_missed_with_its_text():
+    unsent = Unsent(1, 0, "Marta Rossi", "telegram", "@marta_rossi", "Arrivo alle 8")
+    column = column_of(ended(bad(call("send_message"), DENIED), unsent=[unsent]))
+    assert column["missed"] == [{"title": "Messaggio a Marta Rossi", "text": "Arrivo alle 8", "exchange": 0}]
+    assert column["messages"] == [] and column["summary"] == "Ancora niente di fatto"
+
+
+def test_a_message_sent_is_listed():
+    sent = call("send_message", {"to": "Marta", "text": "Ciao"})
+    column = column_of(ended(ok(sent)))
+    assert column["messages"] == [{"title": "Marta", "text": "Ciao", "exchange": 0}]
+
+
+def test_three_exchanges_keep_their_position():
+    notes = [ended(ok(call("save_note"), json.dumps({"content": f"n{i}"}))) for i in range(3)]
+    empty = Exchange("r")
+    column = column_of(notes[0], empty, notes[1], notes[2])
+    assert [(n["title"], n["exchange"]) for n in column["notes"]] == [("n0", 0), ("n1", 2), ("n2", 3)]
+    assert column["summary"] == "3 cose fatte"
+
+
+def test_a_run_in_progress_counts_in_the_column():
+    turn = Turn(1, [call("save_note"), call("set_reminder", id="2")],
+                [ToolResult("c1", '{"content": "a"}'), ToolResult("2", "", "no")], None)
+    column = column_of(Exchange("r", turns=(turn,)), working=True)
+    assert len(column["notes"]) == 1 and len(column["missed"]) == 1
+
+
+def test_the_column_is_json_and_clean():
+    column = column_of(ended(ok(call("save_note"), '{"content": "a\\u200bb"}')))
+    assert json.loads(json.dumps(column)) == column

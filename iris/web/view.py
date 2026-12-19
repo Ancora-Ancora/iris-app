@@ -29,6 +29,7 @@ class Step:
     status: str  # done, denied or failed
     text: str
     detail: str | None
+    item: tuple[str, str | None] | None = None  # (title, text) for the column, when there is one
 
 
 def _json(text: str) -> Any:
@@ -73,21 +74,48 @@ def _detail(tool: str, content: str) -> str | None:
     return None
 
 
+def _first_line(content: str | None, fallback: str) -> tuple[str, str | None]:
+    if content is None:
+        return fallback, None
+    first, _, rest = content.strip().partition("\n")
+    return first.strip() or fallback, rest.strip() or None
+
+
+def _item(tool: str, status: str, text: str, detail: str | None, arguments: Any, content: str, name: str | None,
+          unsent_text: str | None) -> tuple[str, str | None] | None:
+    """What the column lists for a step: its own item when done, else what was not done."""
+    if status == "done":
+        data = _json(content)
+        if tool == "save_note":
+            return _first_line(_text(_field(data, "content")), text)
+        if tool == "set_reminder":
+            moment = _moment(_field(data, "due_at"))
+            return _text(_field(data, "text")) or text, texts.date_text(moment) if moment else None
+        if tool == "send_message":
+            return name or text, _text(_field(arguments, "text"))
+        return None
+    if tool == "send_message" and status == "denied":
+        return texts.message_to(name), unsent_text
+    return text, detail
+
+
 def _read(turn: Turn, position: int, outcome: Outcome, exchange: Exchange) -> Step:
     call, status = outcome.call, outcome.status
     arguments = _json(call.arguments)
-    query = name = None
+    query = name = unsent_text = None
     if call.name == "search_web":
         query = _text(_field(arguments, "query"))
     elif call.name == "send_message":
         sent = next((u for u in exchange.unsent if (u.turn, u.position) == (turn.index, position)), None)
         name = sent.name if sent else (_text(_field(arguments, "to")) if status == "done" else None)
+        unsent_text = sent.text if sent else None
     text = texts.step_text(call.name, status, query=query, name=name)
     if status == "done":
         detail = _detail(call.name, outcome.result.content)
     else:
         detail = _text(outcome.result.error) if status == "failed" else None
-    return Step(call.name, status, text, detail)
+    item = _item(call.name, status, text, detail, arguments, outcome.result.content, name, unsent_text)
+    return Step(call.name, status, text, detail, item)
 
 
 def read_steps(exchange: Exchange) -> tuple[Step, ...]:
@@ -188,10 +216,35 @@ def _exchange(exchange: Exchange, limits: Limits) -> dict:
     }
 
 
+def _entry(step: Step, position: int) -> dict:
+    title, text = step.item or (step.text, step.detail)
+    return {"title": visible_only(title), "text": _clean(text), "exchange": position}
+
+
+def _column(state: ConversationState) -> dict:
+    """What came of the Conversation: things done, and what was not."""
+    column: dict[str, Any] = {"messages": [], "reminders": [], "notes": [], "missed": []}
+    lists = {"send_message": "messages", "set_reminder": "reminders", "save_note": "notes"}
+    for position, exchange in enumerate(state.exchanges):
+        steps = read_steps(exchange)
+        for index, step in enumerate(steps):
+            if step.status == "done":
+                if step.tool in lists:
+                    column[lists[step.tool]].append(_entry(step, position))
+                continue
+            later_done = any(s.tool == step.tool and s.status == "done" for s in steps[index + 1 :])
+            if step.status == "denied" or not later_done:
+                column["missed"].append(_entry(step, position))
+    done = len(column["messages"]) + len(column["reminders"]) + len(column["notes"])
+    column["summary"] = texts.done_summary(done)
+    return column
+
+
 def page(state: ConversationState) -> dict:
     """The whole Conversation as the page shows it, JSON-ready."""
     return {
         "id": state.id,
         "working": state.working,
         "exchanges": [_exchange(e, state.limits) for e in state.exchanges],
+        "column": _column(state),
     }

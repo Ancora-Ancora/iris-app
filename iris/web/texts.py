@@ -78,3 +78,13 @@ def step_text(tool: str, status: str, *, query: str | None = None, name: str | N
             return f"Messaggio a {name} non inviato"
         return "Messaggio non inviato"
     return f"{tool}: {_STATUS_WORDS.get(status, status)}"
+
+
+def message_to(name: str | None) -> str:
+    return f"Messaggio a {name}" if name else "Messaggio"
+
+
+def done_summary(count: int) -> str:
+    if count == 0:
+        return "Ancora niente di fatto"
+    return "1 cosa fatta" if count == 1 else f"{count} cose fatte"
