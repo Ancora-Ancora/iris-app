@@ -30,9 +30,15 @@ _MONTHS = (
 
 
 def date_text(moment: datetime) -> str:
-    """`domenica 20 dicembre 2026, 17:00`, in the computer's time zone for a dated instant."""
+    """`domenica 20 dicembre 2026, 17:00`, in the computer's time zone for a dated instant.
+
+    One that the time zone would push past the limits of the calendar is written as given.
+    """
     if moment.tzinfo is not None:
-        moment = moment.astimezone()
+        try:
+            moment = moment.astimezone()
+        except (OverflowError, OSError, ValueError):
+            pass
     day = _WEEKDAYS[moment.weekday()]
     return f"{day} {moment.day} {_MONTHS[moment.month - 1]} {moment.year}, {moment:%H:%M}"
 

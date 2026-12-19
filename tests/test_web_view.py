@@ -150,6 +150,61 @@ def test_a_reminder_with_its_date_in_the_computer_time_zone(monkeypatch):
         time.tzset()
 
 
+@pytest.fixture
+def time_zone(monkeypatch):
+    """Set the time zone of the computer; `Etc/GMT-14` is 14 hours ahead of UTC."""
+
+    def change(name):
+        monkeypatch.setenv("TZ", name)
+        time.tzset()
+
+    yield change
+    monkeypatch.undo()
+    time.tzset()
+
+
+# The limits of the calendar, with time zones that push each past them.
+LAST, FIRST = "9999-12-31T23:59:59Z", "0001-01-01T00:00:00+14:00"
+
+
+@pytest.mark.parametrize(
+    "zone, due_at, date",
+    [
+        ("Etc/GMT-1", LAST, "venerdì 31 dicembre 9999, 23:59"),
+        ("UTC", LAST, "venerdì 31 dicembre 9999, 23:59"),
+        ("UTC", FIRST, "lunedì 1 gennaio 1, 00:00"),
+        ("Etc/GMT-14", FIRST, "lunedì 1 gennaio 1, 00:00"),
+        ("Etc/GMT-1", "9999-12-31T22:59:59Z", "venerdì 31 dicembre 9999, 23:59"),
+    ],
+)
+def test_a_reminder_at_the_limits_of_the_calendar_keeps_its_date(time_zone, zone, due_at, date):
+    time_zone(zone)
+    conversation = live(Model(calls(("set_reminder", {"text": "Fine", "due_at": due_at})), answer("Ok.")))
+    (exchange,) = shown(conversation, "Ricordami")
+    assert exchange["steps"][0]["detail"] == f"Fine, {date}"
+    assert page(conversation.state())["column"]["reminders"][0]["text"] == date
+
+
+@pytest.mark.parametrize("zone", ["Etc/GMT-14", "Etc/GMT+12"])
+def test_extreme_outcomes_of_every_tool_never_break_the_page(time_zone, zone):
+    time_zone(zone)
+    long = "\U0001f35a\n" * 5000
+    turns = [
+        [("set_reminder", {"text": long, "due_at": due_at}) for due_at in (LAST, FIRST)],
+        [("save_note", {"content": long, "tags": [long] * 50}), ("save_note", {"content": "\ud800"})],
+        [("search_web", {"query": "a"}), ("search_web", {"query": long}), ("recall", {"query": long})],
+        [("read_archive", {"ref": "arc-1", "offset": 10**30, "limit": 10**30}), ("read_archive", {"ref": "arc-1"})],
+        [("send_message", {"to": "Marta", "text": long})],
+    ]
+    provider = Model(*(calls(*turn) for turn in turns), answer(long))
+    conversation = live(provider, policy=ContextPolicy(max_tokens=10**6, max_tool_result_tokens=500))
+    (exchange,) = shown(conversation, "Fai tutto")
+    assert exchange["ended"] and len(exchange["steps"]) == sum(map(len, turns))
+    done = {s.tool for s in read_steps(conversation.state().exchanges[0]) if s.status == "done"}
+    assert done == {"set_reminder", "save_note", "search_web", "recall", "read_archive"}
+    json.dumps(page(conversation.state()), ensure_ascii=False).encode()  # as the server sends it
+
+
 def test_a_failed_then_a_good_reminder():
     good = {"text": "Chiamare", "due_at": "2026-12-20T17:00:00+00:00"}
     bad_date = {"text": "Chiamare", "due_at": "domani"}
