@@ -34,3 +34,19 @@ Test: `tests/live/test_live_context.py::test_detail_in_archived_result`, run for
 Record each Provider's run as a row in the table above (Change `04-context-a`), with the estimate against reported tokens in Notes. Failures are recorded too; a failed run is never retried until it passes.
 
 Outcome: pending credentials. No run has been made on this host; no rows yet.
+
+## 04-context-b: live run of a long Conversation
+
+Test: `tests/live/test_live_long_context.py::test_long_conversation_with_a_tight_budget`, run for each Provider with credentials (a Provider without them is skipped).
+
+```
+.venv/bin/python -m pytest -m live tests/live/test_live_long_context.py -s
+```
+
+- A real model holds the 30 exchanges of `iris/harness/sample.py`, each a Run kept in one Conversation, with the budget of the "on" entry of `SAMPLE_POLICIES` (2400 tokens). Every Run must stop `completed`; the summary requests go to the same model.
+- Asserted: at least one compaction, every request (summary requests included) within the budget, and the marked instruction of the first exchange in the last request.
+- Printed, not asserted (a real model may lose some): peak, total, compactions, the summaries, the facts kept out of the three (locker code, date, name), and the cached tokens the provider reports (`not reported` when it does not).
+
+Record each Provider's run as a row in the table above (Change `04-context-b`), with peak, total, facts kept and cached tokens in Notes. Failures are recorded too; a failed run is never retried until it passes.
+
+Outcome: pending credentials. No run has been made on this host; no rows yet.
