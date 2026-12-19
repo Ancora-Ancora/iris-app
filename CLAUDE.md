@@ -1,7 +1,9 @@
 # iris-app: instructions for coding agents
 
 Python code repo of IRIS. Specs, ADRs and the roadmap live in the orchestrator repo, not here.
-Everything written here (code, comments, docs, commits) is in English.
+Everything written here (code, comments, docs, commits) is in English. Italian, what the person
+reads in the page, is written only in `iris/web/texts.py`, `iris/web/static/index.html` and the
+demo of the page (`iris/demo_pagina.py`).
 
 ## Commands
 
@@ -39,9 +41,10 @@ an empty value counts as unset. See `README.md`.
 - Tests never hit the network. Use `tests/fakes.py` (`FakeProvider`) or an injected fake client.
 - Live runs only on request. Record every run in `docs/live-runs.md`, failures included; never
   retry a failed run until it passes (a new attempt is a new row).
-- Dependencies are limited to `openai`, `anthropic` (ADR-0003), `pydantic` v2 (ADR-0004: domain
-  schemas and output validation) and `jsonschema` (ADR-0005: tool arguments), `fastapi` and `uvicorn` (ADR-0009: the page of
-  `iris.web`), all runtime, and `pytest` and `httpx2` (the test client of the server) (dev). No dotenv or agent framework.
+- Runtime dependencies are limited to `openai`, `anthropic` (ADR-0003), `pydantic` v2 (ADR-0004:
+  domain schemas and output validation), `jsonschema` (ADR-0005: tool arguments), `fastapi` and
+  `uvicorn` (ADR-0009: the page of `iris.web`); development ones to `pytest` and `httpx2`, which the
+  test client of the server needs. No dotenv or agent framework.
 - Fixed course contracts, never rename or change signatures: `LLMProvider.complete(messages,
   tools=None) -> LLMResponse` (`iris/harness/gateway.py`); `LLMResponse`, `ToolCall`, `Usage`
   (`iris/schemas/llm.py`); `load_system_prompt(identity_path: str) -> str`
@@ -74,7 +77,9 @@ an empty value counts as unset. See `README.md`.
   (`iris/run_output.py`),
   `ContextArchive.size`, `estimate` (`iris/harness/tokens.py`) and `as_provider_dict`
   (`iris/schemas/context.py`); the scripted model and clock for tests and demos
-  (`iris/harness/scripted.py`).
+  (`iris/harness/scripted.py`); `LiveConversation` (`iris/live_conversation.py`), `find_recipient`
+  (`iris/tools/send_message.py`) and `page` (`iris/web/view.py`), the seams on which the approval
+  from the page will build.
 - Text rules, kept in one place each: invisible characters are refused and a text with no visible
   character is blank (`iris/schemas/text.py`); a duplicate key in tool arguments is an error, and an
   error text has at most 10 problems of 200 characters, never repeating the received value

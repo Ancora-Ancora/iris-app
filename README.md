@@ -41,7 +41,8 @@ and the model reads it back in bounded portions with a sixth Tool, `read_archive
 the model writes, keeping the latest `IRIS_KEEP_RECENT` messages and the Protected ones as they are.
 When even that does not fit, the Context Restarts from a clean state with a Handoff (what is done
 and produced, taken from the record, and the model's estimate of what is left), the previous one
-archived whole. `iris.chat` holds a whole conversation at the terminal on the same Context.
+archived whole. `iris.chat` holds a whole conversation at the terminal on the same Context, and
+since `web-conversation` `iris.web` holds one in a page of your browser, in Italian.
 
 ## Setup
 
@@ -267,7 +268,9 @@ provider and its key, as the chat does.
 - Nothing is kept: when the command ends, or a new conversation is started from the page, its
   messages, notes and reminders are gone. The actions are simulated, on a mock store.
 - Critical calls are denied for now, without asking: the page cannot ask for an approval yet, so
-  `send_message` sends nothing and the page shows the message that was not sent.
+  `send_message` sends nothing and the page shows the message that was not sent. The calls before
+  the message, and the others of the same Turn, are carried out; after the denial IRIS answers
+  without doing anything else.
 - Who can use the page: any program and any user of this computer, with no password. No other
   device can: the command listens only on `127.0.0.1`, no option changes that, and requests that
   come from the pages of other sites are refused.
@@ -276,7 +279,9 @@ provider and its key, as the chat does.
   environment. `--verbose` prints on standard error the provider, model and identity, the status of
   each call and, after each Run, `stop: ...` and the measures of the Context.
 - Standard output holds only the address. Without `--verbose` standard error shows the warnings on
-  the Context, as in the chat, and unexpected faults; requests and answers are never printed.
+  the Context, as in the chat, and unexpected faults. Requests, answers and the text of a provider's
+  error are never printed; the one exception is the effects at the end, which hold the text of the
+  notes and reminders.
 - Ctrl-C ends the command within a few seconds, also while IRIS is working, with the effects of the
   open conversation and exit status 0; so does a standard output closed before the address is
   printed (e.g. `| true`). A configuration or identity error, an invalid port or one

@@ -6,7 +6,6 @@ import subprocess
 import sys
 import time
 from datetime import datetime
-import time
 
 import pytest
 from fastapi.testclient import TestClient
