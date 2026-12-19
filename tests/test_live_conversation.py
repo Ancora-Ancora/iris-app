@@ -6,6 +6,8 @@ import pytest
 
 from iris import live_conversation
 from iris.config import ConfigError
+from iris.effects import effect_lines
+from iris.harness.context_manager import ContextManager
 from iris.harness.gateway import ProviderError
 from iris.harness.scripted import ScriptedProvider, answer, calls
 from iris.harness.tool_turn import DENIED
@@ -54,20 +56,59 @@ class Model(ScriptedProvider):
 
 
 class WaitingModel(ScriptedProvider):
-    """The scripted model; its second request arrives, then waits to be let go."""
+    """The scripted model; one request arrives, then waits to be let go and gets `late`.
 
-    def __init__(self, *steps) -> None:
+    `hold` picks it, from how many were answered before it and its tools: the second if not given.
+    Without `late` it gets the next step.
+    """
+
+    def __init__(self, *steps, hold=lambda answered, tools: answered == 1, late=None) -> None:
         super().__init__(steps)
+        self.hold, self.late = hold, late
         self.arrived, self.go = threading.Event(), threading.Event()
         self.thread: threading.Thread | None = None
 
     def complete(self, messages, tools=None):
-        if len(self.requests) == 1:
+        if not self.arrived.is_set() and self.hold(len(self.requests), tools):
             self.thread = threading.current_thread()
             self.arrived.set()
             if not self.go.wait(WAIT):
                 raise ProviderError("nobody let the model go")
+            if self.late is not None:
+                self.requests.append((messages, tools))
+                if isinstance(self.late, Exception):
+                    raise self.late
+                return self.late
         return super().complete(messages, tools)
+
+
+class Threads:
+    """Starts each job in a real thread, whose end a test can wait for."""
+
+    def __init__(self) -> None:
+        self.started: list[threading.Thread] = []
+
+    def __call__(self, job) -> None:
+        self.started.append(threading.Thread(target=job, daemon=True))
+        self.started[-1].start()
+
+    def wait(self, position: int = -1) -> None:
+        self.started[position].join(WAIT)
+        assert not self.started[position].is_alive()
+
+
+@pytest.fixture
+def stores(monkeypatch) -> list[Store]:
+    """The Mock store of every Conversation opened, in order."""
+    seen = []
+
+    class SeenStore(Store):
+        def __init__(self):
+            super().__init__()
+            seen.append(self)
+
+    monkeypatch.setattr(live_conversation, "Store", SeenStore)
+    return seen
 
 
 def opened(provider, *, policy=ContextPolicy(), controller=None, **options) -> LiveConversation:
@@ -89,6 +130,14 @@ def last_request(provider: ScriptedProvider) -> list[str]:
 
 def holds(contents: list[str], text: str) -> bool:
     return any(text in content for content in contents)
+
+
+def requests_until_compaction() -> int:
+    """Which padded request is the first to compact the Context under COMPACTING."""
+    live = opened(Model(), policy=COMPACTING)
+    while not ask(live, PAD).compacted:
+        assert len(live.state().exchanges) < 20
+    return len(live.state().exchanges)
 
 
 # the state
@@ -233,15 +282,7 @@ def test_a_thread_that_cannot_start_does_not_leave_iris_at_work():
 # calls denied
 
 
-def test_a_message_is_not_sent_and_the_state_says_what_it_was(monkeypatch):
-    stores = []
-
-    class SeenStore(Store):
-        def __init__(self):
-            super().__init__()
-            stores.append(self)
-
-    monkeypatch.setattr(live_conversation, "Store", SeenStore)
+def test_a_message_is_not_sent_and_the_state_says_what_it_was(stores):
     exchange = ask(opened(Model(calls(NOTE, MESSAGE), answer("Not sent."))), "Note and message")
     note, message = exchange.turns[0].results
     assert note.error is None and message.error == DENIED
@@ -291,12 +332,7 @@ def test_the_exchange_that_caused_a_restart_tells_it():
 
 
 def test_a_compaction_lost_with_a_fault_is_told_by_the_exchange_that_does_it_again():
-    def padded_until_compaction(live):
-        while not ask(live, PAD).compacted:
-            assert len(live.state().exchanges) < 20
-        return len(live.state().exchanges)
-
-    position = padded_until_compaction(opened(Model(), policy=COMPACTING))
+    position = requests_until_compaction()
     provider = Model()
     live = opened(provider, policy=COMPACTING)
     for _ in range(position - 1):
@@ -339,6 +375,23 @@ def test_an_unexpected_fault_is_logged_without_its_text(caplog, error):
     assert "secret text" not in caplog.text and "First text" not in caplog.text
 
 
+def test_a_fault_is_logged_when_the_state_already_shows_it():
+    live = opened(Model(fault=RuntimeError()))
+    seen = []
+
+    class Reader(logging.Handler):
+        def emit(self, record):
+            seen.append(live.state())
+
+    reader = Reader()
+    logging.getLogger(LOGGER).addHandler(reader)
+    try:
+        ask(live, "Hello")
+    finally:
+        logging.getLogger(LOGGER).removeHandler(reader)
+    assert seen == [live.state()] and not seen[0].working
+
+
 def test_the_turns_done_before_a_fault_stay_with_what_was_not_sent():
     class FailingAfterFirst(ScriptedProvider):
         def complete(self, messages, tools=None):
@@ -371,12 +424,204 @@ def test_on_run_finds_the_exchange_ended():
     assert states == [live.state()] and not states[0].working
 
 
-def test_a_fault_of_on_run_changes_nothing(caplog):
+@pytest.mark.parametrize("error", [OSError("secret text"), SystemExit("secret text")])
+def test_a_fault_of_on_run_changes_nothing(caplog, error):
     def broken(run, measures):
-        raise OSError("secret text")
+        raise error
 
     live = opened(Model(), on_run=broken)
     for text in ("Hello", "Again"):
         exchange = ask(live, text)
         assert exchange.run.final_message == "ok" and exchange.failure is None
-    assert "OSError" in caplog.text and "secret text" not in caplog.text
+    assert type(error).__name__ in caplog.text and "secret text" not in caplog.text
+
+
+# a new Conversation
+
+
+def test_the_late_answer_to_an_abandoned_run_does_nothing(stores, caplog):
+    provider = WaitingModel(answer("New."), hold=lambda answered, tools: True, late=calls(NOTE))
+    spawn, kept = Threads(), []
+    live = opened(provider, spawn=spawn, on_run=lambda run, measures: kept.append(run))
+    old = live.state()
+    try:
+        live.ask(old.id, "Save the recipe")
+        assert provider.arrived.wait(WAIT)
+        live.restart(old.id)
+        empty = live.state()
+        assert empty.id != old.id and not empty.working and empty.exchanges == ()
+        assert empty.limits == old.limits
+        live.ask(empty.id, "Hello")
+        spawn.wait()
+        after = live.state()
+        assert not after.working and after.exchanges[0].run.final_message == "New."
+    finally:
+        provider.go.set()
+    spawn.wait(0)
+    assert live.state() is after and kept == [after.exchanges[0].run]
+    assert len(provider.requests) == 2  # the new one and the late one, then no more
+    assert [store.snapshot() for store in stores] == [Store().snapshot()] * 2
+    assert caplog.records == []
+
+
+@pytest.mark.parametrize("late", [answer("Summary."), answer(""), ProviderError("late")])
+def test_a_run_abandoned_while_it_waits_for_a_summary_warns_nobody(caplog, late):
+    position = requests_until_compaction()
+    provider = WaitingModel(answer("ok"), hold=lambda answered, tools: tools is None, late=late)
+    spawn = Threads()
+    live = opened(provider, policy=COMPACTING, spawn=spawn)
+    old = live.state().id
+    try:
+        for _ in range(position - 1):
+            live.ask(old, PAD)
+            spawn.wait()
+        live.ask(old, PAD)
+        assert provider.arrived.wait(WAIT)
+        live.restart(old)
+        live.ask(live.state().id, "Hello")
+        spawn.wait()
+        after, sent = live.state(), len(provider.requests)
+        assert after.exchanges[0].run is not None
+    finally:
+        provider.go.set()
+    spawn.wait(position - 1)
+    assert live.state() is after and len(provider.requests) == sent + 1
+    assert caplog.records == []
+
+
+def test_the_id_left_behind_by_a_new_conversation_is_refused():
+    provider = Model()
+    live = opened(provider)
+    old = live.state().id
+    live.restart(old)
+    state = live.state()
+    with pytest.raises(Closed):
+        live.ask(old, "Hello")
+    with pytest.raises(Closed):
+        live.restart(old)
+    assert live.state() is state and provider.requests == []
+
+
+def test_of_many_threads_with_the_same_id_one_opens_a_new_conversation(stores):
+    live = opened(Model())
+    old, together, outcomes = live.state().id, threading.Barrier(8), []
+
+    def restart():
+        together.wait(WAIT)
+        try:
+            live.restart(old)
+            outcomes.append("opened")
+        except Closed:
+            outcomes.append("closed")
+
+    spawn = Threads()
+    for _ in range(8):
+        spawn(restart)
+    for position in range(8):
+        spawn.wait(position)
+    assert sorted(outcomes) == ["closed"] * 7 + ["opened"]
+    assert len(stores) == 2
+
+
+def test_a_new_conversation_knows_nothing_of_the_one_before(stores):
+    provider = Model(calls(NOTE), answer("Saved."), calls(NOTE), answer("Saved again."))
+    live = opened(provider)
+    ask(live, "First text", protected=True)
+    live.restart(live.state().id)
+    exchange = ask(live, "Second text")
+    assert live.state().exchanges == (exchange,)
+    request = last_request(provider)
+    assert holds(request, "Second text")
+    assert not holds(request, "First text") and "Saved." not in request
+    first, second = (store.list_notes()[-1] for store in stores)
+    assert first.content == "Risotto" and first.id == second.id
+
+
+# the end
+
+
+def test_close_gives_the_store_at_the_start_and_now():
+    live = opened(Model(calls(NOTE), answer("Saved.")))
+    ask(live, "Save the recipe")
+    state = live.state()
+    effects = live.close()
+    (line,) = effect_lines(*effects)
+    assert line.startswith("note ") and line.endswith(": Risotto")
+    assert live.close() == effects
+    for refused in (lambda: live.ask(state.id, "Hello"), lambda: live.restart(state.id)):
+        with pytest.raises(Closed):
+            refused()
+    assert live.state() is state
+
+
+def test_close_tells_only_the_effects_of_the_open_conversation():
+    live = opened(Model(calls(NOTE), answer("Saved.")))
+    ask(live, "Save the recipe")
+    live.restart(live.state().id)
+    assert effect_lines(*live.close()) == []
+
+
+def test_close_does_not_wait_for_the_run(stores, caplog):
+    provider = WaitingModel(calls(NOTE), late=calls(NOTE))
+    spawn, kept = Threads(), []
+    live = opened(provider, spawn=spawn, on_run=lambda run, measures: kept.append(run))
+    try:
+        live.ask(live.state().id, "Save the recipe")
+        assert provider.arrived.wait(WAIT)
+        before = live.state()
+        effects = live.close()
+        assert spawn.started[0].is_alive() and len(effect_lines(*effects)) == 1
+        with pytest.raises(Closed):  # and not Busy
+            live.ask(before.id, "Hello")
+    finally:
+        provider.go.set()
+    spawn.wait()
+    assert live.state() is before and kept == [] and len(provider.requests) == 2
+    assert live.close() == effects and effects[1] == stores[0].snapshot()
+    assert caplog.records == []
+
+
+# abandoned when the model has already answered
+
+
+def restart(live: LiveConversation) -> None:
+    live.restart(live.state().id)
+
+
+def close(live: LiveConversation) -> None:
+    live.close()
+
+
+@pytest.mark.parametrize("abandon", [restart, close])
+def test_a_run_abandoned_during_a_tool_changes_nothing_more(monkeypatch, abandon):
+    states = []
+
+    class AbandoningStore(Store):
+        def add_note(self, content, tags):
+            abandon(live)
+            states.append(live.state())
+            return super().add_note(content, tags)
+
+    monkeypatch.setattr(live_conversation, "Store", AbandoningStore)
+    provider, kept = Model(calls(NOTE), answer("Saved.")), []
+    live = opened(provider, on_run=lambda run, measures: kept.append(run))
+    live.ask(live.state().id, "Save the recipe")
+    assert states == [live.state()] and kept == [] and len(provider.requests) == 1
+
+
+@pytest.mark.parametrize("abandon", [restart, close])
+@pytest.mark.parametrize("error", [None, RuntimeError("secret text")])
+def test_a_run_abandoned_at_its_very_end_changes_nothing_more(monkeypatch, caplog, abandon, error):
+    states = []
+
+    def keep(self, run, *, protected=False):
+        abandon(live)
+        states.append(live.state())
+        if error is not None:
+            raise error
+
+    monkeypatch.setattr(ContextManager, "keep", keep)
+    kept = []
+    live = opened(Model(), on_run=lambda run, measures: kept.append(run))
+    live.ask(live.state().id, "Hello")
+    assert states == [live.state()] and kept == [] and caplog.records == []

@@ -15,6 +15,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from enum import StrEnum
+from typing import Any
 
 from iris.config import ConfigError
 from iris.gates.approval import ApprovalGate, deny_all
@@ -27,6 +28,7 @@ from iris.harness.tool_turn import Outcome
 from iris.harness.turn_controller import TurnController
 from iris.mock_backend.store import Store
 from iris.schemas.context import ContextMeasures, ContextPolicy
+from iris.schemas.llm import LLMResponse
 from iris.schemas.run import AgentRun, Turn
 from iris.schemas.text import is_blank
 from iris.tools import build_registry, send_message
@@ -40,7 +42,14 @@ class Busy(Exception):
 
 
 class Closed(Exception):
-    """The id is not the one of the open Conversation."""
+    """The id is not the one of the open Conversation, or no Conversation is open any more."""
+
+
+class _Abandoned(BaseException):
+    """Ends a Run whose Conversation is no longer open.
+
+    Not an `Exception`: the context manager would take it for a failed summary and go on.
+    """
 
 
 class Fault(StrEnum):
@@ -103,6 +112,27 @@ class ConversationState:
     exchanges: tuple[Exchange, ...]
 
 
+class _AbandonableProvider(LLMProvider):
+    """The Provider as one Conversation sees it, until that Conversation is abandoned."""
+
+    def __init__(self, provider: LLMProvider) -> None:
+        self._provider = provider
+        self.abandoned = False
+
+    def complete(
+        self, messages: list[dict[str, Any]], tools: list[dict] | None = None
+    ) -> LLMResponse:
+        self._check()
+        try:
+            return self._provider.complete(messages, tools)
+        finally:  # in place of an error too: nobody is to be warned of a summary that failed late
+            self._check()
+
+    def _check(self) -> None:
+        if self.abandoned:
+            raise _Abandoned
+
+
 class _Conversation:
     """Everything that belongs to one Conversation, so that it can be replaced whole."""
 
@@ -115,13 +145,15 @@ class _Conversation:
         on_turn: Callable[[_Conversation, Turn], None],
     ) -> None:
         self.store = Store()
+        self.at_start = self.store.snapshot()
+        self.provider = _AbandonableProvider(provider)
         archive = ContextArchive(policy.max_tool_result_tokens)
         registry = build_registry(self.store, archive)
         self.context = ContextManager(
-            identity, policy, archive, complete=provider.complete, risk=registry.risk
+            identity, policy, archive, complete=self.provider.complete, risk=registry.risk
         )
         self.loop = AgentLoop(
-            provider,
+            self.provider,
             registry,
             ApprovalGate(registry, deny_all),
             self.context,
@@ -165,8 +197,12 @@ def _unsent(store: Store, turn: Turn) -> tuple[Unsent, ...]:
 class LiveConversation:
     """The open Conversation; every method may be called from any thread.
 
-    At most one Run is in progress. `on_run` is called in the thread of each Run kept, after the
-    state shows it. `spawn` runs a job, in a daemon thread unless told otherwise.
+    At most one Run of it is in progress. After `restart` or `close` nothing the Run left behind
+    does reaches the state, and it sends no further request.
+
+    `on_run` is called in the thread of each Run kept, after the state shows it. The next Run may
+    start as soon as the state shows the end of one, so two calls may overlap. `spawn` runs a job,
+    in a daemon thread unless told otherwise.
     """
 
     def __init__(
@@ -182,7 +218,9 @@ class LiveConversation:
         self._on_run = on_run
         self._spawn = spawn
         self._lock = threading.Lock()  # held to read or replace a state, never during a Run
-        self._open = _Conversation(provider, identity, policy, controller, self._add_turn)
+        self._new = lambda: _Conversation(provider, identity, policy, controller, self._add_turn)
+        self._open = self._new()
+        self._effects: tuple[dict, dict] | None = None  # set once closed
 
     def state(self) -> ConversationState:
         with self._lock:
@@ -197,8 +235,7 @@ class LiveConversation:
         with self._lock:
             current = self._open
             state = current.state
-            if conversation != state.id:
-                raise Closed
+            self._check_open(conversation)
             if state.working:
                 raise Busy
             if is_blank(request):
@@ -210,10 +247,36 @@ class LiveConversation:
         except Exception as error:  # e.g. no more threads: IRIS must not stay at work for ever
             self._fail(current, error)
 
+    def restart(self, conversation: str) -> None:
+        """Open a new Conversation, abandoning the Run in progress; `Closed` for another id."""
+        with self._lock:
+            self._check_open(conversation)
+            new = self._new()
+            self._open.provider.abandoned = True
+            self._open = new
+
+    def close(self) -> tuple[dict, dict]:
+        """Abandon the Run in progress and refuse any later action.
+
+        Returns the Mock store of the open Conversation at its start and now; again, the same.
+        """
+        with self._lock:
+            if self._effects is None:
+                self._open.provider.abandoned = True
+                self._effects = (self._open.at_start, self._open.store.snapshot())
+            return self._effects
+
+    def _check_open(self, conversation: str) -> None:
+        """Called with the lock held."""
+        if self._effects is not None or conversation != self._open.state.id:
+            raise Closed
+
     def _pursue(self, conversation: _Conversation, request: str, protected: bool) -> None:
         try:
             run = conversation.loop.run(request)
             conversation.context.keep(run, protected=protected)
+        except _Abandoned:
+            return
         except BaseException as error:  # nobody else would see it: not even SystemExit is let go
             self._fail(conversation, error)
             return
@@ -221,12 +284,12 @@ class LiveConversation:
         measures = conversation.context.measures
         reduced = self._reduced(conversation)
         conversation.kept = measures
-        self._update(conversation, working=False, turns=tuple(run.turns), run=run, **reduced)
-        if self._on_run is None:
+        ended = {"turns": tuple(run.turns), "run": run, **reduced}
+        if not self._update(conversation, working=False, **ended) or self._on_run is None:
             return
         try:
             self._on_run(run, measures)
-        except Exception as error:
+        except BaseException as error:  # SystemExit too: in a thread it would end in silence
             _log_fault("on_run callback failed", error)
 
     def _add_turn(self, conversation: _Conversation, turn: Turn) -> None:
@@ -245,10 +308,11 @@ class LiveConversation:
             failure = Failure(Fault.ACCESS, one_line(str(error)))
         else:
             failure = Failure(Fault.UNEXPECTED, type(error).__name__)
-            _log_fault("a request failed", error)
-        self._update(
+        shown = self._update(
             conversation, working=False, failure=failure, compacted=False, restarted=False
         )
+        if shown and failure.fault is Fault.UNEXPECTED:
+            _log_fault("a request failed", error)
 
     @staticmethod
     def _reduced(conversation: _Conversation) -> dict[str, bool]:
@@ -259,10 +323,16 @@ class LiveConversation:
             "restarted": now.restarts > before.restarts,
         }
 
-    def _update(self, conversation: _Conversation, *, working: bool, **changes: object) -> None:
-        """Replace the state with one whose last exchange has the changes."""
+    def _update(self, conversation: _Conversation, *, working: bool, **changes: object) -> bool:
+        """Replace the state with one whose last exchange has the changes.
+
+        False, and nothing changes, when the Conversation was abandoned.
+        """
         with self._lock:
+            if conversation.provider.abandoned:
+                return False
             state = conversation.state
             *earlier, last = state.exchanges
             exchanges = (*earlier, replace(last, **changes))
             conversation.state = replace(state, working=working, exchanges=exchanges)
+            return True
