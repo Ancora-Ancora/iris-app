@@ -11,13 +11,18 @@ dependencies = [
   "anthropic>=2.20,<3",
   "pydantic>=2.12,<3",
   "jsonschema>=4.20,<5",
+  "fastapi>=0.168,<1",
+  "uvicorn>=0.58,<1",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "httpx2"]
 
 [tool.setuptools.packages.find]
 include = ["iris*"]
+
+[tool.setuptools.package-data]
+"iris.web" = ["static/*", "static/fonts/*"]
 
 [tool.pytest.ini_options]
 markers = ["live: calls the real model"]
