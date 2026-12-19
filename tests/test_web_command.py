@@ -121,7 +121,9 @@ def test_effects_at_the_end(started, capsys, end):
     assert signal.getsignal(signal.SIGINT) is handler
 
 
-def test_second_interruption_does_not_cut_the_effects(started, monkeypatch, capsys):
+@pytest.fixture
+def second_interruption(monkeypatch):
+    """A Ctrl-C that arrives when the command is about to print the effects."""
     real = command.print_effects
 
     def interrupted(before, after):
@@ -129,17 +131,25 @@ def test_second_interruption_does_not_cut_the_effects(started, monkeypatch, caps
         real(before, after)
 
     monkeypatch.setattr(command, "print_effects", interrupted)
+
+
+def test_second_interruption_does_not_cut_the_effects(started, capsys, second_interruption):
     assert started(end=KeyboardInterrupt())[0] == 0
     assert capsys.readouterr().err == "\n[no effects]\n"
 
 
-def test_interrupted_at_start(monkeypatch, capsys):
-    def interrupted(settings):
+@pytest.mark.parametrize("step", ["load_settings", "create_provider", "load_system_prompt", "open_socket"])
+def test_interrupted_at_start(started, monkeypatch, capsys, second_interruption, step):
+    def interrupted(*args):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(command, "create_provider", interrupted)
+    started()  # puts the scripted model in place
+    capsys.readouterr()
+    monkeypatch.setattr(command, step, interrupted)
+    handler = signal.getsignal(signal.SIGINT)
     assert command.main([]) == 0
-    assert capsys.readouterr() == ("", "")
+    assert capsys.readouterr() == ("", "\n[no effects]\n")
+    assert signal.getsignal(signal.SIGINT) is handler
 
 
 @pytest.mark.parametrize("port", ["80", "1023", "65536", "70000", "molti", "-1", "", "8700.0", "٨٧٠٠", "9" * 5000])
@@ -264,7 +274,7 @@ def test_only_the_loopback_address():
 
 CHILD = textwrap.dedent(
     """
-    import runpy, sys, threading
+    import runpy, signal, sys, threading
     import iris.harness.gateway as gateway
     import iris.web.server as server
     from iris.harness.gateway import LLMProvider
@@ -279,6 +289,15 @@ CHILD = textwrap.dedent(
                 threading.Event().wait()
             return calls(("save_note", {"content": "Buy milk"}))
 
+    if "--interrupt-when-restored" in sys.argv:
+        sys.argv.remove("--interrupt-when-restored")
+        real = signal.signal
+        def restored(number, handler):
+            before = real(number, handler)
+            if handler is signal.default_int_handler:
+                signal.raise_signal(number)
+            return before
+        signal.signal = restored
     if "--broken" in sys.argv:
         sys.argv.remove("--broken")
         def broken(state):
@@ -406,6 +425,21 @@ def test_interruptions_until_the_process_is_gone(tmp_path):
             child.interrupt()
             time.sleep(0.001)
         assert (child.wait(), child.err()) == (0, "\n[no effects]\n")
+
+
+def test_process_never_takes_interruptions_back(tmp_path):
+    """Handing SIGINT back before the process is gone would leave a moment for a stack trace."""
+    with Child(tmp_path, "--interrupt-when-restored") as child:
+        child.line()
+        child.interrupt()
+        assert (child.wait(), child.err()) == (0, "\n[no effects]\n")
+
+
+def test_closed_output_ends_the_command(tmp_path):
+    """Nobody can read the address, e.g. `| true`: the end is the one of the chat."""
+    with Child(tmp_path) as child:
+        child.process.stdout.close()  # long before the command has started
+        assert (child.wait(WAIT), child.err()) == (0, "\n[no effects]\n")
 
 
 def test_interrupted_with_a_request_half_sent(tmp_path):

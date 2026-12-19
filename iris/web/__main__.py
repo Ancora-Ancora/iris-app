@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import os
 import signal
 import sys
 import threading
@@ -16,6 +17,7 @@ from iris.harness.problems import one_line
 from iris.harness.prompt_loader import load_system_prompt
 from iris.harness.turn_controller import TurnController
 from iris.live_conversation import LiveConversation
+from iris.mock_backend.store import Store
 from iris.run_output import context_log, limits_warning, measures_line, stop_line
 from iris.schemas.context import ContextMeasures
 from iris.schemas.run import AgentRun
@@ -75,12 +77,20 @@ class _Report:
 
 
 def _ignore_interruptions() -> None:
-    """From here on Ctrl-C does not cut the end short; `main` restores the handler."""
+    """From here on Ctrl-C does not cut the end short; `main` restores the handler for its caller."""
     if threading.current_thread() is threading.main_thread():  # no other thread may set it
         signal.signal(signal.SIGINT, signal.SIG_IGN)
 
 
+def _discard_output() -> None:
+    """Send what standard output still holds nowhere, so that the flush at exit does not fail."""
+    nowhere = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(nowhere, sys.stdout.fileno())
+    os.close(nowhere)
+
+
 def _run(args: argparse.Namespace) -> int:
+    """The whole command; on return interruptions are ignored."""
     report = _Report()
     try:
         settings = load_settings(
@@ -107,9 +117,13 @@ def _run(args: argparse.Namespace) -> int:
         )
         listener = open_socket(port)
     except (ConfigError, FileNotFoundError, ValueError, ProviderError) as error:
+        _ignore_interruptions()
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
         return 1
-    except KeyboardInterrupt:  # no Conversation was open: there is nothing to tell
+    except KeyboardInterrupt:  # no request was possible yet: the effects are those of a new store
+        _ignore_interruptions()
+        store = Store().snapshot()
+        report.end(store, store)
         return 0
     with context_log(args.verbose):
         try:
@@ -128,6 +142,8 @@ def _run(args: argparse.Namespace) -> int:
                 _ignore_interruptions()
         except KeyboardInterrupt:
             pass
+        except BrokenPipeError:  # nobody can read the address, e.g. `| true`
+            _discard_output()
         finally:
             report.end(*live.close())
     return 0
@@ -144,6 +160,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    code = main()
-    _ignore_interruptions()  # the interpreter takes a moment to end, and would print a stack trace
-    sys.exit(code)
+    # Not `main`: the process is about to end, and an interruption would print a stack trace.
+    sys.exit(_run(_parse_args(None)))

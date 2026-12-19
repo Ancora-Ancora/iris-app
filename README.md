@@ -264,7 +264,8 @@ provider and its key, as the chat does.
 - Standard output holds only the address. Without `--verbose` standard error shows the warnings on
   the Context, as in the chat, and unexpected faults; requests and answers are never printed.
 - Ctrl-C ends the command within a few seconds, also while IRIS is working, with the effects of the
-  open conversation and exit status 0. A configuration or identity error, an invalid port or one
+  open conversation and exit status 0; so does a standard output closed before the address is
+  printed (e.g. `| true`). A configuration or identity error, an invalid port or one
   already in use prints one `iris: ...` line and exits 1. A missing sign-in known only at the first
   request is shown in the page, and the command goes on.
 
