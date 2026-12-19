@@ -206,7 +206,7 @@ def _chat(args: argparse.Namespace) -> int:
         print(file=sys.stderr)  # the terminal leaves the cursor after the prompt or `^C`
     except BrokenPipeError:  # nobody reads the answers any more, e.g. `| head -1`
         _discard_output()
-    except ConfigError as error:  # e.g. no Claude sign-in, known only at the first request
+    except ConfigError as error:  # e.g. no sign-in, known only at the first request
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
         return 1
     finally:

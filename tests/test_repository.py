@@ -41,3 +41,9 @@ def test_env_example_keeps_model_and_provider_commented():
     text = example.read_text()
     assert "ANTHROPIC_API_KEY" in text
     assert "ant auth login" in text
+
+
+def test_commands_of_the_loop_name_no_vendor():
+    for name in ("agent_hello.py", "chat.py"):
+        source = (ROOT / "iris" / name).read_text(encoding="utf-8")
+        assert re.findall(r"(?i)openai|anthropic|claude", source) == [], name

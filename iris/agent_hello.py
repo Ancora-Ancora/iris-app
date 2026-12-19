@@ -96,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             with context_log(args.verbose):
                 run = loop.run(request)
-        except ConfigError as error:  # e.g. no Claude sign-in, known only at the first request
+        except ConfigError as error:  # e.g. no sign-in, known only at the first request
             print(f"iris: {one_line(str(error))}", file=sys.stderr)
             return 1
         print(stop_line(run), file=sys.stderr)
