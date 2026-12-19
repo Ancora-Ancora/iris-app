@@ -10,10 +10,17 @@ const thread = byId("thread");
 const exchanges = byId("exchanges");
 const draft = byId("draft");
 const keep = byId("keep");
-const news = byId("news");
+const news = byId("news"); // what a screen reader is told of the Runs and of the server
+const refusal = byId("refusal"); // and of a refused action: neither text takes the other's place
+const desk = byId("desk");
+const bar = byId("bar");
+const dialog = byId("restart");
+const restartButton = byId("new");
+const confirmButton = byId("confirm");
 const needServer = document.querySelectorAll("#send, .examples button");
 const refusals = document.querySelectorAll("[data-refusal]");
 const placeholder = draft.placeholder;
+const things = new WeakMap(); // the entry each item of the column was drawn from, as text
 
 let shown = null; // the last state drawn, as the text it came in
 let conversation = null; // its id
@@ -24,8 +31,8 @@ let sending = false; // an action is waiting for its answer
 let sent = 0; // the number of the last request to the server
 let latest = 0; // the number of the last one whose outcome was used
 let atEnd = true; // the person is looking at the end of the thread
-let refused = false; // the notice of a refusal is shown
 let outdated = false; // the state is wanted again at once
+let leaving = null; // the id of the Conversation the open dialog is about
 let endPause = () => {};
 
 // Drawing
@@ -83,9 +90,55 @@ function fill(element, exchange) {
   find("working").hidden = exchange.ended;
 }
 
+/** Bring one list of the column up to date; the items that stay are not touched, nor is the focus. */
+function drawPile(name, entries) {
+  const pile = byId(name);
+  const list = pile.querySelector("ul");
+  const texts = entries.map((entry) => JSON.stringify(entry));
+  for (const item of [...list.children]) {
+    if (!texts.includes(things.get(item))) item.remove();
+  }
+  entries.forEach(({ title, text, exchange }, i) => {
+    const there = list.children[i];
+    if (there && things.get(there) === texts[i]) return;
+    const item = copy("thing");
+    put(item, "title", title);
+    put(item, "more", text);
+    item.firstElementChild.dataset.exchange = exchange;
+    things.set(item, texts[i]);
+    list.insertBefore(item, there ?? null);
+  });
+  while (list.children.length > entries.length) list.lastElementChild.remove();
+  pile.hidden = entries.length === 0;
+}
+
+function drawColumn({ summary, ...piles }) {
+  for (const name of ["messages", "reminders", "notes", "missed"]) drawPile(name, piles[name]);
+  byId("nothing").hidden = desk.querySelector(".thing") !== null;
+  byId("summary").textContent = summary;
+  bar.hidden = false;
+}
+
+/** Open or close the column where it is a sheet; on a wide screen nothing changes. */
+function setSheet(open) {
+  document.querySelector("main").classList.toggle("sheet", open);
+  bar.setAttribute("aria-expanded", open);
+}
+
+/** Mark the request an item of the column came from, and bring the person there. */
+function goTo(position) {
+  setSheet(false);
+  exchanges.querySelector(".lit")?.classList.remove("lit");
+  const exchange = exchanges.children[position].querySelector(".exchange");
+  exchange.classList.add("lit");
+  exchange.scrollIntoView({ block: "start" });
+  look(); // at once: the thread has just changed height, and may go back to its end
+  exchange.querySelector(".request").focus({ preventScroll: true });
+}
+
 /** Tell a screen reader the last piece of news, and only that. */
-function announce(text) {
-  if (news.textContent !== text) news.textContent = text;
+function announce(text, region = news) {
+  if (region.textContent !== text) region.textContent = text;
 }
 
 function announceRun(exchange) {
@@ -106,23 +159,32 @@ function draw(state, text) {
   if (text === shown) return;
   const now = state.exchanges.map((exchange) => JSON.stringify(exchange)); // before any change
   const first = shown === null;
+  const held = [thread, desk].find((part) => part.contains(document.activeElement));
   if (state.id !== conversation) {
     conversation = state.id;
     drawn = [];
     exchanges.replaceChildren();
-    if (!refused) announce("");
+    setSheet(false);
+    atEnd = true;
+    announce("");
   }
   state.exchanges.forEach((exchange, i) => {
     if (now[i] === drawn[i]) return;
     if (i === drawn.length) exchanges.append(copy("exchange"));
     fill(exchanges.children[i], exchange);
     drawn[i] = now[i];
-    if (!first && !refused && i === state.exchanges.length - 1) announceRun(exchange);
+    if (!first && i === state.exchanges.length - 1) announceRun(exchange);
   });
+  drawColumn(state.column);
   byId("empty").hidden = state.exchanges.length > 0;
   working = state.working;
   shown = text;
   if (atEnd) scrollToEnd();
+  if (held && !held.contains(document.activeElement)) {
+    // What had the focus is gone: the keyboard goes on from beside it.
+    if (held === desk) bar.focus(); // it takes the focus on a narrow screen only
+    if (document.activeElement !== bar) held.focus({ preventScroll: true });
+  }
 }
 
 /** Draw a state and tell whether it could be drawn; if not, the next one is drawn from nothing. */
@@ -141,6 +203,8 @@ function show(state, text) {
 function drawControls() {
   const ready = online && !working && !sending;
   for (const button of needServer) button.disabled = !ready;
+  restartButton.disabled = !online;
+  confirmButton.disabled = !online || sending;
   draft.placeholder = working ? draft.dataset.working : placeholder;
 }
 
@@ -152,14 +216,15 @@ function drawOnline(answers) {
   notice.hidden = online;
 }
 
-/** Show the notice for the refusal `code`, or none. While it is shown, it stays the last news. */
+/** Show the notice for the refusal `code`, or none. */
 function drawRefusal(code) {
-  refused = code !== null;
+  let told = "";
   const known = [...refusals].some((notice) => notice.dataset.refusal === code);
   for (const notice of refusals) {
     notice.hidden = code === null || notice.dataset.refusal !== (known ? code : "other");
-    if (!notice.hidden) announce(notice.textContent);
+    if (!notice.hidden) told = notice.textContent;
   }
+  announce(told, refusal); // emptied with the notice, so that the same one is told again
 }
 
 // The server
@@ -178,22 +243,22 @@ async function call(path, body) {
     options.body = JSON.stringify(body);
   }
   let text, answer;
-  let refusal = null;
+  let code = null;
   try {
     const response = await fetch(path, options);
     text = await response.text();
     answer = JSON.parse(text);
-    if (!response.ok) refusal = answer.error ?? SILENT;
+    if (!response.ok) code = answer.error ?? SILENT;
   } catch {
-    refusal = SILENT; // also when something else answers in place of the server of the page
+    code = SILENT; // also when something else answers in place of the server of the page
   }
   if (number > latest) {
     latest = number;
-    if (refusal === null && !show(answer, text)) refusal = SILENT;
-    drawOnline(refusal !== SILENT);
+    if (code === null && !show(answer, text)) code = SILENT;
+    drawOnline(code !== SILENT);
     drawControls();
   }
-  return refusal;
+  return code;
 }
 
 function updateNow() {
@@ -201,19 +266,24 @@ function updateNow() {
   endPause();
 }
 
-/** Send a request: the text in the box, or an example, which leaves the box alone. */
-async function send(text, { fromBox }) {
-  if (!online || working || sending || !text.trim()) return;
+/** Do one action of the person, with no update beside it. Return the refusal, or null. */
+async function act(path, body) {
   sending = true;
   drawControls();
   drawRefusal(null);
-  let refusal;
   try {
-    refusal = await call("/api/requests", { conversation, text, keep: keep.checked });
+    return await call(path, body);
   } finally {
     sending = false;
+    drawControls();
   }
-  if (refusal === null) {
+}
+
+/** Send a request: the text in the box, or an example, which leaves the box alone. */
+async function send(text, { fromBox }) {
+  if (!online || working || sending || !text.trim()) return;
+  const code = await act("/api/requests", { conversation, text, keep: keep.checked });
+  if (code === null) {
     if (fromBox && draft.value.startsWith(text)) {
       draft.setRangeText("", 0, text.length, "preserve"); // what was added meanwhile stays
     }
@@ -222,10 +292,21 @@ async function send(text, { fromBox }) {
     // The button just used is disabled or gone: the keyboard goes on from the thread.
     if (document.activeElement.matches("body, :disabled")) thread.focus({ preventScroll: true });
   } else {
-    drawRefusal(refusal);
+    drawRefusal(code);
     updateNow();
   }
-  drawControls();
+}
+
+/** End the Conversation `id` and start a new one; the text being written stays. */
+async function restart(id) {
+  if (!online || sending) return;
+  const code = await act("/api/conversation", { conversation: id });
+  if (code === null) {
+    announce(byId("empty").querySelector("h2").textContent);
+  } else {
+    drawRefusal(code === "closed" ? "restart-closed" : "restart-silent");
+    updateNow();
+  }
 }
 
 /** Keep the page up to date, one request at a time and none beside an action. */
@@ -263,6 +344,29 @@ draft.addEventListener("input", () => drawRefusal(null));
 document.querySelector(".examples").addEventListener("click", (event) => {
   const example = event.target.closest("button");
   if (example) send(example.textContent, { fromBox: false });
+});
+
+bar.addEventListener("click", () => setSheet(bar.getAttribute("aria-expanded") === "false"));
+
+desk.addEventListener("click", (event) => {
+  const thing = event.target.closest(".thing");
+  if (thing) goTo(Number(thing.dataset.exchange));
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || bar.getAttribute("aria-expanded") === "false") return;
+  setSheet(false);
+  bar.focus();
+});
+
+restartButton.addEventListener("click", () => {
+  leaving = conversation; // if another page starts a new one meanwhile, that one is not lost
+  dialog.showModal();
+});
+byId("cancel").addEventListener("click", () => dialog.close());
+confirmButton.addEventListener("click", () => {
+  dialog.close();
+  restart(leaving);
 });
 
 const look = () => {

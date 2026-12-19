@@ -129,3 +129,35 @@ def test_examples_are_requests_the_demo_can_pursue(start):
         "Scrivi a Marta che arrivo alle 8",
     )
     assert [text for text in start.texts if text in demo_pagina.REQUESTS] == list(examples)
+
+
+def test_page_holds_the_words_of_the_column_and_of_a_new_conversation(start):
+    words = " ".join(start.texts)
+    for text in (
+        "Questa conversazione",
+        "Simulato, non conservato",
+        "Messaggi inviati",
+        "Promemoria",
+        "Note",
+        "Non fatto",
+        "Qui trovi note, promemoria e messaggi di questa conversazione.",
+        "Apri",
+        "Chiudi",
+        "Nuova conversazione",
+        "Ricominciare da zero? Messaggi, note e promemoria di questa conversazione andranno persi.",
+        "Ricomincia",
+        "Annulla",
+    ):
+        assert text in words
+
+
+def test_dialog_starts_closed_on_the_harmless_choice(start):
+    assert [attrs.get("open", "closed") for tag, attrs in start.tags if tag == "dialog"] == ["closed"]
+    focused = [attrs for _, attrs in start.tags if "autofocus" in attrs]
+    assert [attrs.get("id") for attrs in focused] == ["cancel"]
+
+
+def test_sheet_starts_closed(start):
+    bars = [attrs for _, attrs in start.tags if "aria-expanded" in attrs]
+    assert [bar["aria-expanded"] for bar in bars] == ["false"]
+    assert bars[0]["aria-controls"] in {attrs.get("id") for _, attrs in start.tags}

@@ -11,7 +11,7 @@
 <body>
 <main>
   <section class="talk">
-    <header><h1>IRIS</h1></header>
+    <header><h1>IRIS</h1><button class="quiet" id="new" type="button" disabled>Nuova conversazione</button></header>
 
     <div class="thread" id="thread" role="region" aria-label="Conversazione" tabindex="0">
       <div class="empty" id="empty" hidden>
@@ -30,6 +30,12 @@
     <p class="alert" data-refusal="closed" hidden>Richiesta non inviata: la conversazione che vedevi è finita. Qui sopra c'è quella nuova.</p>
     <p class="alert" data-refusal="silent" hidden>Non so se la richiesta è arrivata: prima di inviarla di nuovo, controlla se compare qui sopra.</p>
     <p class="alert" data-refusal="other" hidden>Richiesta non inviata: IRIS non può accettare questo testo.</p>
+    <p class="alert" data-refusal="restart-closed" hidden>La conversazione che vedevi era già finita. Qui sopra c'è quella aperta ora.</p>
+    <p class="alert" data-refusal="restart-silent" hidden>Non so se la nuova conversazione è iniziata: guarda se qui sopra ci sono ancora i messaggi di prima.</p>
+
+    <button class="bar" id="bar" type="button" aria-expanded="false" aria-controls="desk" hidden>
+      <b id="summary"></b><span class="to-open">Apri</span><span class="to-close">Chiudi</span>
+    </button>
 
     <form class="composer" id="composer">
       <label class="sr" for="draft">Richiesta</label>
@@ -41,18 +47,32 @@
     </form>
   </section>
 
-  <aside class="desk" aria-labelledby="desk-title">
+  <aside class="desk" id="desk" tabindex="-1" aria-labelledby="desk-title">
     <header><h2 id="desk-title">Questa conversazione</h2><span>Simulato, non conservato</span></header>
+    <section class="pile" id="messages" hidden><h3>Messaggi inviati</h3><ul></ul></section>
+    <section class="pile" id="reminders" hidden><h3>Promemoria</h3><ul></ul></section>
+    <section class="pile" id="notes" hidden><h3>Note</h3><ul></ul></section>
+    <section class="pile missed" id="missed" hidden><h3>Non fatto</h3><ul></ul></section>
+    <p class="nothing" id="nothing" hidden>Qui trovi note, promemoria e messaggi di questa conversazione.</p>
   </aside>
 </main>
 
+<dialog id="restart" aria-labelledby="question">
+  <p id="question"><strong>Ricominciare da zero?</strong> Messaggi, note e promemoria di questa conversazione andranno persi.</p>
+  <div class="decide">
+    <button class="yes" id="confirm" type="button">Ricomincia</button>
+    <button id="cancel" type="button" autofocus>Annulla</button>
+  </div>
+</dialog>
+
 <p class="sr" id="news" role="status"></p>
+<p class="sr" id="refusal" role="status"></p>
 
 <template id="exchange">
   <div>
     <p class="notice"></p>
     <article class="exchange">
-      <p class="request"></p>
+      <p class="request" tabindex="-1"></p>
       <p class="kept">Tenuto a mente per tutta la conversazione</p>
       <div class="unsent"></div>
       <p class="stopped"></p>
@@ -72,6 +92,10 @@
     <span class="mark failed" role="img" aria-label="non riuscito">!</span>
     <div><span class="text"></span><small class="detail"></small></div>
   </li>
+</template>
+
+<template id="thing">
+  <li><button class="thing" type="button"><b class="title"></b><span class="more"></span></button></li>
 </template>
 
 <template id="unsent">
