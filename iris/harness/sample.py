@@ -19,15 +19,20 @@ from iris.harness.context_manager import ContextManager
 from iris.harness.gateway import LLMProvider
 from iris.harness.loop import AgentLoop
 from iris.harness.scripted import FakeClock, answer
+from iris.harness.tokens import estimate, message_tokens
 from iris.harness.turn_controller import TurnController
 from iris.mock_backend.store import Store
-from iris.schemas.context import ContextMeasures, ContextPolicy
-from iris.schemas.llm import LLMResponse
+from iris.schemas.context import ContextMeasures, ContextPolicy, Message
+from iris.schemas.llm import LLMResponse, Usage
 from iris.tools import build_registry
 
 SYSTEM = "You are IRIS, a personal assistant. Answer briefly."
 MARKER = "Fact: "
-MAX_SUMMARY_CHARS = 470  # the length limit of the simulated summary
+# Length limit of the simulated summary. It is what makes the policies differ: at 470 characters
+# the summary holds the newest facts and the three the questions need survive in "on", while in
+# "on, aggressive" (compacting later, with four long facts at the end) the oldest, the locker
+# code, is cut. Limits from about 450 to 500 give the same result; re-check the tests if it moves.
+MAX_SUMMARY_CHARS = 470
 START = datetime(2026, 12, 18, 8, 30, tzinfo=timezone(timedelta(hours=1)))
 STEP = timedelta(minutes=9)  # between the starts of two requests
 
@@ -113,7 +118,10 @@ _SENTENCE = re.compile(re.escape(MARKER) + r"[^.\n]*\.")
 
 
 def simulated_summary(messages: list[dict]) -> LLMResponse:
-    """The sentences marked as facts, newest first, up to a fixed length; those of an earlier summary included."""
+    """The sentences marked as facts, newest first, up to a fixed length; those of an earlier summary included.
+
+    Reports an estimated usage: the tokens of the request it gets and of its answer.
+    """
     chronological: list[str] = []
     for message in messages:
         if message["role"] == "system":
@@ -132,7 +140,9 @@ def simulated_summary(messages: list[dict]) -> LLMResponse:
         if size > MAX_SUMMARY_CHARS:
             break
         chosen.append(sentence)
-    return answer("\n".join(chosen))
+    text = "\n".join(chosen)
+    request = sum(message_tokens(Message(m["role"], str(m["content"]))) for m in messages)
+    return answer(text, Usage(request, estimate(text)))
 
 
 @dataclass(frozen=True)

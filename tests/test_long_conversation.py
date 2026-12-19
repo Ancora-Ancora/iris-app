@@ -5,10 +5,11 @@ from iris.harness.sample import (
     EXCHANGES,
     FACTS,
     SAMPLE_POLICIES,
+    SYSTEM,
     run_sample,
     simulated_summary,
 )
-from iris.harness.tokens import message_tokens, tools_tokens
+from iris.harness.tokens import estimate, message_tokens, tools_tokens
 from iris.harness.tool_turn import offered
 from iris.mock_backend.store import Store
 from iris.schemas.context import Message
@@ -75,10 +76,9 @@ def test_on_costs_less_than_off():  # AC4
 def test_prefix_reused_after_each_compaction_is_only_tools_and_head():  # AC4
     result = run_sample(POLICIES["on"])
     measures = result.measures.requests
-    system = result.requests[0][0]
-    assert system["role"] == "system"
+    assert result.requests[0][0] == {"role": "system", "content": SYSTEM}
     base = tools_tokens(offered(build_registry(Store(), ContextArchive()))) + message_tokens(
-        Message("system", system["content"])
+        Message("system", SYSTEM)
     )
     assert measures[0].reused == 0
     compacted = 0
@@ -115,3 +115,10 @@ def test_simulated_summary_copies_marked_sentences_newest_first_within_its_limit
     assert response.finish_reason == "stop" and not response.tool_calls
     assert response.content.index("second") < response.content.index("first")
     assert simulated_summary(messages) == response
+
+
+def test_simulated_summary_reports_the_estimated_usage():
+    messages = [{"role": "user", "content": "Fact: the sky is grey."}]
+    reply = simulated_summary(messages)
+    assert reply.usage.input_tokens == message_tokens(Message("user", messages[0]["content"]))
+    assert reply.usage.output_tokens == estimate(reply.content) > 0

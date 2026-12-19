@@ -265,7 +265,9 @@ the answer to the approval question is simulated and shown (`simulated answer: n
 .venv/bin/python -m iris.demo_ciclo tempo         # a simulated clock past the time limit: max_time
 .venv/bin/python -m iris.demo_ciclo costo         # a simulated usage past the token limit: max_cost
 .venv/bin/python -m iris.demo_ciclo chiedi        # you are really asked on the terminal (s/y)
+.venv/bin/python -m iris.demo_contesto             # the 30-exchange Conversation, compaction off and on: one table, the fact lost and where it is archived
 .venv/bin/python -m iris.demo_contesto archivio  # a huge result archived, read back in part with read_archive
+.venv/bin/python -m iris.demo_contesto ripartenza  # a Restart from a clean context: the Handoff, restarts: 1, the peak within the budget
 .venv/bin/python -m iris.demo_contesto budget    # a request stopped by the context budget: 0 requests sent
 ```
 
@@ -388,7 +390,7 @@ yet run.
 | results that can be sent | unpaired surrogates in a Tool result become `U+FFFD` | `iris/tools/registry.py` | `tests/test_registry.py::test_lone_surrogates_in_a_result_become_replacement_characters`, `tests/test_tool_turn.py::test_second_request_encodes_when_a_tool_returns_a_surrogate` |
 | context limits | `IRIS_CONTEXT_MAX_TOKENS`, `IRIS_MAX_TOOL_RESULT_TOKENS` (minimum 500), `IRIS_COMPACT_THRESHOLD`, `IRIS_KEEP_RECENT`, named in errors | `iris/config.py` | `tests/test_config.py` |
 | context measures | `agent_hello --verbose` and `--trace` show the measures | `iris/agent_hello.py` | `tests/test_agent_hello.py` (`test_verbose_shows_the_context_measures`, `test_trace_holds_the_measures`, `test_restart_in_the_measures_and_the_trace`, `test_context_over_budget`) |
-| context demo | `iris.demo_contesto` shows an archived result read back in part (`archivio`) and a request stopped by the budget (`budget`) with a scripted model | `iris/demo_contesto.py` | `tests/test_demo_contesto.py` |
+| context demo | `iris.demo_contesto` with a scripted model: no argument compares compaction off and on over the 30 exchanges (table, first fact lost, its archive reference; the table is in `docs/context.md`); `archivio` an archived result read back in part; `ripartenza` a Restart with its Handoff; `budget` a request stopped by the budget | `iris/demo_contesto.py`, `docs/context.md` | `tests/test_demo_contesto.py` (`test_default_compares_the_configurations_in_one_table`, `test_default_names_the_lost_fact_and_the_archive_holds_it`, `test_restart_shows_the_handoff_and_the_measures`, `test_the_document_holds_the_output_of_the_demo`) |
 | compaction and Restart in the command | `agent_hello` builds the manager with `context_policy(settings)`, the summary request and the risk of each Tool | `iris/agent_hello.py` | `tests/test_agent_hello.py` (`test_compaction_is_shown_only_with_verbose`, `test_restart_is_shown_once_by_default`) |
 | context warnings | one line for a failed archiving or summary and for each Restart, whatever the options; compactions only with `--verbose` | `iris/run_output.py` (`context_log`) | `tests/test_agent_hello.py` (`test_restart_is_shown_once_by_default`, `test_failed_summary_is_one_line_and_the_run_goes_on`, `test_handlers_and_levels_are_restored_without_verbose`) |
 | budget and threshold too close | a warning before the Run when the result threshold is above half the budget | `iris/run_output.py` (`limits_warning`) | `tests/test_agent_hello.py` (`test_limits_warning_when_the_threshold_is_above_half_the_budget`, `test_no_limits_warning_at_4000_or_by_default`) |
