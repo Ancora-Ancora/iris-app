@@ -1,0 +1,80 @@
+"""What the page says, in Italian: every sentence composed on the server."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+NOTICE_COMPACTED = "I messaggi più vecchi sono stati riassunti. IRIS può ancora rileggerli."
+NOTICE_RESTARTED = "Ho ricominciato con l'essenziale: alcuni dettagli ora sono solo in archivio."
+
+STOPPED = "Fermata prima di finire"
+STOPPED_INCOMPLETE = "Risposta incompleta"
+
+ANSWER_STOPPED = "Mi sono fermata prima di finire"
+ANSWER_NO_MODEL = "Non riesco a raggiungere il modello."
+ANSWER_BUDGET = "Non ci sta più nulla: scrivi un messaggio più breve o apri una nuova conversazione."
+ANSWER_CUT_SHORT = "Il modello si è interrotto prima di rispondere."
+ANSWER_NO_TEXT = "Non ho scritto una risposta."
+ANSWER_NO_TEXT_STEPS = "Non ho scritto una risposta: qui sotto trovi cosa ho fatto."
+ANSWER_ACCESS = "Non ho accesso al modello. Non ricorderò questa richiesta."
+ANSWER_UNEXPECTED = "Qualcosa è andato storto. Non ricorderò questa richiesta."
+
+NO_RESULTS = "Nessun risultato"
+NO_MEMORIES = "Nessun ricordo"
+
+_WEEKDAYS = ("lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica")
+_MONTHS = (
+    "gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno",
+    "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre",
+)  # fmt: skip
+
+
+def date_text(moment: datetime) -> str:
+    """`domenica 20 dicembre 2026, 17:00`, in the computer's time zone for a dated instant."""
+    if moment.tzinfo is not None:
+        moment = moment.astimezone()
+    day = _WEEKDAYS[moment.weekday()]
+    return f"{day} {moment.day} {_MONTHS[moment.month - 1]} {moment.year}, {moment:%H:%M}"
+
+
+def limit_answer(unit: str | None, value: int | None) -> str:
+    """The answer for a limit; `unit` is `turns`, `seconds` or `tokens`."""
+    if value is None or unit is None:
+        return f"{ANSWER_STOPPED}."
+    words = {"turns": ("turno", "turni"), "seconds": ("secondo", "secondi"), "tokens": ("token", "token")}
+    one, many = words[unit]
+    return f"{ANSWER_STOPPED}: ho raggiunto il limite di {value} {one if value == 1 else many}."
+
+
+def steps_title(count: int, not_done: int) -> str:
+    title = f"{count} passaggi"
+    if not_done == 1:
+        return f"{title}, 1 non riuscito"
+    return f"{title}, {not_done} non riusciti" if not_done else title
+
+
+_STATUS_WORDS = {"done": "fatto", "denied": "negato", "failed": "non riuscito"}
+
+
+def step_text(tool: str, status: str, *, query: str | None = None, name: str | None = None) -> str:
+    """The sentence of a step; `query` and `name` are left out of it when not known."""
+    done = status == "done"
+    if tool == "search_web":
+        if done:
+            return f"Ha cercato «{query}»" if query else "Ha cercato sul web"
+        return f"Ricerca «{query}» non riuscita" if query else "Ricerca non riuscita"
+    fixed = {
+        "save_note": ("Ha salvato una nota", "Nota non salvata"),
+        "set_reminder": ("Ha creato un promemoria", "Promemoria non creato"),
+        "recall": ("Ha cercato tra i ricordi", "Ricerca tra i ricordi non riuscita"),
+        "read_archive": ("Ha riletto l'archivio", "Rilettura dell'archivio non riuscita"),
+    }
+    if tool in fixed and status != "denied":
+        return fixed[tool][0 if done else 1]
+    if tool == "send_message":
+        if done:
+            return f"Ha inviato un messaggio a {name}" if name else "Ha inviato un messaggio"
+        if status == "denied" and name:
+            return f"Messaggio a {name} non inviato"
+        return "Messaggio non inviato"
+    return f"{tool}: {_STATUS_WORDS.get(status, status)}"

@@ -1,0 +1,407 @@
+import json
+import os
+import time
+
+import pytest
+
+from iris.config import ConfigError
+from iris.harness.gateway import ProviderError
+from iris.harness.scripted import ScriptedProvider, answer, calls
+from iris.harness.tool_turn import DENIED
+from iris.harness.turn_controller import TurnController
+from iris.live_conversation import (
+    ConversationState,
+    Exchange,
+    Failure,
+    Fault,
+    Limits,
+    LiveConversation,
+    Unsent,
+)
+from iris.schemas.context import ContextPolicy
+from iris.schemas.llm import LLMResponse, ToolCall, Usage
+from iris.schemas.run import AgentRun, StopReason, Turn
+from iris.schemas.tools import ToolResult
+from iris.web.view import page, read_steps
+
+NOTE = ("save_note", {"content": "Risotto", "tags": []})
+MESSAGE = ("send_message", {"to": "Marta", "text": "Arrivo alle 8"})
+UTC = "2026-12-20T17:00:00+00:00"
+
+
+class Model(ScriptedProvider):
+    def __init__(self, *steps, fault=None):
+        super().__init__(steps or [answer("ok")])
+        self.fault = fault
+
+    def complete(self, messages, tools=None):
+        if self.fault is not None and tools is not None:
+            fault, self.fault = self.fault, None
+            raise fault
+        return super().complete(messages, tools)
+
+
+def live(provider, *, policy=ContextPolicy(), controller=None) -> LiveConversation:
+    return LiveConversation(
+        provider,
+        "You are IRIS.",
+        policy=policy,
+        controller=controller or TurnController(),
+        spawn=lambda job: job(),
+    )
+
+
+def shown(conversation, *requests):
+    for text in requests:
+        conversation.ask(conversation.state().id, text)
+    return page(conversation.state())["exchanges"]
+
+
+def one(provider, request="Ciao", **options):
+    (exchange,) = shown(live(provider, **options), request)
+    return exchange
+
+
+def texts(exchange):
+    return [s["text"] for s in exchange["steps"]]
+
+
+def call(name, arguments="{}", id="c1"):
+    return ToolCall(id, name, arguments if isinstance(arguments, str) else json.dumps(arguments))
+
+
+def by_hand(*steps, final="Fatto", reason=StopReason.COMPLETED, detail=None, unsent=(), limits=None,
+            message="Fatto", finish="stop", **fields):
+    """An ended exchange whose only Turns are `steps` = (call, result) pairs, then a closing Turn."""
+    turns = [Turn(1, [c for c, _ in steps], [r for _, r in steps], None)] if steps else []
+    turns.append(Turn(len(turns) + 1, [], [], message, finish_reason=finish))
+    run = AgentRun("r", turns, final, reason, Usage(0, 0), None, None, detail)
+    exchange = Exchange("Richiesta", turns=tuple(turns), run=run, unsent=tuple(unsent), **fields)
+    state = ConversationState("id", False, limits or Limits(8, 60, 1000), (exchange,))
+    return page(state)["exchanges"][0]
+
+
+def ok(call_, content="{}"):
+    return call_, ToolResult(call_.id, content)
+
+
+def bad(call_, error="boom"):
+    return call_, ToolResult(call_.id, "", error)
+
+
+# steps, one per row
+
+
+def test_a_search_with_its_titles():
+    exchange = one(Model(calls(("search_web", {"query": "risotto"})), answer("Ecco.")))
+    (step,) = exchange["steps"]
+    assert step["status"] == "done" and step["text"] == "Ha cercato «risotto»"
+    assert step["detail"] == "Risotto alla milanese: the classic recipe"
+    assert exchange["answer"] == "Ecco." and exchange["steps_title"] == "Ha cercato «risotto»"
+
+
+def test_a_search_with_no_result():
+    exchange = one(Model(calls(("search_web", {"query": "zzzzzz"})), answer("Niente.")))
+    assert exchange["steps"][0]["detail"] == "Nessun risultato"
+
+
+@pytest.mark.parametrize("arguments", ["not json", "[]", {"query": 5}, {}])
+def test_a_search_without_a_readable_query_fails_without_it(arguments):
+    exchange = one(Model(calls(("search_web", arguments)), answer("No.")))
+    (step,) = exchange["steps"]
+    assert step["status"] == "failed" and step["text"] == "Ricerca non riuscita" and step["detail"]
+
+
+def test_search_arguments_not_json_in_a_hand_made_record():
+    done = by_hand(ok(call("search_web", "not json"), '{"results": []}'))
+    assert done["steps"][0]["text"] == "Ha cercato sul web"
+    assert done["steps"][0]["detail"] == "Nessun risultato"
+    failed = by_hand(bad(call("search_web", "[]")))
+    assert failed["steps"][0]["text"] == "Ricerca non riuscita"
+
+
+def test_a_failed_search_with_a_query():
+    step = by_hand(bad(call("search_web", {"query": "x"}), "down"))["steps"][0]
+    assert (step["status"], step["text"], step["detail"]) == ("failed", "Ricerca «x» non riuscita", "down")
+
+
+def test_a_note_saved_and_not():
+    exchange = one(Model(calls(NOTE, ("save_note", {"content": ""})), answer("Fatto.")))
+    saved, refused = exchange["steps"]
+    assert (saved["status"], saved["text"], saved["detail"]) == ("done", "Ha salvato una nota", "Risotto")
+    assert (refused["status"], refused["text"]) == ("failed", "Nota non salvata") and refused["detail"]
+
+
+def test_a_reminder_with_its_date_in_the_computer_time_zone(monkeypatch):
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    try:
+        arguments = {"text": "Chiamare", "due_at": "2026-12-20T17:00:00+00:00"}
+        exchange = one(Model(calls(("set_reminder", arguments)), answer("Fatto.")))
+        step = exchange["steps"][0]
+        assert step["text"] == "Ha creato un promemoria"
+        assert step["detail"] == "Chiamare, domenica 20 dicembre 2026, 17:00"
+        monkeypatch.setenv("TZ", "Etc/GMT-1")
+        time.tzset()
+        assert one(Model(calls(("set_reminder", arguments)), answer("Fatto.")))["steps"][0][
+            "detail"
+        ].endswith("18:00")
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+def test_a_failed_then_a_good_reminder():
+    good = {"text": "Chiamare", "due_at": "2026-12-20T17:00:00+00:00"}
+    bad_date = {"text": "Chiamare", "due_at": "domani"}
+    exchange = one(Model(calls(("set_reminder", bad_date)), calls(("set_reminder", good)), answer("Ok.")))
+    assert exchange["steps_title"] == "2 passaggi, 1 non riuscito"
+    assert texts(exchange) == ["Promemoria non creato", "Ha creato un promemoria"]
+    assert exchange["steps"][0]["detail"]
+
+
+def test_recall_and_the_archive():
+    exchange = one(
+        Model(calls(("recall", {"query": "x"}), ("read_archive", {"ref": "arc-9"})), answer("Ok."))
+    )
+    recall, archive = exchange["steps"]
+    assert (recall["text"], recall["detail"]) == ("Ha cercato tra i ricordi", "Nessun ricordo")
+    assert (archive["status"], archive["text"]) == ("failed", "Rilettura dell'archivio non riuscita")
+    done = by_hand(ok(call("read_archive"), "text"), bad(call("recall", id="c2")))["steps"]
+    assert done[0]["text"] == "Ha riletto l'archivio"
+    assert done[1]["text"] == "Ricerca tra i ricordi non riuscita"
+
+
+def test_a_message_not_sent_names_its_recipient_and_goes_in_unsent():
+    exchange = one(Model(calls(NOTE, MESSAGE), answer("Non inviato.")), request="Scrivi a Marta")
+    assert texts(exchange) == ["Ha salvato una nota", "Messaggio a Marta Rossi non inviato"]
+    assert exchange["steps"][1]["status"] == "denied"
+    (unsent,) = exchange["unsent"]
+    assert unsent == {
+        "name": "Marta Rossi", "channel": "telegram", "address": "@marta_rossi", "text": "Arrivo alle 8",
+    }
+    assert exchange["steps_title"] == "2 passaggi, 1 non riuscito"
+
+
+def test_a_message_sent_or_failed_in_a_hand_made_record():
+    unsent = Unsent(1, 1, "Marta", "email", "m@x", "Ciao")
+    steps = by_hand(
+        ok(call("save_note")),
+        ok(call("send_message", id="c2"), "{}"),
+        unsent=[unsent],
+    )["steps"]
+    assert steps[1]["text"] == "Ha inviato un messaggio a Marta"
+    failed = by_hand(bad(call("send_message")))["steps"][0]
+    assert failed["text"] == "Messaggio non inviato"
+    denied = by_hand(bad(call("send_message"), DENIED))["steps"][0]
+    assert denied["status"] == "denied" and denied["text"] == "Messaggio non inviato"
+
+
+def test_the_name_in_a_denied_message_is_matched_by_turn_and_position():
+    turns = [
+        Turn(1, [call("save_note"), call("send_message", id="a")], [ToolResult("c1", "{}"), ToolResult("a", "", DENIED)], None),
+        Turn(2, [call("send_message", id="b")], [ToolResult("b", "", DENIED)], None),
+    ]
+    unsent = (Unsent(1, 1, "Uno", "email", "u", "t"), Unsent(2, 0, "Due", "email", "d", "t"))
+    exchange = Exchange("r", turns=tuple(turns), unsent=unsent)
+    shown_ = page(ConversationState("i", True, Limits(8, None, None), (exchange,)))["exchanges"][0]
+    assert texts(shown_)[1:] == ["Messaggio a Uno non inviato", "Messaggio a Due non inviato"]
+
+
+def test_a_tool_the_page_does_not_know():
+    exchange = one(Model(calls(("paint", {"colour": "red"})), answer("No.")))
+    assert exchange["steps"][0]["text"] == "paint: non riuscito"
+    steps = by_hand(ok(call("paint")), bad(call("paint", id="2"), DENIED))["steps"]
+    assert [s["text"] for s in steps] == ["paint: fatto", "paint: negato"]
+    assert [s["status"] for s in steps] == ["done", "denied"]
+
+
+def test_two_calls_with_the_same_id_keep_their_own_outcomes():
+    a, b = call("save_note", {"content": "uno"}, "same"), call("save_note", {"content": "due"}, "same")
+    exchange = by_hand(ok(a, '{"content": "uno"}'), bad(b, "no"))
+    assert [(s["status"], s["text"]) for s in exchange["steps"]] == [
+        ("done", "Ha salvato una nota"), ("failed", "Nota non salvata"),
+    ]
+    assert exchange["steps"][0]["detail"] == "uno" and exchange["steps"][1]["detail"] == "no"
+
+
+def test_read_steps_gives_the_tool_with_each_step():
+    record = Exchange("r", turns=(Turn(1, [call("recall"), call("x", id="2")], [ToolResult("c1", "[]")], None),))
+    (step,) = read_steps(record)
+    assert (step.tool, step.status, step.text, step.detail) == (
+        "recall", "done", "Ha cercato tra i ricordi", "Nessun ricordo",
+    )
+
+
+def test_calls_without_an_outcome_are_not_steps():
+    exchange = by_hand(ok(call("save_note"), '{"content": "a"}'))
+    assert len(exchange["steps"]) == 1 and exchange["steps_title"] == "Ha salvato una nota"
+    assert by_hand()["steps_title"] is None and by_hand()["steps"] == []
+
+
+# stops and answers
+
+
+def test_the_turn_limit():
+    exchange = one(Model(calls(NOTE), answer("x")), controller=TurnController(max_turns=1))
+    assert exchange["stopped"] == "Fermata prima di finire"
+    assert exchange["answer"] == "Mi sono fermata prima di finire: ho raggiunto il limite di 1 turno."
+    assert exchange["details"] is None and exchange["steps_title"] == "Ha salvato una nota"
+    exchange = one(Model(calls(NOTE), answer("x")), controller=TurnController(max_turns=8))
+    assert exchange["stopped"] is None
+
+
+@pytest.mark.parametrize(
+    "reason, limits, sentence",
+    [
+        (StopReason.MAX_TURNS, Limits(8, 60, 100), "8 turni"),
+        (StopReason.MAX_TIME, Limits(8, 1, 100), "1 secondo"),
+        (StopReason.MAX_TIME, Limits(8, 60, 100), "60 secondi"),
+        (StopReason.MAX_COST, Limits(8, 60, 1), "1 token"),
+        (StopReason.MAX_COST, Limits(8, 60, 900), "900 token"),
+    ],
+)
+def test_the_limits_come_from_the_state(reason, limits, sentence):
+    exchange = by_hand(final="program", reason=reason, limits=limits, message=None)
+    assert exchange["answer"] == f"Mi sono fermata prima di finire: ho raggiunto il limite di {sentence}."
+    assert exchange["stopped"] == "Fermata prima di finire"
+
+
+def test_a_limit_that_is_not_in_the_state():
+    exchange = by_hand(final="p", reason=StopReason.MAX_TIME, limits=Limits(8, None, None), message=None)
+    assert exchange["answer"] == "Mi sono fermata prima di finire."
+
+
+def test_the_model_cannot_be_reached():
+    exchange = one(Model(ProviderError("rete\ngiù")))
+    assert exchange["stopped"] == "Fermata prima di finire"
+    assert exchange["answer"] == "Non riesco a raggiungere il modello."
+    assert exchange["details"] == "rete giù" and exchange["ended"]
+
+
+def test_the_context_does_not_fit():
+    exchange = one(Model(), request="x" * 200_000, policy=ContextPolicy(max_tokens=20_000))
+    assert exchange["stopped"] == "Fermata prima di finire"
+    assert exchange["answer"] == (
+        "Non ci sta più nulla: scrivi un messaggio più breve o apri una nuova conversazione."
+    )
+    assert exchange["details"].startswith("context budget of")
+
+
+def test_an_incomplete_answer_shows_its_text():
+    cut = LLMResponse("Il risotto si fa", [], Usage(1, 1), "length")
+    exchange = one(Model(cut))
+    assert exchange["stopped"] == "Risposta incompleta"
+    assert exchange["answer"] == "Il risotto si fa"
+    assert "length" in exchange["details"]
+
+
+def test_an_incomplete_answer_with_no_text():
+    cut = LLMResponse("", [], Usage(1, 1), "length")
+    exchange = one(Model(cut))
+    assert exchange["stopped"] == "Risposta incompleta"
+    assert exchange["answer"] == "Il modello si è interrotto prima di rispondere."
+
+
+def test_no_text_from_the_model_points_to_the_steps():
+    exchange = one(Model(calls(NOTE), answer("")))
+    assert exchange["stopped"] is None
+    assert exchange["answer"] == "Non ho scritto una risposta: qui sotto trovi cosa ho fatto."
+    assert one(Model(answer(" \n")))["answer"] == "Non ho scritto una risposta."
+
+
+def test_a_denied_run_whose_answer_the_program_wrote():
+    class Fails(Model):
+        def complete(self, messages, tools=None):
+            if tools is None:
+                raise ProviderError("down")
+            return super().complete(messages, tools)
+
+    exchange = one(Fails(calls(MESSAGE)))
+    assert exchange["answer"] == "Non ho scritto una risposta: qui sotto trovi cosa ho fatto."
+    assert exchange["stopped"] is None and len(exchange["unsent"]) == 1
+    # and with the model's own words
+    assert one(Model(calls(MESSAGE), answer("Non l'ho inviato.")))["answer"] == "Non l'ho inviato."
+
+
+@pytest.mark.parametrize(
+    "fault, answer_",
+    [
+        (ConfigError("no\nsign-in"), "Non ho accesso al modello. Non ricorderò questa richiesta."),
+        (RuntimeError("x"), "Qualcosa è andato storto. Non ricorderò questa richiesta."),
+    ],
+)
+def test_a_fault_outside_the_record(fault, answer_):
+    conversation = live(Model(fault=fault))
+    (exchange,) = shown(conversation, "Ciao")
+    assert exchange["stopped"] == "Fermata prima di finire" and exchange["answer"] == answer_
+    assert exchange["details"] and exchange["ended"] and exchange["steps"] == []
+
+
+def test_a_fault_keeps_the_steps_already_done():
+    turn = Turn(1, [call("save_note")], [ToolResult("c1", '{"content": "a"}')], None)
+    exchange = Exchange("r", turns=(turn,), failure=Failure(Fault.UNEXPECTED, "KeyError"))
+    shown_ = page(ConversationState("i", False, Limits(8, None, None), (exchange,)))["exchanges"][0]
+    assert texts(shown_) == ["Ha salvato una nota"] and shown_["details"] == "KeyError"
+
+
+# notices, text, shape
+
+
+def test_notices():
+    exchange = by_hand(compacted=True)
+    assert exchange["notice"] == "I messaggi più vecchi sono stati riassunti. IRIS può ancora rileggerli."
+    exchange = by_hand(compacted=True, restarted=True)
+    assert exchange["notice"] == (
+        "Ho ricominciato con l'essenziale: alcuni dettagli ora sono solo in archivio."
+    )
+    assert by_hand()["notice"] is None
+
+
+def test_kept_in_mind():
+    assert by_hand(protected=True)["kept"] is True and by_hand()["kept"] is False
+
+
+def test_invisible_characters_become_spaces_and_markup_stays():
+    markup = "<img src=x onerror=alert(1)>"
+    exchange = one(Model(answer(f"{markup} x\u202ey")), request="r\u202es")
+    assert exchange["answer"] == f"{markup} x y" and exchange["request"] == "r s"
+    note = by_hand(ok(call("save_note"), '{"content": "a\\u202eb"}'))
+    assert note["steps"][0]["detail"] == "a b"
+
+
+def test_a_run_in_progress():
+    turn = Turn(1, [call("save_note"), call("recall", id="2")], [ToolResult("c1", '{"content": "a"}')], None)
+    exchange = Exchange("r", turns=(turn,))
+    state = ConversationState("i", True, Limits(8, None, None), (exchange,))
+    view = page(state)
+    shown_ = view["exchanges"][0]
+    assert view["working"] is True and view["id"] == "i"
+    assert shown_["ended"] is False and shown_["answer"] is None and shown_["stopped"] is None
+    assert len(shown_["steps"]) == 1
+
+
+def test_the_page_is_json():
+    conversation = live(Model(calls(NOTE, MESSAGE), answer("Ok.")))
+    shown(conversation, "Uno", "Due")
+    view = page(conversation.state())
+    assert json.loads(json.dumps(view)) == view
+    assert set(view) == {"id", "working", "exchanges"}
+    assert set(view["exchanges"][0]) == {
+        "request", "kept", "notice", "steps", "steps_title", "unsent", "stopped", "answer",
+        "details", "ended",
+    }
+    assert set(view["exchanges"][0]["steps"][0]) >= {"status", "text", "detail"}
+
+
+def test_odd_outcomes_never_raise():
+    weird = by_hand(
+        ok(call("save_note", "[]"), "not json"),
+        ok(call("set_reminder", "null", "2"), '{"text": 5, "due_at": "nope"}'),
+        ok(call("set_reminder", "{}", "3"), '{"text": "a", "due_at": 7}'),
+        ok(call("search_web", "{}", "4"), '{"results": [1, {"title": 2}, {"title": "T"}]}'),
+        ok(call("recall", "{}", "5"), "{}"),
+    )
+    assert len(weird["steps"]) == 5
+    assert weird["steps"][3]["detail"] == "T"
+    json.dumps(weird)
