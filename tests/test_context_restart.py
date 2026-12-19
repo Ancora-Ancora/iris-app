@@ -190,6 +190,42 @@ def test_restart_after_a_compaction_that_is_not_enough():
     assert "is archived: arc-1;" in m._archive.read("arc-2", 0, 5)
 
 
+def test_compaction_is_not_enough_with_a_protected_message():
+    archive, model = RecordingArchive(), Model(reply("They talked."), reply("Call the bank."))
+    policy = ContextPolicy(2000, 0.8, keep_recent=6, max_tool_result_tokens=500)
+    # The recent messages alone exceed the budget.
+    turns = [turn(("read", "x" * 1400, None), index=i, arguments="y" * 1400) for i in range(1, 4)]
+
+    def fill(m):
+        exchange(m, "marked", protected=True)
+        talk(m, 6)
+
+    m = manager(model, policy, archive)
+    fill(m)
+    messages = ask(m, *turns)
+    original = whole(fill, *turns)
+    assert (m.measures.compactions, m.measures.restarts) == (1, 1)
+
+    identity, handoff, marked, request = messages
+    assert identity == original[0] and marked == original[1] and request == original[-7]
+    assert is_handoff(handoff) and handoff.content.split("\n")[1] == "Goal: the request in progress, below."
+    assert tokens(messages) <= 2000
+
+    # The Context left behind is the compacted one, whole: the rest is in the summary's reference.
+    summary = Message(
+        "user",
+        "[summary of the earlier conversation, written by the model. The original is archived: "
+        "arc-1; read details with read_archive]\nThey talked.",
+    )
+    before = [original[0], summary, original[1], *original[-7:]]
+    assert reference(handoff) == "arc-2" and tokens(before) > 2000
+    read: list[str] = []
+    while len(read) < archive.size("arc-2")[0]:
+        portion = archive.read("arc-2", len(read), 40).split("\n")
+        read += [line for line in portion if not line.startswith("[cut: ")]
+    assert read == split_lines(render(before))[0]
+
+
 def test_protected_turn_of_the_run_in_progress_appears_once_with_its_outcomes():
     denied = turn(("send", "", "DENIED"), ("note", "saved", None))
     m = manager(Model())
