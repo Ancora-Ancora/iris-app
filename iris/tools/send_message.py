@@ -32,28 +32,29 @@ SPEC = ToolSpec(
 )
 
 
+def find_recipient(store: Store, to: str, channel: str | None = None) -> Contact:
+    contacts = store.list_contacts()
+    if channel is not None:
+        contacts = [c for c in contacts if c.channel == channel]
+    wanted = to.strip().casefold()
+    found = [c for c in contacts if c.name.strip().casefold() == wanted]
+    if not found:
+        found = [c for c in contacts if wanted in c.name.casefold()]
+    if not found:
+        where = f" on {channel}" if channel else ""
+        raise ToolError(f"no contact matches '{to}'{where}")
+    if len(found) > 1:
+        names = [f"{one_line(c.name)} ({c.channel})" for c in found]
+        raise ToolError(f"several contacts match '{to}': ask which one", *names)
+    return found[0]
+
+
 class _SendMessage:
     def __init__(self, store: Store) -> None:
         self._store = store
 
-    def _recipient(self, to: str, channel: str | None) -> Contact:
-        contacts = self._store.list_contacts()
-        if channel is not None:
-            contacts = [c for c in contacts if c.channel == channel]
-        wanted = to.strip().casefold()
-        found = [c for c in contacts if c.name.strip().casefold() == wanted]
-        if not found:
-            found = [c for c in contacts if wanted in c.name.casefold()]
-        if not found:
-            where = f" on {channel}" if channel else ""
-            raise ToolError(f"no contact matches '{to}'{where}")
-        if len(found) > 1:
-            names = [f"{one_line(c.name)} ({c.channel})" for c in found]
-            raise ToolError(f"several contacts match '{to}': ask which one", *names)
-        return found[0]
-
     def preview(self, to: str, text: str, channel: str | None = None) -> str:
-        contact = self._recipient(to, channel)
+        contact = find_recipient(self._store, to, channel)
         head = f"send_message to {one_line(contact.name)}, {contact.channel}, "
         head += one_line(contact.address)
         # The text as the Outbox will keep it (stripped). Every line of it gets a bar: none can
@@ -61,7 +62,7 @@ class _SendMessage:
         return "\n".join([head] + [f"| {line}" for line in text.strip().split("\n")])
 
     def __call__(self, to: str, text: str, channel: str | None = None) -> str:
-        contact = self._recipient(to, channel)
+        contact = find_recipient(self._store, to, channel)
         message = self._store.add_message(contact.id, text)
         sent = {"simulated": True, "sent": message.model_dump(mode="json")}
         return json.dumps(sent, ensure_ascii=False)

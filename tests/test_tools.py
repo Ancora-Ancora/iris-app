@@ -189,3 +189,24 @@ def test_sent_text_keeps_its_inner_whitespace(store, registry):
     assert store.list_messages()[0].text == text
     assert json.loads(result.content)["sent"]["text"] == text
     assert shown.split("\n")[1:] == [f"| {line}" for line in text.split("\n")]
+
+
+def test_find_recipient_finds_the_contact_by_name():
+    from iris.tools.send_message import find_recipient
+
+    contact = find_recipient(Store(), "marta")
+    assert (contact.name, contact.channel, contact.address) == (
+        "Marta Rossi",
+        "telegram",
+        "@marta_rossi",
+    )
+
+
+def test_find_recipient_raises_for_unknown_and_ambiguous_names():
+    from iris.schemas.tools import ToolError
+    from iris.tools.send_message import find_recipient
+
+    with pytest.raises(ToolError):
+        find_recipient(Store(), "nessuno-qui")
+    with pytest.raises(ToolError):
+        find_recipient(Store(), "a")
