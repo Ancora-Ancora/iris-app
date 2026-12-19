@@ -1,0 +1,112 @@
+"""The files of the page: served with the right types, nothing from outside, no text as markup."""
+
+import re
+from html.parser import HTMLParser
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from iris import demo_pagina
+from iris.harness.scripted import ScriptedProvider
+from iris.harness.turn_controller import TurnController
+from iris.live_conversation import LiveConversation
+from iris.schemas.context import ContextPolicy
+from iris.web import server
+from iris.web.server import create_app
+
+STATIC = Path(server.__file__).parent / "static"
+OUTSIDE = re.compile(rb"https?://|//[a-z0-9-]+\.[a-z]", re.IGNORECASE)
+MARKUP = ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(")
+
+
+class Tags(HTMLParser):
+    """The tags of a document with their attributes, and the text inside `script` and `style`."""
+
+    def __init__(self, document: str) -> None:
+        super().__init__()
+        self.tags: list[tuple[str, dict[str, str | None]]] = []
+        self.code = ""
+        self.texts: list[str] = []
+        self.feed(document)
+
+    def handle_starttag(self, tag, attrs):
+        self.tags.append((tag, dict(attrs)))
+
+    def handle_data(self, data):
+        if self.cdata_elem in ("script", "style"):
+            self.code += data.strip()
+        elif data.strip():
+            self.texts.append(data.strip())
+
+
+@pytest.fixture
+def client() -> TestClient:
+    live = LiveConversation(
+        ScriptedProvider([]),
+        "You are IRIS.",
+        policy=ContextPolicy(),
+        controller=TurnController(),
+        spawn=lambda job: job(),
+    )
+    return TestClient(create_app(live, 8700), base_url="http://localhost:8700")
+
+
+@pytest.fixture
+def start() -> Tags:
+    return Tags((STATIC / "index.html").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize(
+    ("path", "kinds"),
+    [
+        ("/", {"text/html"}),
+        ("/static/app.js", {"text/javascript", "application/javascript"}),
+        ("/static/style.css", {"text/css"}),
+        ("/static/fonts/SchibstedGrotesk.ttf", {"font/ttf", "font/sfnt"}),
+    ],
+)
+def test_files_are_served_with_their_type(client, path, kinds):
+    response = client.get(path)
+    assert response.status_code == 200
+    assert response.headers["content-type"].partition(";")[0] in kinds
+
+
+def test_page_asks_only_its_own_server_and_gets_every_file(client, start):
+    addresses = [a[k] for _, a in start.tags for k in ("src", "href") if k in a]
+    style = (STATIC / "style.css").read_text(encoding="utf-8")
+    addresses += re.findall(r"url\([\"']?([^\"')]+)", style)
+    assert {"/static/app.js", "/static/style.css", "/static/fonts/SchibstedGrotesk.ttf"} <= set(
+        addresses
+    )
+    for address in addresses:
+        assert address.startswith("/static/")
+        assert client.get(address).status_code == 200
+
+
+def test_no_file_names_an_outside_address():
+    files = [f for f in STATIC.rglob("*") if f.is_file() and f.name != "OFL.txt"]
+    assert {"index.html", "app.js", "style.css"} <= {f.name for f in files}
+    assert [f.name for f in files if OUTSIDE.search(f.read_bytes())] == []
+
+
+def test_script_never_turns_text_into_markup():
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert [name for name in MARKUP if name in script] == []
+
+
+def test_page_holds_nothing_the_policy_refuses(start):
+    assert start.code == ""
+    assert "style" not in {tag for tag, _ in start.tags}
+    attributes = {name for _, attrs in start.tags for name in attrs}
+    assert [name for name in attributes if name == "style" or name.startswith("on")] == []
+    assert all("src" in attrs for tag, attrs in start.tags if tag == "script")
+
+
+def test_examples_are_requests_the_demo_can_pursue(start):
+    examples = (
+        "Cerca una ricetta e salvala in una nota",
+        "Ricordami di chiamare il dentista",
+        "Scrivi a Marta che arrivo alle 8",
+    )
+    assert [text for text in start.texts if text in demo_pagina.REQUESTS] == list(examples)

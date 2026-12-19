@@ -1,5 +1,86 @@
 <!doctype html>
 <html lang="it">
-<head><meta charset="utf-8"><title>IRIS</title></head>
-<body></body>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>IRIS</title>
+<link rel="stylesheet" href="/static/style.css">
+<script type="module" src="/static/app.js"></script>
+</head>
+<body>
+<main>
+  <section class="talk">
+    <header><h1>IRIS</h1></header>
+
+    <div class="thread" id="thread" role="region" aria-label="Conversazione" tabindex="0">
+      <div class="empty" id="empty" hidden>
+        <h2>Cosa ti serve?</h2>
+        <ul class="examples">
+          <li><button type="button">Cerca una ricetta e salvala in una nota</button></li>
+          <li><button type="button">Ricordami di chiamare il dentista</button></li>
+          <li><button type="button">Scrivi a Marta che arrivo alle 8</button></li>
+        </ul>
+      </div>
+      <div id="exchanges"></div>
+    </div>
+
+    <p class="alert" id="offline" hidden>IRIS non risponde. Riprovo da sola.</p>
+    <p class="alert" data-refusal="busy" hidden>Richiesta non inviata: IRIS ne stava già seguendo un'altra.</p>
+    <p class="alert" data-refusal="closed" hidden>Richiesta non inviata: quella conversazione è finita. Ora vedi quella aperta.</p>
+    <p class="alert" data-refusal="silent" hidden>Non so se la richiesta è arrivata: prima di inviarla di nuovo, controlla se compare qui sopra.</p>
+    <p class="alert" data-refusal="other" hidden>Richiesta non inviata: IRIS non può accettare questo testo.</p>
+
+    <form class="composer" id="composer">
+      <label class="sr" for="draft">Richiesta</label>
+      <textarea id="draft" rows="1" placeholder="Scrivi a IRIS" data-working="IRIS sta lavorando"></textarea>
+      <div class="row">
+        <label class="keep"><input type="checkbox" id="keep"> Tieni a mente</label>
+        <button class="send" id="send" disabled>Chiedi</button>
+      </div>
+    </form>
+  </section>
+
+  <aside class="desk" aria-labelledby="desk-title">
+    <header><h2 id="desk-title">Questa conversazione</h2><span>Simulato, non conservato</span></header>
+  </aside>
+</main>
+
+<p class="sr" id="news" role="status"></p>
+
+<template id="exchange">
+  <div>
+    <p class="notice"></p>
+    <article class="exchange">
+      <p class="request"></p>
+      <p class="kept">Tenuto a mente per tutta la conversazione</p>
+      <div class="unsent"></div>
+      <p class="stopped"></p>
+      <p class="answer"></p>
+      <details class="why"><summary>Dettagli</summary><p class="details"></p></details>
+      <details class="folded"><summary class="steps-title"></summary></details>
+      <ul class="steps"></ul>
+      <p class="working">IRIS ci sta lavorando</p>
+    </article>
+  </div>
+</template>
+
+<template id="step">
+  <li>
+    <span class="mark done" role="img" aria-label="fatto">✓</span>
+    <span class="mark denied" role="img" aria-label="negato">–</span>
+    <span class="mark failed" role="img" aria-label="non riuscito">!</span>
+    <div><span class="text"></span><small class="detail"></small></div>
+  </li>
+</template>
+
+<template id="unsent">
+  <section class="message">
+    <h2>Messaggio non inviato</h2>
+    <p>Da questa pagina non è ancora possibile approvare gli invii.</p>
+    <dl class="to"><dt>A</dt><dd class="name"></dd><dt>Su</dt><dd class="place"></dd></dl>
+    <blockquote></blockquote>
+  </section>
+</template>
+</body>
 </html>
