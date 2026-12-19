@@ -9,10 +9,10 @@ for good: what they remove is first saved in the Archive, whole, and read back w
 
 These survive every reduction word for word:
 
-- the identity and the always-present texts of the policy;
-- the request in progress and its goal;
-- the messages the person marked (`!text` in `iris.chat`) until their Run ends;
-- every Turn in which a critical call was performed or denied, whole, without anybody marking it.
+- the identity and the always-present texts of the policy, for the whole Conversation: they say who IRIS is, and every request starts from them;
+- the request in progress and its goal, until its Run ends: the model must still see what it is asked to do, and a Restart goes on from that goal;
+- the messages the person marked (`!text` in `iris.chat`), for the whole Conversation: the person asked for them to be kept, so they are never summarised away. An unmarked request is Protected only while its Run is in progress, and stops being Protected when the Run ends;
+- every Turn in which a critical call was performed or denied, whole, without anybody marking it, for the whole Conversation: what IRIS did or was refused to do on a critical call must stay as it happened.
 
 The rest (older requests, answers, calls and results that are not Protected, and an earlier summary)
 may be replaced. A group, that is an answer with its calls and all their outcomes, is kept or
