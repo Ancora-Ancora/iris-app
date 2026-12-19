@@ -66,10 +66,10 @@ def _text(text: str) -> LLMResponse:
     return LLMResponse(text, [], Usage(100, 20), "stop")
 
 
-def _tomorrow_at_nine() -> datetime:
-    return (datetime.now().astimezone() + timedelta(days=1)).replace(
-        hour=9, minute=0, second=0, microsecond=0
-    )
+def _tomorrow_at_nine(today: datetime | None = None) -> datetime:
+    """9:00 of the next day, with the offset in force then (it changes with the clocks)."""
+    local = today or datetime.now()  # naive, local
+    return (local + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0).astimezone()
 
 
 class DemoProvider(LLMProvider):
@@ -159,10 +159,13 @@ def _run(argv: list[str] | None) -> int:
     try:
         port = parse_port(args.port)
         listener = open_socket(port)
+        live = demo_live()
     except ConfigError as error:
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
         return 1
-    live = demo_live()
+    except KeyboardInterrupt:  # nothing was served yet
+        _ignore_interruptions()
+        return 0
     try:
         try:
             print("The model is simulated: no key and no network. Requests to try:", file=sys.stderr)

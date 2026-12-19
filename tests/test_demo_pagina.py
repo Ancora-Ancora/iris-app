@@ -5,6 +5,8 @@ import socket
 import subprocess
 import sys
 import time
+from datetime import datetime
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -176,3 +178,33 @@ def test_as_a_command_it_serves_and_ends_on_ctrl_c():
         if process.poll() is None:
             process.kill()
             process.wait()
+
+
+@pytest.fixture
+def rome(monkeypatch):
+    monkeypatch.setenv("TZ", "Europe/Rome")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.parametrize(
+    ("today", "offset"),
+    [(datetime(2027, 3, 27, 15), "+02:00"), (datetime(2027, 10, 30, 15), "+01:00")],
+)
+def test_the_reminder_is_at_nine_also_when_the_clocks_change(rome, today, offset):
+    due = demo._tomorrow_at_nine(today)
+    assert due.isoformat() == f"{today.replace(day=today.day + 1, hour=9).date()}T09:00:00{offset}"
+
+
+@pytest.mark.parametrize("where", ["open_socket", "demo_live"])
+def test_ctrl_c_before_serving_ends_with_no_trace(monkeypatch, capsys, where):
+    def interrupted(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(demo, where, interrupted)
+    before = signal.getsignal(signal.SIGINT)
+    assert demo.main(["--port", str(free_port())]) == 0
+    assert capsys.readouterr().err == ""
+    assert signal.getsignal(signal.SIGINT) is before
