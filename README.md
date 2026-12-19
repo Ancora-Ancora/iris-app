@@ -232,7 +232,11 @@ printf 'Cerca notizie su Python\nRiassumile\n' | .venv/bin/python -m iris.chat
   reading an answer: every line of the input is a message.
 - Ctrl-C ends the chat, also while IRIS is working, with the effects of the whole chat and exit
   status 0, as `/exit` and the end of the input do. At the approval question Ctrl-C only denies the
-  call and the chat goes on; the next Ctrl-C ends it. A configuration or identity error exits 1.
+  call and the chat goes on; the next Ctrl-C ends it. Each question of a Turn needs its own answer:
+  with two critical calls, Ctrl-C denies one at a time. What is typed before a question appears is
+  discarded. A configuration or identity error exits 1.
+- A character that the encoding of standard output cannot hold is printed as `?`. When standard
+  output is closed (e.g. `| head -1`) the chat ends as at the end of the input.
 
 The correction loop demo needs no key and no network.
 

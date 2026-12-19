@@ -2,9 +2,11 @@ import io
 import os
 import re
 import select
+import signal
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -371,6 +373,110 @@ def test_start_up_error(script, pipe, capsys, args):
     err = capsys.readouterr().err
     assert err.startswith("iris: ") and len(err.splitlines()) == 1
     assert provider.requests == []
+
+
+@pytest.fixture
+def second_interruption(monkeypatch):
+    """A Ctrl-C that arrives when the chat is about to print the effects."""
+    real = iris.chat.print_effects
+
+    def interrupted(before, after):
+        signal.raise_signal(signal.SIGINT)
+        real(before, after)
+
+    monkeypatch.setattr(iris.chat, "print_effects", interrupted)
+
+
+@pytest.mark.parametrize("end", ["/exit\n", "", KeyboardInterrupt()])
+def test_second_interruption_does_not_cut_the_effects(script, monkeypatch, capsys, second_interruption, end):
+    script(calls(NOTE), answer("Saved."))
+    monkeypatch.setattr(sys, "stdin", Terminal("Save\n", end))
+    before = signal.getsignal(signal.SIGINT)
+    assert main([]) == 0
+    assert "Buy milk" in capsys.readouterr().err
+    assert signal.getsignal(signal.SIGINT) is before
+
+
+def test_second_interruption_at_start(monkeypatch, capsys, second_interruption):
+    def interrupted(settings):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(iris.chat, "create_provider", interrupted)
+    before = signal.getsignal(signal.SIGINT)
+    assert main([]) == 0
+    assert capsys.readouterr().err == "[no effects]\n"
+    assert signal.getsignal(signal.SIGINT) is before
+
+
+def test_runs_outside_the_main_thread(script, pipe, capsys):
+    script(answer("ok"))
+    pipe("One\n")
+    codes = []
+    thread = threading.Thread(target=lambda: codes.append(main([])))
+    thread.start()
+    thread.join(10)
+    assert codes == [0] and capsys.readouterr().out == "ok\n"
+
+
+# Output that cannot be printed
+
+
+def test_characters_the_output_cannot_hold_are_replaced(script, pipe, monkeypatch):
+    script(answer("caff\u00e8 \u20ac"), answer("ok"))
+    pipe("One\nTwo\n")
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="ascii"))
+    assert main([]) == 0
+    assert raw.getvalue().split() == [b"caff?", b"?", b"ok"]
+
+
+@pytest.mark.parametrize("terminal", [True, False])
+def test_no_standard_output_is_the_end(script, pipe, monkeypatch, capsys, terminal):
+    provider = script(answer("x"))
+    pipe("One\n")
+    if terminal:
+        monkeypatch.setattr(sys, "stdin", Terminal("One\n"))
+    monkeypatch.setattr(sys, "stdout", None)
+    assert main([]) == 0
+    assert provider.requests == []
+    assert capsys.readouterr().err == "[no effects]\n"
+
+
+PIPED_CHILD = textwrap.dedent(
+    """
+    import sys
+    import iris.chat
+    from iris.harness.scripted import ScriptedProvider, answer, calls
+    note = calls(("save_note", {"content": "Buy milk"}))
+    provider = ScriptedProvider([note, answer("Saved."), answer("Nobody reads this.")])
+    iris.chat.create_provider = lambda settings: provider
+    sys.exit(iris.chat.main([]))
+    """
+)
+
+
+def test_closed_output_ends_the_chat_with_the_effects():
+    child = subprocess.Popen(
+        [sys.executable, "-c", PIPED_CHILD], text=True,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        env={**os.environ, "PYTHONPATH": str(PROJECT_ROOT)},
+    )
+    try:
+        child.stdin.write("Save\n")
+        child.stdin.flush()
+        assert child.stdout.readline() == "Saved.\n"
+        child.stdout.close()  # what `| head -1` does
+        child.stdin.write("Two\nThree\n")
+        child.stdin.close()
+        err = child.stderr.read()
+        assert child.wait(timeout=15) == 0, err
+    finally:
+        child.kill()
+        child.wait()
+        child.stderr.close()
+    assert "Buy milk" in err
+    assert err.count(": answer") == 2  # the third message is not pursued
+    assert "Traceback" not in err and "BrokenPipe" not in err
 
 
 # Options

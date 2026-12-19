@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import argparse
 import io
+import os
 import re
+import signal
 import sys
+import threading
 
 try:
     import readline  # noqa: F401  importing it gives `input` line editing and history
@@ -106,8 +109,8 @@ def _ask_line() -> str:
 
 
 def _next_line() -> str | None:
-    """The next line without surrounding blanks, or None at the end of the input."""
-    if sys.stdin is None:
+    """The next line without surrounding blanks, or None at the end of the input or with no output."""
+    if sys.stdin is None or sys.stdout is None:
         return None
     if sys.stdin.isatty():
         try:
@@ -156,8 +159,20 @@ def _converse(context: ContextManager, loop: AgentLoop, verbose: bool) -> None:
         _show(run, context, verbose)
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = _parse_args(argv)
+def _ignore_interruptions() -> None:
+    """From here on Ctrl-C does not cut the end short; `main` restores the handler."""
+    if threading.current_thread() is threading.main_thread():  # no other thread may set it
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+
+def _discard_output() -> None:
+    """Send what standard output still holds nowhere, so that the flush at exit does not fail."""
+    nowhere = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(nowhere, sys.stdout.fileno())
+    os.close(nowhere)
+
+
+def _chat(args: argparse.Namespace) -> int:
     store = Store()
     before = store.snapshot()
     try:
@@ -166,30 +181,47 @@ def main(argv: list[str] | None = None) -> int:
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
+        _ignore_interruptions()
         print_effects(before, store.snapshot())
         return 0
-    if isinstance(sys.stdin, io.TextIOWrapper):
-        sys.stdin.reconfigure(errors="replace")  # a byte that is not text does not end the chat
+    for stream in (sys.stdin, sys.stdout):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="replace")  # text it cannot hold does not end the chat
     try:
-        if args.verbose:
-            print(
-                f"[provider={settings.provider} model={settings.model} "
-                f"identity={settings.identity_label}]",
-                file=sys.stderr,
-            )
-        warning = limits_warning(settings)
-        if warning:
-            print(warning, file=sys.stderr)
-        with context_log(args.verbose):
-            _converse(context, loop, args.verbose)
+        try:
+            if args.verbose:
+                print(
+                    f"[provider={settings.provider} model={settings.model} "
+                    f"identity={settings.identity_label}]",
+                    file=sys.stderr,
+                )
+            warning = limits_warning(settings)
+            if warning:
+                print(warning, file=sys.stderr)
+            with context_log(args.verbose):
+                _converse(context, loop, args.verbose)
+        finally:
+            _ignore_interruptions()
     except KeyboardInterrupt:
         print(file=sys.stderr)  # the terminal leaves the cursor after the prompt or `^C`
+    except BrokenPipeError:  # nobody reads the answers any more, e.g. `| head -1`
+        _discard_output()
     except ConfigError as error:  # e.g. no Claude sign-in, known only at the first request
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
         return 1
     finally:
         print_effects(before, store.snapshot())
     return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parse_args(argv)
+    handler = signal.getsignal(signal.SIGINT)
+    try:
+        return _chat(args)
+    finally:
+        if signal.getsignal(signal.SIGINT) is not handler:
+            signal.signal(signal.SIGINT, handler)
 
 
 if __name__ == "__main__":
