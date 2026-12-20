@@ -295,6 +295,8 @@ CHILD = textwrap.dedent(
 
     class Model(LLMProvider):
         def complete(self, messages, tools=None):
+            with open("requests.txt", "a") as seen:
+                seen.write(messages[-1]["role"] + "\\n")
             fails = [m for m in messages if "DOWN" in m["content"]]
             if fails and (tools is None or "AT ONCE" in messages[-1]["content"]):
                 raise ProviderError("MARKER " + messages[-1]["content"])
@@ -501,7 +503,7 @@ def test_interrupted_while_the_model_does_not_answer(tmp_path, times):
 
 
 def test_interrupted_while_a_call_waits_for_the_person(tmp_path):
-    """The Pending call is denied, nothing is sent, and no terminal is needed to be asked."""
+    """The Pending call is denied, nothing is sent and the model is not asked again."""
     with Child(tmp_path, stdin=subprocess.DEVNULL) as child:
         child.line()
         ask(child.client, "MESSAGE")
@@ -512,6 +514,25 @@ def test_interrupted_while_a_call_waits_for_the_person(tmp_path):
         assert time.monotonic() - started < 5
         assert child.err() == "\n[no effects]\n"
         assert "Traceback" not in child.err()
+    assert (tmp_path / "requests.txt").read_text().splitlines() == ["user"]  # the one that asked
+
+
+def test_standard_input_is_not_read_while_a_call_waits(tmp_path):
+    """An `s` waits on standard input, kept open: were it read, it would approve."""
+    with Child(tmp_path, stdin=subprocess.PIPE) as child:
+        child.line()
+        child.process.stdin.write("s\ny\n")
+        child.process.stdin.flush()
+        ask(child.client, "MESSAGE")
+        pending_call(child.client)
+        time.sleep(0.5)
+        assert child.client.get("/api/conversation").json()["pending"] is not None
+        decide(child.client, approve=False)
+        state = state_at_rest(child.client)
+        assert [m["outcome"] for m in state["exchanges"][0]["messages"]] == ["refused"]
+        child.interrupt()
+        assert (child.wait(5), child.err()) == (0, "\n[no effects]\n")
+        child.process.stdin.close()
 
 
 def test_interruptions_until_the_process_is_gone(tmp_path):
