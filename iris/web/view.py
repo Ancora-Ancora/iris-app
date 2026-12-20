@@ -181,7 +181,8 @@ def _outcome(exchange: Exchange, limits: Limits, has_steps: bool) -> tuple[str |
     if run.stop_reason is StopReason.ERROR and (detail or "").startswith(BUDGET_EXCEEDED):
         return texts.STOPPED, texts.ANSWER_BUDGET, detail
     if run.stop_reason in (StopReason.ERROR, StopReason.DENIED) and _cut_short(run):
-        return texts.STOPPED_INCOMPLETE, _text(run.turns[-1].message) or texts.ANSWER_CUT_SHORT, detail
+        cut_short = texts.ANSWER_CUT_SHORT_STEPS if has_steps else texts.ANSWER_CUT_SHORT
+        return texts.STOPPED_INCOMPLETE, _text(run.turns[-1].message) or cut_short, detail
     if run.stop_reason is StopReason.ERROR:
         return texts.STOPPED, texts.ANSWER_NO_MODEL, detail
     if run.stop_reason is StopReason.DENIED and run.turns[-1].results:

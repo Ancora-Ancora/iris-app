@@ -14,6 +14,7 @@ ANSWER_STOPPED = "Mi sono fermata prima di finire"
 ANSWER_NO_MODEL = "Non riesco a raggiungere il modello."
 ANSWER_BUDGET = "Non ci sta più nulla: scrivi un messaggio più breve o apri una nuova conversazione."
 ANSWER_CUT_SHORT = "Il modello si è interrotto prima di rispondere."
+ANSWER_CUT_SHORT_STEPS = "Il modello si è interrotto prima di rispondere: qui sotto trovi cosa ho fatto."
 ANSWER_NO_TEXT = "Non ho scritto una risposta."
 ANSWER_NO_TEXT_STEPS = "Non ho scritto una risposta: qui sotto trovi cosa ho fatto."
 ANSWER_NOT_AFTER_DENIAL = (

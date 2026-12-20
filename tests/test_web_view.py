@@ -358,6 +358,16 @@ def test_an_incomplete_answer_with_no_text():
     assert exchange["answer"] == "Il modello si è interrotto prima di rispondere."
 
 
+def test_an_incomplete_answer_with_no_text_points_to_the_steps():
+    cut = LLMResponse("", [], Usage(1, 1), "length")
+    exchange = one(Model(calls(NOTE), cut))
+    assert exchange["stopped"] == "Risposta incompleta"
+    assert exchange["answer"] == (
+        "Il modello si è interrotto prima di rispondere: qui sotto trovi cosa ho fatto."
+    )
+    assert texts(exchange) == ["Ha salvato una nota"]
+
+
 def test_no_text_from_the_model_points_to_the_steps():
     exchange = one(Model(calls(NOTE), answer("")))
     assert exchange["stopped"] is None
@@ -394,8 +404,8 @@ def test_no_answer_after_a_denial(steps, options):
     "text, answer_",
     [
         ("Non ho inviato il", "Non ho inviato il"),
-        ("", "Il modello si è interrotto prima di rispondere."),
-        (" \n", "Il modello si è interrotto prima di rispondere."),
+        ("", "Il modello si è interrotto prima di rispondere: qui sotto trovi cosa ho fatto."),
+        (" \n", "Il modello si è interrotto prima di rispondere: qui sotto trovi cosa ho fatto."),
     ],
 )
 def test_an_answer_cut_short_after_a_denial(reason, text, answer_):
