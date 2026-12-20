@@ -397,8 +397,17 @@ const look = () => {
   atEnd = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 24;
 };
 thread.addEventListener("scroll", look);
-// Something unfolded at the end stays in view: no scroll comes when the thread only grows.
-thread.addEventListener("toggle", () => (atEnd ? scrollToEnd() : look()), true); // it does not bubble
+/** Something unfolded at the end stays in view, as much of it as fits from its summary down. */
+function unfolded(event) {
+  if (!atEnd) return look(); // no scroll comes when the thread only grows
+  scrollToEnd();
+  const above = thread.getBoundingClientRect().top - event.target.querySelector("summary").getBoundingClientRect().top;
+  if (above > 0) {
+    thread.scrollTop -= above;
+    look();
+  }
+}
+thread.addEventListener("toggle", unfolded, true); // it does not bubble
 
 const stayAtEnd = () => {
   if (atEnd) scrollToEnd();
