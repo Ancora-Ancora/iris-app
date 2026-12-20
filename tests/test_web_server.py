@@ -1,5 +1,6 @@
 import asyncio
 import threading
+import time
 
 import pytest
 from fastapi import WebSocket
@@ -465,3 +466,102 @@ def test_column_is_in_the_state():
     live = open_live(ScriptedProvider([calls(note), answer("Fatto")]))
     response = browser(live).post(REQUESTS, json=request_body(live))
     assert response.json()["column"]["notes"][0]["title"] == "Risotto"
+
+
+# decisions: approving or denying a Pending call
+
+DECISIONS = "/api/decisions"
+MESSAGE = ("send_message", {"to": "Marta", "text": "Arrivo alle 8"})
+
+
+def waiting_for_a_decision():
+    """A Conversation whose Run waits on a Pending call; its threads and a way to see the outbox."""
+    threads = []
+
+    def spawn(job) -> None:
+        threads.append(threading.Thread(target=job, daemon=True))
+        threads[-1].start()
+
+    live = open_live(ScriptedProvider([calls(MESSAGE), answer("Fatto")]), spawn=spawn)
+    live.ask(live.state().id, "Scrivi a Marta")
+    deadline = time.monotonic() + WAIT
+    while live.state().pending is None:
+        assert time.monotonic() < deadline, "no Pending call"
+        time.sleep(0.001)
+    return live, threads
+
+
+def decision(live, approve: bool, number: int | None = None) -> dict:
+    return {
+        "conversation": live.state().id,
+        "number": live.state().pending.number if number is None else number,
+        "approve": approve,
+    }
+
+
+def end(live, threads) -> list:
+    """Let the Run end and return what was sent."""
+    for thread in threads:
+        thread.join(WAIT)
+    return live.close()[1]["messages"]
+
+
+def test_a_yes_from_the_page_sends_the_message():
+    live, threads = waiting_for_a_decision()
+    response = browser(live).post(DECISIONS, json=decision(live, True))
+    assert response.status_code == 200
+    assert response.json()["pending"] is None
+    assert_protected(response)
+    (message,) = end(live, threads)
+    assert message["text"] == "Arrivo alle 8"
+
+
+@pytest.mark.parametrize("origin", ["http://localhost:9999", "http://evil.example", None])
+def test_a_yes_from_another_origin_or_with_none_is_refused(origin):
+    live, threads = waiting_for_a_decision()
+    pending = page(live.state())["pending"]
+    response = browser(live, origin=origin).post(DECISIONS, json=decision(live, True))
+    assert_forbidden(response)
+    assert page(live.state())["pending"] == pending
+    live.decide(live.state().id, pending["number"], approve=False)
+    assert end(live, threads) == []
+
+
+def test_a_no_then_a_yes_on_the_same_number_is_not_open():
+    live, threads = waiting_for_a_decision()
+    client = browser(live)
+    body = decision(live, False)
+    assert client.post(DECISIONS, json=body).status_code == 200
+    again = client.post(DECISIONS, json={**body, "approve": True})
+    assert (again.status_code, again.json()) == (409, {"error": "not_open"})
+    assert_protected(again)
+    outcomes = [m["outcome"] for m in client.get(STATE).json()["exchanges"][0]["messages"]]
+    assert outcomes == ["refused"]
+    assert end(live, threads) == []
+
+
+def test_a_decision_on_another_conversation_is_closed():
+    live, threads = waiting_for_a_decision()
+    body = {**decision(live, True), "conversation": "other"}
+    response = browser(live).post(DECISIONS, json=body)
+    assert (response.status_code, response.json()) == (409, {"error": "closed"})
+    assert page(live.state())["pending"] is not None
+    live.decide(live.state().id, live.state().pending.number, approve=False)
+    assert end(live, threads) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"conversation": "x", "number": 1},
+        {"conversation": "x", "number": 1, "approve": "yes"},
+        {"conversation": "x", "number": "1", "approve": True},
+        {"conversation": "x", "number": 1, "approve": True, "extra": 1},
+    ],
+)
+def test_an_invalid_decision_is_refused(body):
+    live, threads = waiting_for_a_decision()
+    response = browser(live).post(DECISIONS, json=body)
+    assert (response.status_code, response.json()) == (422, {"error": "invalid"})
+    live.decide(live.state().id, live.state().pending.number, approve=False)
+    assert end(live, threads) == []
