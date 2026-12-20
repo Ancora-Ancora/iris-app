@@ -53,6 +53,19 @@ def ask(client, text: str = "Save it") -> None:
     assert client.post("/api/requests", json=body).status_code == 200
 
 
+def pending_call(client) -> dict:
+    """The Pending call, once the page shows one."""
+    return wait_until(lambda: client.get("/api/conversation").json()["pending"], "no Pending call")
+
+
+def decide(client, approve: bool) -> None:
+    """The person's answer to the Pending call, sent as the page sends it."""
+    found = client.get("/api/conversation").json()
+    pending = found["pending"] or pending_call(client)
+    body = {"conversation": found["id"], "number": pending["number"], "approve": approve}
+    assert client.post("/api/decisions", json=body).status_code == 200
+
+
 def state_at_rest(client) -> dict:
     """The state once no Run is in progress."""
 
@@ -308,10 +321,6 @@ CHILD = textwrap.dedent(
         def broken(state):
             raise ValueError("".join(["SEC", "RET"]))
         server.page = broken
-    if "--deny-in-page" in sys.argv:  # the page's no, until the page can send one
-        sys.argv.remove("--deny-in-page")
-        import iris.live_conversation as live_conversation
-        live_conversation._PageGate.request = lambda self, call: False
     gateway.create_provider = lambda settings: Model()
     runpy.run_module("iris.web", run_name="__main__", alter_sys=True)
     """
@@ -321,14 +330,14 @@ CHILD = textwrap.dedent(
 class Child:
     """The command in a process of its own; whatever happens it ends with the test."""
 
-    def __init__(self, tmp_path, *args, program=("-c", CHILD), **environment):
+    def __init__(self, tmp_path, *args, program=("-c", CHILD), stdin=None, **environment):
         self.port = free_port()
         self.here = f"http://localhost:{self.port}"
         self._err = tmp_path / "stderr.txt"
         with self._err.open("wb") as err:
             self.process = subprocess.Popen(
                 [sys.executable, *program, "--port", str(self.port), *args],
-                stdout=subprocess.PIPE, stderr=err, text=True, cwd=tmp_path,
+                stdin=stdin, stdout=subprocess.PIPE, stderr=err, text=True, cwd=tmp_path,
                 env={**os.environ, "PYTHONPATH": str(PROJECT_ROOT), **environment},
             )
         self._guard = threading.Timer(3 * WAIT, self.process.kill)  # a reader never waits for ever
@@ -408,11 +417,12 @@ def test_verbose(tmp_path):
     ids=["request", "final request after a denial", "summary"],
 )
 def test_error_text_of_the_provider_is_never_printed(tmp_path, options, requests, stop):
-    deny = ["--deny-in-page"] if any("MESSAGE" in text for text in requests) else []
-    with Child(tmp_path, "--budget", "6000", *deny, *options, IRIS_MAX_TOOL_RESULT_TOKENS="1000") as child:
+    with Child(tmp_path, "--budget", "6000", *options, IRIS_MAX_TOOL_RESULT_TOKENS="1000") as child:
         child.line()
         for text in requests:
             ask(child.client, text)
+            if "MESSAGE" in text:
+                decide(child.client, approve=False)
             state = state_at_rest(child.client)
         if options:
             wait_until(lambda: child.err().count("compactions,") == len(requests), child.err)
@@ -488,6 +498,20 @@ def test_interrupted_while_the_model_does_not_answer(tmp_path, times):
         page.join(WAIT)
         assert (code, child.err()) == (0, "\n[no effects]\n")
         assert not page.is_alive()
+
+
+def test_interrupted_while_a_call_waits_for_the_person(tmp_path):
+    """The Pending call is denied, nothing is sent, and no terminal is needed to be asked."""
+    with Child(tmp_path, stdin=subprocess.DEVNULL) as child:
+        child.line()
+        ask(child.client, "MESSAGE")
+        pending_call(child.client)
+        started = time.monotonic()
+        child.interrupt()
+        assert child.wait(5) == 0
+        assert time.monotonic() - started < 5
+        assert child.err() == "\n[no effects]\n"
+        assert "Traceback" not in child.err()
 
 
 def test_interruptions_until_the_process_is_gone(tmp_path):

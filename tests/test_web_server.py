@@ -550,6 +550,18 @@ def test_a_decision_on_another_conversation_is_closed():
     assert end(live, threads) == []
 
 
+def test_a_yes_after_a_restart_names_a_closed_conversation():
+    live, threads = waiting_for_a_decision()
+    client = browser(live)
+    old = decision(live, True)
+    restarted = client.post(RESTART, json={"conversation": old["conversation"]})
+    assert restarted.status_code == 200
+    response = client.post(DECISIONS, json=old)
+    assert (response.status_code, response.json()) == (409, {"error": "closed"})
+    assert end(live, threads) == []
+    assert live.state().exchanges == ()
+
+
 @pytest.mark.parametrize(
     "body",
     [
