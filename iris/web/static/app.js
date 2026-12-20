@@ -21,6 +21,7 @@ const cancelButton = byId("cancel");
 const needServer = document.querySelectorAll("#send, .examples button");
 const refusals = document.querySelectorAll("[data-refusal]");
 const hold = byId("hold");
+const leavingLine = dialog.querySelector(".leaving");
 const placeholder = draft.placeholder;
 const pageTitle = document.title;
 const things = new WeakMap(); // the entry each item of the column or box was drawn from, as text
@@ -58,8 +59,15 @@ function keepingFocus(change) {
     bar.focus(); // it takes the focus on a narrow screen only
     if (document.activeElement !== bar) desk.focus({ preventScroll: true });
   } else {
-    thread.focus({ preventScroll: true });
+    (sameMessage(focused) ?? thread).focus({ preventScroll: true });
   }
+}
+
+/** The box now drawn for the message that `element` was in, or for one of its buttons: its outcome. */
+function sameMessage(element) {
+  const number = element.closest?.(".message")?.dataset.number;
+  const box = number && thread.querySelector(`.message[data-number="${number}"]`);
+  return box && holds(box) ? box : null;
 }
 
 // Drawing
@@ -86,6 +94,7 @@ function drawStep({ status, text, detail }) {
 /** A message put to the person: asked with its two answers when it is the one waiting, else its outcome. */
 function drawMessage({ number, outcome, title, why, name, channel, address, text, details }, asks) {
   const box = copy("message");
+  box.dataset.number = number;
   const waiting = outcome === "waiting";
   box.classList.toggle("waiting", waiting);
   box.querySelector(".question").hidden = !waiting;
@@ -101,7 +110,10 @@ function drawMessage({ number, outcome, title, why, name, channel, address, text
   if (asks) {
     box.classList.add("asks");
     box.querySelector(".yes").textContent = pending.button;
-    for (const button of decide.children) button.dataset.number = number;
+    for (const button of decide.children) {
+      button.dataset.number = number;
+      button.disabled = !canDecide(); // as drawControls would, from the first draw
+    }
   }
   return box;
 }
@@ -174,7 +186,8 @@ function drawColumn({ summary, waiting, ...piles }) {
   drawPile("waiting", waiting ? [waiting] : []);
   for (const name of ["messages", "reminders", "notes", "missed"]) drawPile(name, piles[name]);
   byId("nothing").hidden = desk.querySelector(".thing") !== null;
-  byId("summary").textContent = summary;
+  byId("summary").textContent = waiting ? `${waiting.title} · ${summary}` : summary;
+  bar.classList.toggle("waiting", waiting !== null);
   bar.hidden = false;
 }
 
@@ -265,7 +278,16 @@ function drawPending(waiting) {
     told = pending.number;
     announce(`${waiting.text}: ${document.body.dataset.waitingNews}`);
   }
+  drawLeaving();
 }
+
+/** The confirmation of a new Conversation says that the message waiting in the one it ends will not be sent. */
+function drawLeaving() {
+  leavingLine.hidden = !pending || conversation !== leaving;
+  leavingLine.querySelector(".name").textContent = pending?.name ?? "";
+}
+
+const canDecide = () => online && !sending;
 
 function drawControls() {
   const ready = online && !working && !sending;
@@ -273,7 +295,7 @@ function drawControls() {
     for (const button of needServer) button.disabled = !ready;
     restartButton.disabled = !online;
     confirmButton.disabled = !online || sending;
-    for (const button of thread.querySelectorAll(".decide button")) button.disabled = !online || sending;
+    for (const button of thread.querySelectorAll(".decide button")) button.disabled = !canDecide();
   });
   draft.placeholder = pending ? draft.dataset.pending : working ? draft.dataset.working : placeholder;
   drawHold();
@@ -353,7 +375,9 @@ async function act(path, body) {
   } finally {
     sending = false;
     drawControls();
-    if (document.activeElement === thread && holds(focused)) focused.focus({ preventScroll: true });
+    // Given back from the thread, or from the message box the button is in, when the button stays.
+    const now = document.activeElement;
+    if ((now === thread || now.contains(focused)) && holds(focused)) focused.focus({ preventScroll: true });
   }
 }
 
@@ -452,6 +476,7 @@ document.addEventListener("keydown", (event) => {
 
 restartButton.addEventListener("click", () => {
   leaving = conversation; // if another page starts a new one meanwhile, that one is not lost
+  drawLeaving();
   dialog.showModal();
 });
 // The browser gives the focus back to the button that opened the dialog, unless it is disabled.

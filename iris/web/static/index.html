@@ -60,7 +60,10 @@
 </main>
 
 <dialog id="restart" aria-labelledby="question">
-  <p id="question"><strong>Ricominciare da zero?</strong> Messaggi, note e promemoria di questa conversazione andranno persi.</p>
+  <div id="question">
+    <p><strong>Ricominciare da zero?</strong> Messaggi, note e promemoria di questa conversazione andranno persi.</p>
+    <p class="leaving" hidden>Il messaggio a <span class="name"></span> in attesa non verrà inviato.</p>
+  </div>
   <div class="decide">
     <button class="yes" id="confirm" type="button">Ricomincia</button>
     <button id="cancel" type="button" autofocus>Annulla</button>
@@ -101,7 +104,7 @@
 </template>
 
 <template id="message">
-  <section class="message">
+  <section class="message" tabindex="-1">
     <h2 class="question">Invio questo messaggio?</h2>
     <h2 class="title"></h2>
     <p class="reason"></p>

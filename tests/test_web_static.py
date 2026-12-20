@@ -192,3 +192,20 @@ def test_script_answers_a_message_and_reads_no_unsent_list():
     script = (STATIC / "app.js").read_text(encoding="utf-8")
     assert "/api/decisions" in script
     assert ".unsent" not in script and "unsent" not in script
+
+
+def test_confirmation_says_the_message_waiting_will_not_be_sent():
+    """The line is part of the dialog's label, hidden until a message waits; the name comes from the state."""
+    document = (STATIC / "index.html").read_text(encoding="utf-8")
+    dialog = re.search(r"<dialog[^>]*>(.*?)</dialog>", document, re.DOTALL).group(1)
+    label = re.search(r'<div id="question">(.*?)</div>', dialog, re.DOTALL).group(1)
+    line = re.search(r'<p class="leaving" hidden>(.*?)</p>', label, re.DOTALL).group(1)
+    named = re.sub(r'<span class="name"></span>', "Marta Rossi", line)
+    assert named == "Il messaggio a Marta Rossi in attesa non verrà inviato."
+
+
+def test_a_message_box_can_hold_the_focus_its_buttons_leave():
+    """After a decision the buttons go: the keyboard stays on the box, which shows the outcome."""
+    document = (STATIC / "index.html").read_text(encoding="utf-8")
+    message = re.search(r'<template id="message">\s*<section ([^>]*)>', document).group(1)
+    assert 'tabindex="-1"' in message
