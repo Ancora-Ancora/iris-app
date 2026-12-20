@@ -30,6 +30,7 @@ class Step:
     text: str
     detail: str | None
     item: tuple[str, str | None] | None = None  # (title, text) for the column, when there is one
+    key: tuple[int, int] | None = None  # (turn index, position in its Turn)
 
 
 def _json(text: str) -> Any:
@@ -94,33 +95,28 @@ def _item(tool: str, status: str, text: str, detail: str | None, arguments: Any,
         if tool == "send_message":
             return name or text, _text(_field(arguments, "text"))
         return None
-    if tool == "send_message" and status == "denied":
-        return texts.message_to(name), unsent_text
+    if tool == "send_message" and (status == "denied" or (status == "failed" and name)):
+        return texts.message_to(name), unsent_text if status == "denied" else detail
     return text, detail
 
 
-def _unsent(exchange: Exchange) -> tuple[Asked, ...]:
-    """The messages the person chose not to send."""
-    return tuple(a for a in exchange.asked if a.answer is Answer.NO)
-
-
-def _read(turn: Turn, position: int, outcome: Outcome, exchange: Exchange) -> Step:
+def _read(turn: int, position: int, outcome: Outcome, exchange: Exchange) -> Step:
     call, status = outcome.call, outcome.status
     arguments = _json(call.arguments)
     query = name = unsent_text = None
     if call.name == "search_web":
         query = _text(_field(arguments, "query"))
     elif call.name == "send_message":
-        sent = next((u for u in _unsent(exchange) if (u.turn, u.position) == (turn.index, position)), None)
-        name = sent.name if sent else (_text(_field(arguments, "to")) if status == "done" else None)
-        unsent_text = sent.text if sent else None
+        asked = next((a for a in exchange.asked if (a.turn, a.position) == (turn, position)), None)
+        name = asked.name if asked else (_text(_field(arguments, "to")) if status == "done" else None)
+        unsent_text = asked.text if asked else None
     text = texts.step_text(call.name, status, query=query, name=name)
     if status == "done":
         detail = _detail(call.name, outcome.result.content)
     else:
         detail = _text(outcome.result.error) if status == "failed" else None
     item = _item(call.name, status, text, detail, arguments, outcome.result.content, name, unsent_text)
-    return Step(call.name, status, text, detail, item)
+    return Step(call.name, status, text, detail, item, (turn, position))
 
 
 def read_steps(exchange: Exchange) -> tuple[Step, ...]:
@@ -131,7 +127,10 @@ def read_steps(exchange: Exchange) -> tuple[Step, ...]:
     steps = []
     for turn in exchange.turns:
         for position, (call, result) in enumerate(zip(turn.proposed_calls, turn.results)):
-            steps.append(_read(turn, position, Outcome(call, result), exchange))
+            steps.append(_read(turn.index, position, Outcome(call, result), exchange))
+    current = len(exchange.turns) + 1
+    for position, outcome in enumerate(exchange.current):
+        steps.append(_read(current, position, outcome, exchange))
     return tuple(steps)
 
 
@@ -199,8 +198,33 @@ def _outcome(exchange: Exchange, limits: Limits, has_steps: bool) -> tuple[str |
     return None, texts.ANSWER_NO_TEXT_STEPS if has_steps else texts.ANSWER_NO_TEXT, None
 
 
+def _message(asked: Asked, step: Step | None) -> dict:
+    """A message put to the person with its outcome; the box texts are the page's."""
+    outcome, title, why, details = "waiting", None, None, None
+    if asked.answer is Answer.NO:
+        outcome, title, why = "refused", texts.MESSAGE_NOT_SENT, texts.NOT_SENT_BY_CHOICE
+    elif asked.answer is Answer.YES and step is not None:
+        if step.status == "done":
+            outcome, title = "sent", texts.MESSAGE_SENT
+        else:
+            outcome, title, why = "failed", texts.MESSAGE_NOT_SENT, texts.SEND_FAILED
+            details = _clean(step.detail)
+    return {
+        "number": asked.number,
+        "outcome": outcome,
+        "title": title,
+        "why": why,
+        "name": visible_only(asked.name),
+        "channel": visible_only(asked.channel),
+        "address": visible_only(asked.address),
+        "text": visible_only(asked.text),
+        "details": details,
+    }
+
+
 def _exchange(exchange: Exchange, limits: Limits) -> dict:
     steps = read_steps(exchange)
+    by_key = {s.key: s for s in steps if s.tool == "send_message"}
     stopped = answer = details = None
     if exchange.ended:
         stopped, answer, details = _outcome(exchange, limits, bool(steps))
@@ -213,15 +237,7 @@ def _exchange(exchange: Exchange, limits: Limits) -> dict:
             for s in steps
         ],
         "steps_title": _clean(_title(steps)),
-        "unsent": [
-            {
-                "name": visible_only(u.name),
-                "channel": visible_only(u.channel),
-                "address": visible_only(u.address),
-                "text": visible_only(u.text),
-            }
-            for u in _unsent(exchange)
-        ],
+        "messages": [_message(a, by_key.get((a.turn, a.position))) for a in exchange.asked],
         "stopped": stopped,
         "answer": _clean(answer),
         "details": _clean(details),
@@ -253,11 +269,39 @@ def _column(state: ConversationState) -> dict:
     return column
 
 
+def _pending(state: ConversationState) -> dict | None:
+    asked = state.pending
+    if asked is None:
+        return None
+    name = visible_only(asked.name)
+    words = name.split()
+    return {
+        "number": asked.number,
+        "exchange": len(state.exchanges) - 1,
+        "name": name,
+        "button": texts.send_button(words[0] if words else None),
+    }
+
+
+def _waiting(state: ConversationState) -> dict | None:
+    asked = state.pending
+    if asked is None:
+        return None
+    return {
+        "title": texts.WAITING_FOR_YOU,
+        "text": visible_only(texts.message_to(asked.name)),
+        "exchange": len(state.exchanges) - 1,
+    }
+
+
 def page(state: ConversationState) -> dict:
     """The whole Conversation as the page shows it, JSON-ready."""
+    column = _column(state)
+    column["waiting"] = _waiting(state)
     return {
         "id": state.id,
         "working": state.working,
         "exchanges": [_exchange(e, state.limits) for e in state.exchanges],
-        "column": _column(state),
+        "pending": _pending(state),
+        "column": column,
     }
