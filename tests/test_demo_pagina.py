@@ -15,10 +15,11 @@ from iris.config import PROJECT_ROOT
 from iris.harness.compaction import SUMMARY_INSTRUCTIONS
 from iris.harness.gateway import ProviderError
 from iris.web.server import create_app
+from iris.web.view import page
 from tests.fakes import Answering
 
 HERE = "http://localhost:8700"
-RECIPE, REMINDER, MESSAGE, ENDLESS, FAILURE, STORY = demo.REQUESTS
+RECIPE, REMINDER, MESSAGE, ENDLESS, FAILURE, STORY, RECIPE_AND_MESSAGE = demo.REQUESTS
 
 
 def free_port() -> int:
@@ -27,9 +28,10 @@ def free_port() -> int:
         return probe.getsockname()[1]
 
 
-def denying_live():
-    """The demo's Conversation; each request is pursued before `ask` returns, each message denied."""
-    spawn = Answering(timeout=10)
+def denying_live(approve: bool = False):
+    """The demo's Conversation; each request is pursued before `ask` returns, each message
+    answered with `approve`."""
+    spawn = Answering(approve=approve, timeout=10)
     spawn.live = demo.demo_live(pause=0, spawn=spawn)
     return spawn.live
 
@@ -65,8 +67,50 @@ def test_a_reminder_refused_and_then_set(client):
 def test_a_message_denied_and_said_not_sent(client):
     exchange = send(client, MESSAGE)
     assert [step["status"] for step in exchange["steps"]] == ["denied"]
-    assert "Non ho inviato" in exchange["answer"]
+    assert exchange["messages"][0]["title"] == "Messaggio non inviato"
+    assert exchange["answer"] == "Non ho inviato il messaggio a Marta: hai scelto di non inviarlo."
     assert len(client.get("/api/conversation").json()["column"]["missed"]) == 1
+
+
+def test_a_message_approved_and_said_sent():
+    client = TestClient(create_app(denying_live(approve=True), 8700), base_url=HERE, headers={"origin": HERE})
+    exchange = send(client, MESSAGE)
+    assert [step["status"] for step in exchange["steps"]] == ["done"]
+    assert exchange["messages"][0]["title"] == "Messaggio inviato"
+    assert exchange["answer"] == "Ho inviato il messaggio a Marta."
+
+
+def test_a_note_and_a_message_in_the_same_turn_the_message_waits():
+    live = demo.demo_live(pause=0)
+    try:
+        state = live.state()
+        live.ask(state.id, RECIPE_AND_MESSAGE)
+        deadline = time.monotonic() + 10
+        while live.state().pending is None:
+            assert time.monotonic() < deadline, "the message was never asked"
+            time.sleep(0.01)
+        shown = page(live.state())
+        steps = shown["exchanges"][-1]["steps"]
+        assert [s["text"] for s in steps][:1] == ["Ha salvato una nota"]
+        assert shown["pending"]["name"] == "Marta Rossi"
+        assert not shown["exchanges"][-1]["ended"]
+        live.decide(state.id, shown["pending"]["number"], approve=True)
+        while not live.state().exchanges[-1].ended:
+            assert time.monotonic() < deadline, "the Turn never ended"
+            time.sleep(0.01)
+        exchange = page(live.state())["exchanges"][-1]
+        assert [s["status"] for s in exchange["steps"]] == ["done", "done"]
+        assert exchange["answer"] == "Ho inviato il messaggio a Marta."
+    finally:
+        live.close()
+
+
+def test_the_seventh_request_denied_keeps_the_note():
+    client = TestClient(create_app(denying_live(), 8700), base_url=HERE, headers={"origin": HERE})
+    exchange = send(client, RECIPE_AND_MESSAGE)
+    assert [s["status"] for s in exchange["steps"]] == ["done", "denied"]
+    assert exchange["answer"] == "Non ho inviato il messaggio a Marta: hai scelto di non inviarlo."
+    assert [n["title"] for n in client.get("/api/conversation").json()["column"]["notes"]]
 
 
 def test_searches_until_the_limit(client):
@@ -123,11 +167,11 @@ def test_pause_is_kept_between_steps(monkeypatch):
     assert slept == [0.5]
 
 
-def test_ten_requests_compact_the_context_without_a_budget_error(client):
+def test_eleven_requests_compact_the_context_without_a_budget_error(client):
     texts = [*demo.REQUESTS, *[STORY] * 4]
     exchanges = [send(client, text) for text in texts]
     state = client.get("/api/conversation").json()
-    assert len(exchanges) == 10
+    assert len(exchanges) == len(texts) == 11
     assert any(e["notice"] for e in state["exchanges"])  # the summary of the older messages
     assert all(e["details"] is None for e in state["exchanges"] if e["request"] != FAILURE)
     assert all(e["answer"] for e in exchanges)

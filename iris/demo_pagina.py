@@ -5,7 +5,7 @@
 
 The model is simulated: its answer depends only on the messages it is sent. The requests to try
 are in `REQUESTS`; any other text gets an answer that says so. The Context budget is small, so
-that a summary of the Conversation is written once the six requests are sent, in any order.
+that a summary of the Conversation is written once the seven requests are sent, in any order.
 """
 
 from __future__ import annotations
@@ -38,11 +38,14 @@ REQUESTS: tuple[str, ...] = (
     "Continua a cercare finché non ti fermi",
     "Fai finta che il modello non risponda",
     "Raccontami una storia lunga",
+    "Salva la ricetta e scrivi a Marta",
 )
-_RECIPE, _REMINDER, _MESSAGE, _ENDLESS, _FAILURE, _STORY = REQUESTS
+_RECIPE, _REMINDER, _MESSAGE, _ENDLESS, _FAILURE, _STORY, _RECIPE_AND_MESSAGE = REQUESTS
 _MAX_TURNS = 4
 _DATE_LINE = re.compile(r"\ACurrent date and time: [^\n]*\n\n")  # what the Context puts before the request
-_BUDGET = 3200  # tokens of one request: the six requests, in any order, pass 80% of it; no Restart in 20
+# Tokens of one request. Measured with the seven requests: in all 5040 orders, and in twenty requests
+# in a row, 3100 restarts, 3200-3500 are safe, 3600 misses the summary in 720 orders. In the middle: 3350.
+_BUDGET = 3350
 _SUMMARY = "Riassunto simulato: la persona ha chiesto ricette, promemoria, messaggi e storie."
 _STORY_TEXT = "\n\n".join(
     f"Capitolo {number}. C'era una volta un assistente che teneva un taccuino sulla scrivania "
@@ -57,9 +60,25 @@ _DEFAULT_TEXT = (
 )
 
 
+def _call(name: str, arguments: dict, number: int) -> ToolCall:
+    return ToolCall(f"call-{number}", name, json.dumps(arguments, ensure_ascii=False))
+
+
 def _tool(name: str, arguments: dict, number: int) -> LLMResponse:
-    call = ToolCall(f"call-{number}", name, json.dumps(arguments, ensure_ascii=False))
-    return LLMResponse("", [call], Usage(100, 20), "tool_calls")
+    return LLMResponse("", [_call(name, arguments, number)], Usage(100, 20), "tool_calls")
+
+
+def _after_message(outcome: str) -> LLMResponse:
+    """The answer that follows what became of the message: sent, denied by the person, or failed."""
+    if outcome.startswith("DENIED"):
+        return _text("Non ho inviato il messaggio a Marta: hai scelto di non inviarlo.")
+    try:
+        sent = isinstance(json.loads(outcome), dict)  # the content of a send; an error is text
+    except ValueError:
+        sent = False
+    if sent:
+        return _text("Ho inviato il messaggio a Marta.")
+    return _text("Non sono riuscito a inviare il messaggio a Marta.")
 
 
 def _text(text: str) -> LLMResponse:
@@ -116,7 +135,14 @@ def _answer(request: str, outcomes: list[str]) -> LLMResponse:
         if step == 0:
             message = {"to": "Marta Rossi", "text": "Arrivo alle 8."}
             return _tool("send_message", message, 1)
-        return _text("Non ho inviato il messaggio a Marta: non è stato approvato.")
+        return _after_message(outcomes[-1])
+    if request == _RECIPE_AND_MESSAGE:
+        if step == 0:  # a note and a message in the same Turn
+            note = {"content": "Ricetta: risotto ai funghi", "tags": ["ricette"]}
+            message = {"to": "Marta Rossi", "text": "Ti ho salvato la ricetta del risotto."}
+            calls = [_call("save_note", note, 1), _call("send_message", message, 2)]
+            return LLMResponse("", calls, Usage(100, 20), "tool_calls")
+        return _after_message(outcomes[-1])
     if request == _ENDLESS:
         return _tool("search_web", {"query": f"ricetta numero {step + 1}"}, step + 1)
     if request == _FAILURE:
