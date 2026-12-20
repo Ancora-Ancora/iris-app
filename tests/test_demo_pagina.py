@@ -4,6 +4,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime
 
@@ -26,10 +27,28 @@ def free_port() -> int:
         return probe.getsockname()[1]
 
 
+def denying_live():
+    """The demo's Conversation; each request is pursued before `ask` returns, each message denied."""
+    holder = []
+
+    def spawn(job):
+        thread = threading.Thread(target=job, daemon=True)
+        thread.start()
+        deadline = time.monotonic() + 10
+        while thread.is_alive():
+            assert time.monotonic() < deadline, "the Run never ended"
+            state = holder[0].state()
+            if state.pending is not None:
+                holder[0].decide(state.id, state.pending.number, approve=False)
+            thread.join(0.001)
+
+    holder.append(demo.demo_live(pause=0, spawn=spawn))
+    return holder[0]
+
+
 @pytest.fixture
 def client():
-    live = demo.demo_live(pause=0, spawn=lambda job: job())
-    return TestClient(create_app(live, 8700), base_url=HERE, headers={"origin": HERE})
+    return TestClient(create_app(denying_live(), 8700), base_url=HERE, headers={"origin": HERE})
 
 
 def send(client, text: str) -> dict:
@@ -128,8 +147,7 @@ def test_ten_requests_compact_the_context_without_a_budget_error(client):
 
 @pytest.mark.parametrize("order", [demo.REQUESTS, demo.REQUESTS[::-1], (STORY, *demo.REQUESTS[:5])])
 def test_the_suggested_requests_sent_once_show_a_summary(order):
-    live = demo.demo_live(pause=0, spawn=lambda job: job())
-    client = TestClient(create_app(live, 8700), base_url=HERE, headers={"origin": HERE})
+    client = TestClient(create_app(denying_live(), 8700), base_url=HERE, headers={"origin": HERE})
     exchanges = [send(client, text) for text in order]
     state = client.get("/api/conversation").json()
     assert any(e["notice"] for e in state["exchanges"])

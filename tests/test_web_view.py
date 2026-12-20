@@ -1,4 +1,5 @@
 import json
+import threading
 import time
 
 import pytest
@@ -9,13 +10,14 @@ from iris.harness.scripted import ScriptedProvider, answer, calls
 from iris.harness.tool_turn import DENIED
 from iris.harness.turn_controller import TurnController
 from iris.live_conversation import (
+    Answer,
+    Asked,
     ConversationState,
     Exchange,
     Failure,
     Fault,
     Limits,
     LiveConversation,
-    Unsent,
 )
 from iris.schemas.context import ContextPolicy
 from iris.schemas.llm import LLMResponse, ToolCall, Usage
@@ -41,13 +43,35 @@ class Model(ScriptedProvider):
 
 
 def live(provider, *, policy=ContextPolicy(), controller=None) -> LiveConversation:
-    return LiveConversation(
-        provider,
-        "You are IRIS.",
-        policy=policy,
-        controller=controller or TurnController(),
-        spawn=lambda job: job(),
+    """A Conversation whose every request is pursued before `ask` returns, every message denied."""
+    holder = []
+
+    def spawn(job):
+        thread = threading.Thread(target=job, daemon=True)
+        thread.start()
+        deadline = time.monotonic() + 5
+        while thread.is_alive():
+            assert time.monotonic() < deadline, "the Run never ended"
+            state = holder[0].state()
+            if state.pending is not None:
+                holder[0].decide(state.id, state.pending.number, approve=False)
+            thread.join(0.001)
+
+    holder.append(
+        LiveConversation(
+            provider,
+            "You are IRIS.",
+            policy=policy,
+            controller=controller or TurnController(),
+            spawn=spawn,
+        )
     )
+    return holder[0]
+
+
+def not_sent(turn, position, name, channel, address, text, *, number=1, answer=Answer.NO):
+    """A message put to the person, by default refused."""
+    return Asked(number, turn, position, name, channel, address, text, answer)
 
 
 def shown(conversation, *requests):
@@ -69,13 +93,13 @@ def call(name, arguments="{}", id="c1"):
     return ToolCall(id, name, arguments if isinstance(arguments, str) else json.dumps(arguments))
 
 
-def by_hand(*steps, final="Fatto", reason=StopReason.COMPLETED, detail=None, unsent=(), limits=None,
+def by_hand(*steps, final="Fatto", reason=StopReason.COMPLETED, detail=None, asked=(), limits=None,
             message="Fatto", finish="stop", **fields):
     """An ended exchange whose only Turns are `steps` = (call, result) pairs, then a closing Turn."""
     turns = [Turn(1, [c for c, _ in steps], [r for _, r in steps], None)] if steps else []
     turns.append(Turn(len(turns) + 1, [], [], message, finish_reason=finish))
     run = AgentRun("r", turns, final, reason, Usage(0, 0), None, None, detail)
-    exchange = Exchange("Richiesta", turns=tuple(turns), run=run, unsent=tuple(unsent), **fields)
+    exchange = Exchange("Richiesta", turns=tuple(turns), run=run, asked=tuple(asked), **fields)
     state = ConversationState("id", False, limits or Limits(8, 60, 1000), (exchange,))
     return page(state)["exchanges"][0]
 
@@ -239,11 +263,11 @@ def test_a_message_not_sent_names_its_recipient_and_goes_in_unsent():
 
 
 def test_a_message_sent_or_failed_in_a_hand_made_record():
-    unsent = Unsent(1, 1, "Marta", "email", "m@x", "Ciao")
+    unsent = not_sent(1, 1, "Marta", "email", "m@x", "Ciao")
     steps = by_hand(
         ok(call("save_note")),
         ok(call("send_message", id="c2"), "{}"),
-        unsent=[unsent],
+        asked=[unsent],
     )["steps"]
     assert steps[1]["text"] == "Ha inviato un messaggio a Marta"
     failed = by_hand(bad(call("send_message")))["steps"][0]
@@ -257,8 +281,8 @@ def test_the_name_in_a_denied_message_is_matched_by_turn_and_position():
         Turn(1, [call("save_note"), call("send_message", id="a")], [ToolResult("c1", "{}"), ToolResult("a", "", DENIED)], None),
         Turn(2, [call("send_message", id="b")], [ToolResult("b", "", DENIED)], None),
     ]
-    unsent = (Unsent(1, 1, "Uno", "email", "u", "t"), Unsent(2, 0, "Due", "email", "d", "t"))
-    exchange = Exchange("r", turns=tuple(turns), unsent=unsent)
+    asked = (not_sent(1, 1, "Uno", "email", "u", "t"), not_sent(2, 0, "Due", "email", "d", "t", number=2))
+    exchange = Exchange("r", turns=tuple(turns), asked=asked)
     shown_ = page(ConversationState("i", True, Limits(8, None, None), (exchange,)))["exchanges"][0]
     assert texts(shown_)[1:] == ["Messaggio a Uno non inviato", "Messaggio a Due non inviato"]
 
@@ -537,14 +561,20 @@ def test_a_failed_note_and_reminder_carry_the_error_as_detail():
 # the column
 
 
+@pytest.mark.parametrize("answer", [Answer.WAITING, Answer.YES])
+def test_a_message_not_refused_is_not_unsent(answer):
+    asked = not_sent(1, 0, "Marta Rossi", "telegram", "@marta_rossi", "Ciao", answer=answer)
+    assert by_hand(ok(call("send_message")), asked=[asked])["unsent"] == []
+
+
 def column_of(*exchanges, working=False):
     return page(ConversationState("id", working, Limits(8, None, None), tuple(exchanges)))["column"]
 
 
-def ended(*steps, unsent=()):
+def ended(*steps, asked=()):
     turns = [Turn(1, [c for c, _ in steps], [r for _, r in steps], None), Turn(2, [], [], "Ok")]
     run = AgentRun("r", turns, "Ok", StopReason.COMPLETED, Usage(0, 0), None, None, None)
-    return Exchange("Richiesta", turns=tuple(turns), run=run, unsent=tuple(unsent))
+    return Exchange("Richiesta", turns=tuple(turns), run=run, asked=tuple(asked))
 
 
 def test_a_search_a_note_and_a_reminder(monkeypatch):
@@ -604,8 +634,8 @@ def test_a_later_done_in_another_request_does_not_put_a_failure_right():
 
 
 def test_a_denied_message_is_missed_with_its_text():
-    unsent = Unsent(1, 0, "Marta Rossi", "telegram", "@marta_rossi", "Arrivo alle 8")
-    column = column_of(ended(bad(call("send_message"), DENIED), unsent=[unsent]))
+    unsent = not_sent(1, 0, "Marta Rossi", "telegram", "@marta_rossi", "Arrivo alle 8")
+    column = column_of(ended(bad(call("send_message"), DENIED), asked=[unsent]))
     assert column["missed"] == [{"title": "Messaggio a Marta Rossi", "text": "Arrivo alle 8", "exchange": 0}]
     assert column["messages"] == [] and column["summary"] == "Ancora niente di fatto"
 

@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Any
 
 from iris.harness.tool_turn import Outcome
-from iris.live_conversation import ConversationState, Exchange, Fault, Limits
+from iris.live_conversation import Answer, Asked, ConversationState, Exchange, Fault, Limits
 from iris.schemas.context import BUDGET_EXCEEDED
 from iris.schemas.run import AgentRun, StopReason, Turn
 from iris.schemas.text import is_blank, visible_only
@@ -99,6 +99,11 @@ def _item(tool: str, status: str, text: str, detail: str | None, arguments: Any,
     return text, detail
 
 
+def _unsent(exchange: Exchange) -> tuple[Asked, ...]:
+    """The messages the person chose not to send."""
+    return tuple(a for a in exchange.asked if a.answer is Answer.NO)
+
+
 def _read(turn: Turn, position: int, outcome: Outcome, exchange: Exchange) -> Step:
     call, status = outcome.call, outcome.status
     arguments = _json(call.arguments)
@@ -106,7 +111,7 @@ def _read(turn: Turn, position: int, outcome: Outcome, exchange: Exchange) -> St
     if call.name == "search_web":
         query = _text(_field(arguments, "query"))
     elif call.name == "send_message":
-        sent = next((u for u in exchange.unsent if (u.turn, u.position) == (turn.index, position)), None)
+        sent = next((u for u in _unsent(exchange) if (u.turn, u.position) == (turn.index, position)), None)
         name = sent.name if sent else (_text(_field(arguments, "to")) if status == "done" else None)
         unsent_text = sent.text if sent else None
     text = texts.step_text(call.name, status, query=query, name=name)
@@ -215,7 +220,7 @@ def _exchange(exchange: Exchange, limits: Limits) -> dict:
                 "address": visible_only(u.address),
                 "text": visible_only(u.text),
             }
-            for u in exchange.unsent
+            for u in _unsent(exchange)
         ],
         "stopped": stopped,
         "answer": _clean(answer),

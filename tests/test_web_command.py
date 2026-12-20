@@ -18,7 +18,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 import iris.web.__main__ as command
-from iris import live_conversation
 from iris.config import PROJECT_ROOT, ConfigError
 from iris.harness.scripted import ScriptedProvider, answer, calls
 from iris.harness.turn_controller import TurnController
@@ -309,6 +308,10 @@ CHILD = textwrap.dedent(
         def broken(state):
             raise ValueError("".join(["SEC", "RET"]))
         server.page = broken
+    if "--deny-in-page" in sys.argv:  # the page's no, until the page can send one
+        sys.argv.remove("--deny-in-page")
+        import iris.live_conversation as live_conversation
+        live_conversation._PageGate.request = lambda self, call: False
     gateway.create_provider = lambda settings: Model()
     runpy.run_module("iris.web", run_name="__main__", alter_sys=True)
     """
@@ -405,7 +408,8 @@ def test_verbose(tmp_path):
     ids=["request", "final request after a denial", "summary"],
 )
 def test_error_text_of_the_provider_is_never_printed(tmp_path, options, requests, stop):
-    with Child(tmp_path, "--budget", "6000", *options, IRIS_MAX_TOOL_RESULT_TOKENS="1000") as child:
+    deny = ["--deny-in-page"] if any("MESSAGE" in text for text in requests) else []
+    with Child(tmp_path, "--budget", "6000", *deny, *options, IRIS_MAX_TOOL_RESULT_TOKENS="1000") as child:
         child.line()
         for text in requests:
             ask(child.client, text)
@@ -442,10 +446,10 @@ def test_verbose_tells_the_limits_and_the_budget(started, capsys):
 
 
 def test_fault_met_by_the_loop_stays_visible(started, monkeypatch, caplog):
-    def broken(store, turn):
+    def broken(self, conversation, turn):
         raise KeyError("x")
 
-    monkeypatch.setattr(live_conversation, "_unsent", broken)
+    monkeypatch.setattr(LiveConversation, "_add_turn", broken)
 
     def visit(client):
         ask(client)
