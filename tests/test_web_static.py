@@ -169,3 +169,26 @@ def test_sheet_starts_closed(start):
     bars = [attrs for _, attrs in start.tags if "aria-expanded" in attrs]
     assert [bar["aria-expanded"] for bar in bars] == ["false"]
     assert bars[0]["aria-controls"] in {attrs.get("id") for _, attrs in start.tags}
+
+
+def test_page_holds_the_words_of_a_message_waiting_for_the_person(start):
+    """The words of the question are the page's; names, addresses and the button come from the state."""
+    words = " ".join(start.texts) + " " + " ".join(
+        value for _, attrs in start.tags for name, value in attrs.items() if name.startswith("data-") and value
+    )
+    for text in (
+        "Invio questo messaggio?",
+        "Non inviare",
+        "Dettagli",
+        "Prima decidi sul messaggio in attesa",
+        "Aspetta te · IRIS",
+        "aspetta la tua decisione",
+    ):
+        assert text in words
+    assert "Da questa pagina non è ancora possibile approvare gli invii." not in words
+
+
+def test_script_answers_a_message_and_reads_no_unsent_list():
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "/api/decisions" in script
+    assert ".unsent" not in script and "unsent" not in script

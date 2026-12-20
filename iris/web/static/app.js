@@ -20,13 +20,17 @@ const confirmButton = byId("confirm");
 const cancelButton = byId("cancel");
 const needServer = document.querySelectorAll("#send, .examples button");
 const refusals = document.querySelectorAll("[data-refusal]");
+const hold = byId("hold");
 const placeholder = draft.placeholder;
-const things = new WeakMap(); // the entry each item of the column was drawn from, as text
+const pageTitle = document.title;
+const things = new WeakMap(); // the entry each item of the column or box was drawn from, as text
 
 let shown = null; // the last state drawn, as the text it came in
 let conversation = null; // its id
 let drawn = []; // the text of each of its exchanges
 let working = false; // a Run is in progress
+let pending = null; // the message waiting for the person, as the state gives it
+let told = null; // the number of the last one told to a screen reader
 let online = false; // the last answer of the server came
 let sending = false; // an action is waiting for its answer
 let sent = 0; // the number of the last request to the server
@@ -79,12 +83,43 @@ function drawStep({ status, text, detail }) {
   return step;
 }
 
-function drawUnsent({ name, channel, address, text }) {
-  const box = copy("unsent");
+/** A message put to the person: asked with its two answers when it is the one waiting, else its outcome. */
+function drawMessage({ number, outcome, title, why, name, channel, address, text, details }, asks) {
+  const box = copy("message");
+  const waiting = outcome === "waiting";
+  box.classList.toggle("waiting", waiting);
+  box.querySelector(".question").hidden = !waiting;
+  put(box, "title", waiting ? null : title);
+  put(box, "reason", why);
   put(box, "name", name);
   put(box, "place", `${channel}, ${address}`);
   box.querySelector("blockquote").textContent = text;
+  put(box, "cause", details);
+  box.querySelector(".failure").hidden = details === null;
+  const decide = box.querySelector(".decide");
+  decide.hidden = !asks; // approved and not yet sent: it waits no more for the person
+  if (asks) {
+    box.classList.add("asks");
+    box.querySelector(".yes").textContent = pending.button;
+    for (const button of decide.children) button.dataset.number = number;
+  }
   return box;
+}
+
+/** Bring the messages of one exchange up to date; a box that stays is not touched, nor what is unfolded. */
+function drawMessages(list, messages) {
+  const entries = messages.map((message) => [message, message.number === pending?.number]);
+  const texts = entries.map((entry) => JSON.stringify(entry));
+  [...list.children].forEach((box, i) => {
+    if (things.get(box) !== texts[i]) box.remove();
+  });
+  entries.forEach(([message, asks], i) => {
+    const there = list.children[i];
+    if (there && things.get(there) === texts[i]) return;
+    const box = drawMessage(message, asks);
+    things.set(box, texts[i]);
+    list.insertBefore(box, there ?? null);
+  });
 }
 
 /** Bring one exchange up to date in place, so that what the person unfolded stays so. */
@@ -93,7 +128,7 @@ function fill(element, exchange) {
   put(element, "notice", exchange.notice);
   put(element, "request", exchange.request);
   find("kept").hidden = !exchange.kept;
-  find("unsent").replaceChildren(...exchange.unsent.map(drawUnsent));
+  drawMessages(find("asked"), exchange.messages);
   put(element, "stopped", exchange.stopped);
   put(element, "answer", exchange.answer);
   put(element, "details", exchange.details);
@@ -135,7 +170,8 @@ function drawPile(name, entries) {
   pile.hidden = entries.length === 0;
 }
 
-function drawColumn({ summary, ...piles }) {
+function drawColumn({ summary, waiting, ...piles }) {
+  drawPile("waiting", waiting ? [waiting] : []);
   for (const name of ["messages", "reminders", "notes", "missed"]) drawPile(name, piles[name]);
   byId("nothing").hidden = desk.querySelector(".thing") !== null;
   byId("summary").textContent = summary;
@@ -155,6 +191,7 @@ function goTo(position) {
   const exchange = exchanges.children[position].querySelector(".exchange");
   exchange.classList.add("lit");
   exchange.scrollIntoView({ block: "start" });
+  exchange.querySelector(".asks")?.scrollIntoView({ block: "nearest" }); // the question first
   look(); // at once: the thread has just changed height, and may go back to its end
   exchange.querySelector(".request").focus({ preventScroll: true });
 }
@@ -180,7 +217,10 @@ function scrollToEnd() {
 /** Draw a state, that came as `text`, touching only the exchanges that changed. */
 function draw(state, text) {
   if (text === shown) return;
-  const now = state.exchanges.map((exchange) => JSON.stringify(exchange)); // before any change
+  pending = state.pending;
+  // An exchange is drawn again also when the message it asks stops or starts waiting for the person.
+  const asks = (exchange) => exchange.messages.some((message) => message.number === pending?.number);
+  const now = state.exchanges.map((exchange) => JSON.stringify([exchange, asks(exchange)])); // before any change
   const first = shown === null;
   if (state.id !== conversation) {
     conversation = state.id;
@@ -200,6 +240,7 @@ function draw(state, text) {
   drawColumn(state.column);
   byId("empty").hidden = state.exchanges.length > 0;
   working = state.working;
+  drawPending(state.column.waiting);
   shown = text;
   if (atEnd) scrollToEnd();
 }
@@ -217,14 +258,30 @@ function show(state, text) {
   }
 }
 
+/** Tell that IRIS waits for the person: in the title, and once for each message to a screen reader. */
+function drawPending(waiting) {
+  document.title = pending ? document.body.dataset.waitingTitle : pageTitle;
+  if (pending && pending.number !== told) {
+    told = pending.number;
+    announce(`${waiting.text}: ${document.body.dataset.waitingNews}`);
+  }
+}
+
 function drawControls() {
   const ready = online && !working && !sending;
   keepingFocus(() => {
     for (const button of needServer) button.disabled = !ready;
     restartButton.disabled = !online;
     confirmButton.disabled = !online || sending;
+    for (const button of thread.querySelectorAll(".decide button")) button.disabled = !online || sending;
   });
-  draft.placeholder = working ? draft.dataset.working : placeholder;
+  draft.placeholder = pending ? draft.dataset.pending : working ? draft.dataset.working : placeholder;
+  drawHold();
+}
+
+/** While a message waits, say why a text written in the box is not sent. */
+function drawHold() {
+  hold.hidden = !pending || draft.value === "";
 }
 
 function drawOnline(answers) {
@@ -316,6 +373,13 @@ async function send(text, { fromBox }) {
   }
 }
 
+/** Answer the message `number`; when the answer is refused, the outcome of the state tells what came of it. */
+async function decide(number, approve) {
+  if (!online || sending) return;
+  const code = await act("/api/decisions", { conversation, number, approve });
+  if (code !== null) updateNow();
+}
+
 /** End the Conversation `id` and start a new one; the text being written stays. */
 async function restart(id) {
   if (!online || sending) return;
@@ -358,7 +422,15 @@ draft.addEventListener("keydown", (event) => {
   send(draft.value, { fromBox: true });
 });
 
-draft.addEventListener("input", () => drawRefusal(null));
+draft.addEventListener("input", () => {
+  drawRefusal(null);
+  drawHold();
+});
+
+thread.addEventListener("click", (event) => {
+  const button = event.target.closest(".decide button");
+  if (button) decide(Number(button.dataset.number), button.dataset.approve === "true");
+});
 
 document.querySelector(".examples").addEventListener("click", (event) => {
   const example = event.target.closest("button");
