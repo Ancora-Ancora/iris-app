@@ -251,7 +251,7 @@ Demo of the page: the same page with a simulated model, so it needs no key and n
   a note, a reminder first refused and then set, a message denied, searches until the limit, a model
   that does not answer, a long story. Any other text gets an answer that says it is simulated. Each
   step takes a second, so that it can be followed.
-- The Context budget is small: within ten requests (the six above, then the story again) the older
+- The Context budget is small: once the six requests above are sent, in any order, the older
   messages are summarised and the page says so. Ctrl-C ends it with exit 0.
 
 Page (`web-conversation`): the same conversation in a page of your browser, in Italian. It needs a

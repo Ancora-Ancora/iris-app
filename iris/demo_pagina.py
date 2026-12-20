@@ -5,7 +5,7 @@
 
 The model is simulated: its answer depends only on the messages it is sent. The requests to try
 are in `REQUESTS`; any other text gets an answer that says so. The Context budget is small, so
-that a summary of the Conversation is written within about ten requests.
+that a summary of the Conversation is written once the six requests are sent, in any order.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ REQUESTS: tuple[str, ...] = (
 _RECIPE, _REMINDER, _MESSAGE, _ENDLESS, _FAILURE, _STORY = REQUESTS
 _MAX_TURNS = 4
 _DATE_LINE = re.compile(r"\ACurrent date and time: [^\n]*\n\n")  # what the Context puts before the request
-_BUDGET = 3500  # tokens of one request: the steps and stories of ten requests pass 80% of it
+_BUDGET = 3200  # tokens of one request: the six requests, in any order, pass 80% of it; no Restart in 20
 _SUMMARY = "Riassunto simulato: la persona ha chiesto ricette, promemoria, messaggi e storie."
 _STORY_TEXT = "\n\n".join(
     f"Capitolo {number}. C'era una volta un assistente che teneva un taccuino sulla scrivania "

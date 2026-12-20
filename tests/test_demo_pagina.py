@@ -126,6 +126,21 @@ def test_ten_requests_compact_the_context_without_a_budget_error(client):
     assert all(e["answer"] for e in exchanges)
 
 
+@pytest.mark.parametrize("order", [demo.REQUESTS, demo.REQUESTS[::-1], (STORY, *demo.REQUESTS[:5])])
+def test_the_suggested_requests_sent_once_show_a_summary(order):
+    live = demo.demo_live(pause=0, spawn=lambda job: job())
+    client = TestClient(create_app(live, 8700), base_url=HERE, headers={"origin": HERE})
+    exchanges = [send(client, text) for text in order]
+    state = client.get("/api/conversation").json()
+    assert any(e["notice"] for e in state["exchanges"])
+    assert all(e["details"] is None for e in exchanges if e["request"] != FAILURE)
+
+
+def test_twenty_requests_summarise_without_a_restart(client):
+    exchanges = [send(client, text) for text in [*demo.REQUESTS, *[STORY] * 14]]
+    assert not any(e["notice"] and e["notice"].startswith("Ho ricominciato") for e in exchanges)
+
+
 def test_main_says_the_model_is_simulated(monkeypatch, capsys):
     served = []
     monkeypatch.setattr(demo, "serve", lambda live, listener, port: (served.append(port), listener.close()))
