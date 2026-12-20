@@ -30,8 +30,11 @@ from iris.mock_backend.store import Store
 from iris.schemas.context import ContextMeasures, ContextPolicy
 from iris.schemas.llm import LLMResponse
 from iris.schemas.run import AgentRun, Turn
+from iris.schemas.llm import ToolCall
 from iris.schemas.text import is_blank
+from iris.schemas.tools import RiskLevel, ToolResult, ToolSpec
 from iris.tools import build_registry, send_message
+from iris.tools.registry import ToolRegistry
 
 _SURROGATES = re.compile("[\ud800-\udfff]")
 _log = logging.getLogger(__name__)
@@ -98,6 +101,7 @@ class Exchange:
     compacted: bool = False  # the Context was compacted to pursue this request
     restarted: bool = False
     unsent: tuple[Unsent, ...] = ()
+    current: tuple[Outcome, ...] = ()  # the Turn in progress, in call order
 
     @property
     def ended(self) -> bool:
@@ -133,6 +137,37 @@ class _AbandonableProvider(LLMProvider):
             raise _Abandoned
 
 
+class _Watched:
+    """The registry of one Conversation, telling what each call came to as soon as it is known."""
+
+    def __init__(self, registry: ToolRegistry, record: Callable[[Outcome], None]) -> None:
+        self._registry = registry
+        self._record = record
+
+    def register(self, spec: ToolSpec, fn: Callable[..., str]) -> None:
+        self._registry.register(spec, fn)
+
+    def specs(self) -> list[ToolSpec]:
+        return self._registry.specs()
+
+    def risk(self, name: str) -> RiskLevel | None:
+        return self._registry.risk(name)
+
+    def check(self, call: ToolCall) -> ToolResult | None:
+        refusal = self._registry.check(call)
+        if refusal is not None:
+            self._record(Outcome(call, refusal))
+        return refusal
+
+    def preview(self, call: ToolCall) -> str:
+        return self._registry.preview(call)
+
+    def execute(self, call: ToolCall) -> ToolResult:
+        result = self._registry.execute(call)
+        self._record(Outcome(call, result))
+        return result
+
+
 class _Conversation:
     """Everything that belongs to one Conversation, so that it can be replaced whole."""
 
@@ -143,12 +178,15 @@ class _Conversation:
         policy: ContextPolicy,
         controller: TurnController,
         on_turn: Callable[[_Conversation, Turn], None],
+        on_step: Callable[[_Conversation, Outcome], None],
     ) -> None:
         self.store = Store()
         self.at_start = self.store.snapshot()
         self.provider = _AbandonableProvider(provider)
         archive = ContextArchive(policy.max_tool_result_tokens)
-        registry = build_registry(self.store, archive)
+        registry = _Watched(
+            build_registry(self.store, archive), lambda outcome: on_step(self, outcome)
+        )
         self.context = ContextManager(
             identity, policy, archive, complete=self.provider.complete, risk=registry.risk
         )
@@ -218,7 +256,9 @@ class LiveConversation:
         self._on_run = on_run
         self._spawn = spawn
         self._lock = threading.Lock()  # held to read or replace a state, never during a Run
-        self._new = lambda: _Conversation(provider, identity, policy, controller, self._add_turn)
+        self._new = lambda: _Conversation(
+            provider, identity, policy, controller, self._add_turn, self._add_step
+        )
         self._open = self._new()
         self._effects: tuple[dict, dict] | None = None  # set once closed
 
@@ -299,10 +339,17 @@ class LiveConversation:
             working=True,
             turns=(*exchange.turns, turn),
             unsent=(*exchange.unsent, *_unsent(conversation.store, turn)),
+            current=(),
             **self._reduced(conversation),
         )
         if not shown:  # here, before the loop builds another Context and the manager warns of it
             raise _Abandoned
+
+    def _add_step(self, conversation: _Conversation, outcome: Outcome) -> None:
+        exchange = conversation.state.exchanges[-1]  # only the thread of its Run changes it
+        self._update(
+            conversation, working=True, current=(*exchange.current, outcome)
+        )  # abandoned: nothing, the Run stops at the provider
 
     def _fail(self, conversation: _Conversation, error: BaseException) -> None:
         """End the exchange without a Run: the Context will never hold its request."""

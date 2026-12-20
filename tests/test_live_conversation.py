@@ -647,3 +647,77 @@ def test_a_run_abandoned_during_a_tool_builds_no_other_context(monkeypatch, capl
     live.ask(live.state().id, "Save them")
     assert abandoned and len(provider.requests) == 1
     assert caplog.records == []
+
+
+def _with_blocking_tool(monkeypatch):
+    """A test tool `pause` that signals it ran and then waits to be let go."""
+    from iris.schemas.tools import RiskLevel, ToolSpec
+
+    reached, go = threading.Event(), threading.Event()
+    real = live_conversation.build_registry
+
+    def build(store, archive):
+        registry = real(store, archive)
+
+        def pause() -> str:
+            reached.set()
+            go.wait(WAIT)
+            return "paused"
+
+        spec = ToolSpec("pause", "Wait.", {"type": "object", "properties": {}}, RiskLevel.READ_ONLY)
+        registry.register(spec, pause)
+        return registry
+
+    monkeypatch.setattr(live_conversation, "build_registry", build)
+    return reached, go
+
+
+def test_a_step_shows_before_its_turn_ends(monkeypatch):
+    reached, go = _with_blocking_tool(monkeypatch)
+    ended = threading.Event()
+    live = LiveConversation(
+        Model(calls(NOTE, ("pause", {})), answer("Done.")),
+        "You are IRIS.",
+        policy=ContextPolicy(),
+        controller=TurnController(),
+        on_run=lambda run, measures: ended.set(),
+    )
+    try:
+        live.ask(live.state().id, "Note, then wait")
+        assert reached.wait(WAIT)
+        (exchange,) = live.state().exchanges
+        assert exchange.turns == ()
+        assert [(o.call.name, o.status) for o in exchange.current] == [("save_note", "done")]
+    finally:
+        go.set()
+    assert ended.wait(WAIT)
+    (exchange,) = live.state().exchanges
+    assert exchange.current == ()
+    assert [c.name for c in exchange.turns[0].proposed_calls] == ["save_note", "pause"]
+
+
+def test_watched_has_every_public_method_of_the_registry():
+    from iris.tools.registry import ToolRegistry
+
+    public = lambda cls: {n for n in dir(cls) if not n.startswith("_")}  # noqa: E731
+    assert public(ToolRegistry) <= public(live_conversation._Watched)
+
+
+def test_a_refused_call_is_recorded_at_once(monkeypatch):
+    reached, go = _with_blocking_tool(monkeypatch)
+    ended = threading.Event()
+    live = LiveConversation(
+        Model(calls(("save_note", {"content": 5}), ("pause", {})), answer("Done.")),
+        "You are IRIS.",
+        policy=ContextPolicy(),
+        controller=TurnController(),
+        on_run=lambda run, measures: ended.set(),
+    )
+    try:
+        live.ask(live.state().id, "Bad note, then wait")
+        assert reached.wait(WAIT)
+        (exchange,) = live.state().exchanges
+        assert [(o.call.name, o.status) for o in exchange.current] == [("save_note", "failed")]
+    finally:
+        go.set()
+    assert ended.wait(WAIT)
