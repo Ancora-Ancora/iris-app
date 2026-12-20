@@ -426,6 +426,21 @@ def test_a_fault_outside_the_record(fault, answer_):
     assert exchange["details"] and exchange["ended"] and exchange["steps"] == []
 
 
+@pytest.mark.parametrize("fault", [ConfigError("no sign-in"), RuntimeError("x")])
+def test_a_marked_request_that_fails_is_not_said_to_be_kept(fault):
+    conversation = live(Model(fault=fault))
+    conversation.ask(conversation.state().id, "Siamo in 6", protected=True)
+    (exchange,) = page(conversation.state())["exchanges"]
+    assert exchange["answer"].endswith("Non ricorderò questa richiesta.")
+    assert exchange["kept"] is False
+
+
+def test_a_marked_request_is_said_to_be_kept_while_it_is_pursued():
+    exchange = Exchange("Siamo in 6", protected=True)
+    state = ConversationState("i", True, Limits(8, None, None), (exchange,))
+    assert page(state)["exchanges"][0]["kept"] is True
+
+
 def test_a_fault_keeps_the_steps_already_done():
     turn = Turn(1, [call("save_note")], [ToolResult("c1", '{"content": "a"}')], None)
     exchange = Exchange("r", turns=(turn,), failure=Failure(Fault.UNEXPECTED, "KeyError"))

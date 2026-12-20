@@ -200,7 +200,7 @@ def _exchange(exchange: Exchange, limits: Limits) -> dict:
         stopped, answer, details = _outcome(exchange, limits, bool(steps))
     return {
         "request": visible_only(exchange.request),
-        "kept": exchange.protected,
+        "kept": exchange.protected and exchange.failure is None,  # a failed request is never kept
         "notice": _notice(exchange),
         "steps": [
             {"status": s.status, "text": visible_only(s.text), "detail": _clean(s.detail)}
