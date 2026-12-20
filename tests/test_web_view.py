@@ -1,5 +1,4 @@
 import json
-import threading
 import time
 
 import pytest
@@ -24,6 +23,7 @@ from iris.schemas.llm import LLMResponse, ToolCall, Usage
 from iris.schemas.run import AgentRun, StopReason, Turn
 from iris.schemas.tools import ToolResult
 from iris.web.view import page, read_steps
+from tests.fakes import Answering
 
 NOTE = ("save_note", {"content": "Risotto", "tags": []})
 MESSAGE = ("send_message", {"to": "Marta", "text": "Arrivo alle 8"})
@@ -44,29 +44,15 @@ class Model(ScriptedProvider):
 
 def live(provider, *, policy=ContextPolicy(), controller=None) -> LiveConversation:
     """A Conversation whose every request is pursued before `ask` returns, every message denied."""
-    holder = []
-
-    def spawn(job):
-        thread = threading.Thread(target=job, daemon=True)
-        thread.start()
-        deadline = time.monotonic() + 5
-        while thread.is_alive():
-            assert time.monotonic() < deadline, "the Run never ended"
-            state = holder[0].state()
-            if state.pending is not None:
-                holder[0].decide(state.id, state.pending.number, approve=False)
-            thread.join(0.001)
-
-    holder.append(
-        LiveConversation(
-            provider,
-            "You are IRIS.",
-            policy=policy,
-            controller=controller or TurnController(),
-            spawn=spawn,
-        )
+    spawn = Answering()
+    spawn.live = LiveConversation(
+        provider,
+        "You are IRIS.",
+        policy=policy,
+        controller=controller or TurnController(),
+        spawn=spawn,
     )
-    return holder[0]
+    return spawn.live
 
 
 def not_sent(turn, position, name, channel, address, text, *, number=1, answer=Answer.NO):

@@ -1,6 +1,7 @@
 import logging
 import threading
 import time
+from datetime import datetime, timedelta
 from dataclasses import FrozenInstanceError
 
 import pytest
@@ -10,7 +11,7 @@ from iris.config import ConfigError
 from iris.effects import effect_lines
 from iris.harness.context_manager import ContextManager
 from iris.harness.gateway import ProviderError
-from iris.harness.scripted import ScriptedProvider, answer, calls
+from iris.harness.scripted import FakeClock, ScriptedProvider, answer, calls
 from iris.harness.tool_turn import DENIED
 from iris.harness.turn_controller import TurnController
 from iris.live_conversation import (
@@ -27,6 +28,7 @@ from iris.live_conversation import (
 from iris.mock_backend.store import Store
 from iris.schemas.context import BUDGET_EXCEEDED, ContextPolicy
 from iris.schemas.run import StopReason
+from tests.fakes import Answering
 
 WAIT = 5  # seconds: the most a test with real threads waits for an event
 LOGGER = "iris.live_conversation"
@@ -113,25 +115,6 @@ def stores(monkeypatch) -> list[Store]:
 
     monkeypatch.setattr(live_conversation, "Store", SeenStore)
     return seen
-
-
-class Answering:
-    """Starts each job in a real thread and answers each Pending call of it, until it ends."""
-
-    def __init__(self, approve: bool = False) -> None:
-        self.approve = approve
-        self.live: LiveConversation | None = None
-
-    def __call__(self, job) -> None:
-        thread = threading.Thread(target=job, daemon=True)
-        thread.start()
-        deadline = time.monotonic() + WAIT
-        while thread.is_alive():
-            assert time.monotonic() < deadline, "the Run never ended"
-            state = self.live.state()
-            if state.pending is not None:
-                self.live.decide(state.id, state.pending.number, approve=self.approve)
-            thread.join(0.001)
 
 
 def _until(predicate):
@@ -968,3 +951,49 @@ def test_a_yes_racing_a_restart_never_sends(stores):
         if refused:  # the new Conversation came first: the yes never reached the question
             assert old_store.list_messages() == []
         # else the yes came first: the message may have gone before the restart, a true effect
+
+
+def test_the_wait_does_not_count_towards_the_time_limit():
+    clock = FakeClock(datetime(2026, 12, 18, 9, 0, 0))
+    provider = Model(calls(MESSAGE), answer("Sent."))
+    live, spawn = started(provider, controller=TurnController(max_seconds=60, clock=clock))
+    asked = pending(live)
+    clock.advance(300)  # five minutes of the person thinking it over
+    live.decide(live.state().id, asked.number, approve=True)
+    spawn.wait()
+    (exchange,) = live.state().exchanges
+    assert exchange.run.stop_reason is StopReason.COMPLETED
+    assert len(outbox(live)) == 1
+    assert exchange.run.ended_at == clock()  # the record keeps the wall-clock times
+    assert exchange.run.ended_at - exchange.run.started_at == timedelta(minutes=5)
+
+
+def test_a_yes_and_a_restart_while_the_run_wakes_never_send(stores, monkeypatch):
+    woke, release = threading.Event(), threading.Event()
+
+    class HeldQuestion(live_conversation._Question):
+        def __init__(self, number):
+            super().__init__(number)
+            decided = self.decided
+            wait = decided.wait
+
+            def held(timeout=None):
+                result = wait(timeout)
+                woke.set()  # the Run has woken but has not yet taken the lock
+                assert release.wait(WAIT)
+                return result
+
+            decided.wait = held
+
+    monkeypatch.setattr(live_conversation, "_Question", HeldQuestion)
+    provider = Model(calls(MESSAGE), answer("Sent."))
+    live, spawn = started(provider)
+    old = live.state().id
+    asked = pending(live)
+    live.decide(old, asked.number, approve=True)
+    assert woke.wait(WAIT)
+    live.restart(old)
+    release.set()
+    spawn.wait()
+    assert stores[0].list_messages() == []
+    assert len(provider.requests) == 1

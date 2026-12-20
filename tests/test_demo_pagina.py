@@ -4,7 +4,6 @@ import signal
 import socket
 import subprocess
 import sys
-import threading
 import time
 from datetime import datetime
 
@@ -16,6 +15,7 @@ from iris.config import PROJECT_ROOT
 from iris.harness.compaction import SUMMARY_INSTRUCTIONS
 from iris.harness.gateway import ProviderError
 from iris.web.server import create_app
+from tests.fakes import Answering
 
 HERE = "http://localhost:8700"
 RECIPE, REMINDER, MESSAGE, ENDLESS, FAILURE, STORY = demo.REQUESTS
@@ -29,21 +29,9 @@ def free_port() -> int:
 
 def denying_live():
     """The demo's Conversation; each request is pursued before `ask` returns, each message denied."""
-    holder = []
-
-    def spawn(job):
-        thread = threading.Thread(target=job, daemon=True)
-        thread.start()
-        deadline = time.monotonic() + 10
-        while thread.is_alive():
-            assert time.monotonic() < deadline, "the Run never ended"
-            state = holder[0].state()
-            if state.pending is not None:
-                holder[0].decide(state.id, state.pending.number, approve=False)
-            thread.join(0.001)
-
-    holder.append(demo.demo_live(pause=0, spawn=spawn))
-    return holder[0]
+    spawn = Answering(timeout=10)
+    spawn.live = demo.demo_live(pause=0, spawn=spawn)
+    return spawn.live
 
 
 @pytest.fixture

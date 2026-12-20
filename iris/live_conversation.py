@@ -15,6 +15,7 @@ import traceback
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from datetime import timedelta
 from enum import StrEnum
 from typing import Any
 
@@ -26,7 +27,7 @@ from iris.harness.gateway import LLMProvider
 from iris.harness.loop import AgentLoop
 from iris.harness.problems import one_line
 from iris.harness.tool_turn import DENIED, Outcome
-from iris.harness.turn_controller import TurnController
+from iris.harness.turn_controller import Stop, TurnController
 from iris.mock_backend.store import Store
 from iris.schemas.context import ContextMeasures, ContextPolicy
 from iris.schemas.llm import LLMResponse, ToolCall
@@ -197,6 +198,20 @@ class _Question:
         self.decided = threading.Event()
 
 
+class _PausingController(TurnController):
+    """The limits of a Conversation's Runs, with the time spent waiting for the person left out.
+
+    `waited` is that time for the Run in progress; the Run record keeps its wall-clock times.
+    """
+
+    def __init__(self, shared: TurnController) -> None:
+        super().__init__(shared.max_turns, shared.max_seconds, shared.max_tokens, shared.clock)
+        self.waited = timedelta(0)
+
+    def check_budget(self, run: AgentRun) -> Stop | None:
+        return super().check_budget(replace(run, started_at=run.started_at + self.waited))
+
+
 class _PageGate(ApprovalGate):
     """The gate of a Conversation held for the page: each critical call waits for the person."""
 
@@ -217,11 +232,12 @@ class _Conversation:
         provider: LLMProvider,
         identity: str,
         policy: ContextPolicy,
-        controller: TurnController,
+        shared: TurnController,
         on_turn: Callable[[_Conversation, Turn], None],
         on_step: Callable[[_Conversation, Outcome], None],
         put: Callable[[_Conversation, ToolCall], bool],
     ) -> None:
+        controller = self.controller = _PausingController(shared)
         self.store = Store()
         self.at_start = self.store.snapshot()
         self.provider = _AbandonableProvider(provider)
@@ -250,6 +266,7 @@ class _Conversation:
         """Called with the lock held: nothing more of this Conversation reaches its state."""
         self.provider.abandoned = True
         if self.question is not None:
+            # Overwrites a yes already given, on purpose: the waking path checks `abandoned` first.
             self.question.answer = Answer.NO
             self.question.decided.set()
 
@@ -348,7 +365,8 @@ class LiveConversation:
     def decide(self, conversation: str, number: int, *, approve: bool) -> None:
         """Answer the Pending call with that number; the state shows the answer on return.
 
-        Only `approve=True` is a yes. Raises `Closed` or, for a number not waiting, `NotOpen`: nothing changes then.
+        Only `approve=True` is a yes. Raises `Closed`, or `NotOpen` for a number not waiting;
+        nothing changes then.
         """
         with self._lock:
             self._check_open(conversation)
@@ -372,6 +390,7 @@ class LiveConversation:
             raise Closed
 
     def _pursue(self, conversation: _Conversation, request: str, protected: bool) -> None:
+        conversation.controller.waited = timedelta(0)
         try:
             run = conversation.loop.run(request)
             conversation.context.keep(run, protected=protected)
@@ -445,7 +464,9 @@ class LiveConversation:
             )
             conversation.question = question
             self._replace_last(conversation, working=True, asked=(*exchange.asked, asked))
+        waiting_since = conversation.controller.clock()
         question.decided.wait()
+        conversation.controller.waited += conversation.controller.clock() - waiting_since
         with self._lock:
             conversation.question = None
             if conversation.provider.abandoned:
