@@ -155,7 +155,7 @@ function fill(element, exchange) {
     folded.append(steps);
   } else {
     folded.hidden = true;
-    folded.after(steps);
+    find("asked").before(steps); // what the Turn did so far, above the message it waits on
   }
   find("working").hidden = exchange.ended;
 }

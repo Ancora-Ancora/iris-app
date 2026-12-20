@@ -209,3 +209,12 @@ def test_a_message_box_can_hold_the_focus_its_buttons_leave():
     document = (STATIC / "index.html").read_text(encoding="utf-8")
     message = re.search(r'<template id="message">\s*<section ([^>]*)>', document).group(1)
     assert 'tabindex="-1"' in message
+
+
+def test_steps_of_a_turn_in_progress_come_before_its_question():
+    """What the Turn already did is shown above the message waiting for the person (Rest of the request)."""
+    document = (STATIC / "index.html").read_text(encoding="utf-8")
+    exchange = re.search(r'<template id="exchange">(.*?)</template>', document, re.DOTALL).group(1)
+    assert exchange.index('class="steps"') < exchange.index('class="asked"')
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "folded.after(steps)" not in script  # a Turn in progress puts its steps back above the question
