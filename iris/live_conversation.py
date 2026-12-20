@@ -161,9 +161,15 @@ class _AbandonableProvider(LLMProvider):
 class _Watched:
     """The registry of one Conversation, telling what each call came to as soon as it is known."""
 
-    def __init__(self, registry: ToolRegistry, record: Callable[[Outcome], None]) -> None:
+    def __init__(
+        self,
+        registry: ToolRegistry,
+        record: Callable[[Outcome], None],
+        abandoned: Callable[[], bool],
+    ) -> None:
         self._registry = registry
         self._record = record
+        self._abandoned = abandoned
 
     def register(self, spec: ToolSpec, fn: Callable[..., str]) -> None:
         self._registry.register(spec, fn)
@@ -184,6 +190,8 @@ class _Watched:
         return self._registry.preview(call)
 
     def execute(self, call: ToolCall) -> ToolResult:
+        if self._abandoned():  # a call after a denied one: no effect on an abandoned Conversation
+            raise _Abandoned
         result = self._registry.execute(call)
         self._record(Outcome(call, result))
         return result
@@ -243,7 +251,9 @@ class _Conversation:
         self.provider = _AbandonableProvider(provider)
         archive = ContextArchive(policy.max_tool_result_tokens)
         registry = _Watched(
-            build_registry(self.store, archive), lambda outcome: on_step(self, outcome)
+            build_registry(self.store, archive),
+            lambda outcome: on_step(self, outcome),
+            lambda: self.provider.abandoned,
         )
         self.context = ContextManager(
             identity, policy, archive, complete=self.provider.complete, risk=registry.risk

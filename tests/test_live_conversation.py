@@ -921,6 +921,21 @@ def test_numbers_never_repeat_across_conversations():
     assert ask(live, "Write").asked[0].number == first + 1
 
 
+@pytest.mark.parametrize("abandon", [restart, close])
+def test_nothing_runs_after_a_pending_call_is_abandoned(stores, abandon):
+    provider = Model(calls(MESSAGE, NOTE), answer("Done."))
+    live, spawn = started(provider)
+    pending(live)
+    abandon(live)
+    spawn.wait()
+    assert len(provider.requests) == 1
+    seeded = len(Store().list_notes())
+    for store in stores:
+        assert len(store.list_notes()) == seeded and store.list_messages() == []
+        assert "Risotto" not in repr(store.snapshot())
+    assert "save_note" not in repr(live.state())
+
+
 def test_a_yes_racing_a_restart_never_sends(stores):
     for _ in range(50):
         stores.clear()
