@@ -218,3 +218,19 @@ def test_steps_of_a_turn_in_progress_come_before_its_question():
     assert exchange.index('class="steps"') < exchange.index('class="asked"')
     script = (STATIC / "app.js").read_text(encoding="utf-8")
     assert "folded.after(steps)" not in script  # a Turn in progress puts its steps back above the question
+
+
+def test_an_answer_to_a_conversation_already_ended_is_told():
+    """The new Conversation holds no trace of the message: only a notice can say what came of the answer.
+
+    It speaks of the answer alone: another page may have sent the message before starting again.
+    """
+    document = (STATIC / "index.html").read_text(encoding="utf-8")
+    notice = re.search(r'<p class="alert" data-refusal="decide-closed" hidden>(.*?)</p>', document)
+    assert notice and notice.group(1) == (
+        "Con la tua risposta non è stato inviato niente: la conversazione che vedevi era già finita. "
+        "Qui sopra c'è quella aperta ora."
+    )
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    decide = re.search(r"async function decide\(.*?\n}", script, re.DOTALL).group(0)
+    assert 'drawRefusal("decide-closed")' in decide

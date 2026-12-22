@@ -397,11 +397,16 @@ async function send(text, { fromBox }) {
   }
 }
 
-/** Answer the message `number`; when the answer is refused, the outcome of the state tells what came of it. */
+/** Answer the message `number`; when the answer is refused, the outcome of the state tells what came of it.
+ *
+ * The state of another Conversation does not hold the message: then a notice tells it.
+ */
 async function decide(number, approve) {
   if (!online || sending) return;
   const code = await act("/api/decisions", { conversation, number, approve });
-  if (code !== null) updateNow();
+  if (code === null) return;
+  if (code === "closed") drawRefusal("decide-closed");
+  updateNow();
 }
 
 /** End the Conversation `id` and start a new one; the text being written stays. */
