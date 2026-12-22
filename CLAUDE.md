@@ -77,9 +77,10 @@ an empty value counts as unset. See `README.md`.
   (`iris/run_output.py`),
   `ContextArchive.size`, `estimate` (`iris/harness/tokens.py`) and `as_provider_dict`
   (`iris/schemas/context.py`); the scripted model and clock for tests and demos
-  (`iris/harness/scripted.py`); `LiveConversation` (`iris/live_conversation.py`), `find_recipient`
-  (`iris/tools/send_message.py`) and `page` (`iris/web/view.py`), the seams on which the approval
-  from the page will build.
+  (`iris/harness/scripted.py`); `LiveConversation` with `.decide`, the refusals `Busy`, `Closed`
+  and `NotOpen`, `ConversationState.pending`, `Exchange.asked` and `.current`, `Asked` and `Answer`
+  (`iris/live_conversation.py`), on which any channel that approves a Pending call builds;
+  `find_recipient` (`iris/tools/send_message.py`); `page` and its `pending` key (`iris/web/view.py`).
 - Text rules, kept in one place each: invisible characters are refused and a text with no visible
   character is blank (`iris/schemas/text.py`); a duplicate key in tool arguments is an error, and an
   error text has at most 10 problems of 200 characters, never repeating the received value
@@ -87,8 +88,9 @@ an empty value counts as unset. See `README.md`.
   `iris/harness/tool_turn.py`).
 - Only the `ContextManager` builds the Context of a Run: the loop and the commands never assemble
   the messages of a request themselves.
-- Only `handle_calls` (`iris/harness/tool_turn.py`) calls `registry.execute`; `run_turn` and
-  `AgentLoop` reach tools only through it. The order of its checks keeps a critical call from
+- Only `handle_calls` (`iris/harness/tool_turn.py`) calls `execute` on the registry it is given;
+  `run_turn` and `AgentLoop` reach tools only through it. That registry may be a wrapper that passes
+  the call on, as `_Watched` (`iris/live_conversation.py`) does to record each outcome at once. The order of its checks keeps a critical call from
   running without approval. A critical tool must have a `preview` (what it would really do),
   which is what the person sees; the registry refuses to register one without.
 - Callers (`iris/llm_hello.py`, `iris/structured_hello.py`, `iris/tools_hello.py`,
