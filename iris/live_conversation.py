@@ -50,7 +50,7 @@ class Closed(Exception):
 
 
 class NotOpen(Exception):
-    """The number is not the one of the question waiting in the open Conversation."""
+    """The number is not the one of the Pending call of the open Conversation."""
 
 
 class _Abandoned(BaseException):
@@ -197,7 +197,7 @@ class _Watched:
         return result
 
 
-class _Question:
+class _Pending:
     """The wait of one Pending call: woken by the person's answer, or by a denial."""
 
     def __init__(self, number: int) -> None:
@@ -223,13 +223,13 @@ class _PausingController(TurnController):
 class _PageGate(ApprovalGate):
     """The gate of a Conversation held for the page: each critical call waits for the person."""
 
-    def __init__(self, registry: ToolRegistry, put: Callable[[ToolCall], bool]) -> None:
+    def __init__(self, registry: ToolRegistry, ask_and_wait: Callable[[ToolCall], bool]) -> None:
         super().__init__(registry, ask=lambda description: False)  # never asked: see `request`
-        self._put = put
+        self._ask_and_wait = ask_and_wait
 
     def request(self, call: ToolCall) -> bool:
         """True only for a yes given in the page to this call; it never raises `_Abandoned`."""
-        return self._put(call)
+        return self._ask_and_wait(call)
 
 
 class _Conversation:
@@ -243,7 +243,7 @@ class _Conversation:
         shared: TurnController,
         on_turn: Callable[[_Conversation, Turn], None],
         on_step: Callable[[_Conversation, Outcome], None],
-        put: Callable[[_Conversation, ToolCall], bool],
+        ask_and_wait: Callable[[_Conversation, ToolCall], bool],
     ) -> None:
         controller = self.controller = _PausingController(shared)
         self.store = Store()
@@ -261,7 +261,7 @@ class _Conversation:
         self.loop = AgentLoop(
             self.provider,
             registry,
-            _PageGate(registry, lambda call: put(self, call)),
+            _PageGate(registry, lambda call: ask_and_wait(self, call)),
             self.context,
             controller=controller,
             on_turn=lambda turn: on_turn(self, turn),
@@ -270,15 +270,15 @@ class _Conversation:
         self.kept = self.context.measures
         limits = Limits(controller.max_turns, controller.max_seconds, controller.max_tokens)
         self.state = ConversationState(str(uuid.uuid4()), False, limits, ())
-        self.question: _Question | None = None  # the open one, while its Run waits for it
+        self.pending: _Pending | None = None  # the open one, while its Run waits for it
 
     def abandon(self) -> None:
         """Called with the lock held: nothing more of this Conversation reaches its state."""
         self.provider.abandoned = True
-        if self.question is not None:
+        if self.pending is not None:
             # Overwrites a yes already given, on purpose: the waking path checks `abandoned` first.
-            self.question.answer = Answer.NO
-            self.question.decided.set()
+            self.pending.answer = Answer.NO
+            self.pending.decided.set()
 
 
 def _start_thread(job: Callable[[], None]) -> None:
@@ -321,9 +321,15 @@ class LiveConversation:
         self._on_run = on_run
         self._spawn = spawn
         self._lock = threading.Lock()  # held to read or replace a state, never during a Run
-        self._numbers = itertools.count(1)  # of the questions, taken with the lock held
+        self._numbers = itertools.count(1)  # of the Pending calls, taken with the lock held
         self._new = lambda: _Conversation(
-            provider, identity, policy, controller, self._add_turn, self._add_step, self._put
+            provider,
+            identity,
+            policy,
+            controller,
+            self._add_turn,
+            self._add_step,
+            self._ask_and_wait,
         )
         self._open = self._new()
         self._effects: tuple[dict, dict] | None = None  # set once closed
@@ -381,18 +387,18 @@ class LiveConversation:
         with self._lock:
             self._check_open(conversation)
             current = self._open
-            question = current.question
-            waiting = question is not None and question.answer is Answer.WAITING
-            if not waiting or question.number != number:
+            pending = current.pending
+            waiting = pending is not None and pending.answer is Answer.WAITING
+            if not waiting or pending.number != number:
                 raise NotOpen
-            question.answer = Answer.YES if approve is True else Answer.NO
+            pending.answer = Answer.YES if approve is True else Answer.NO
             exchange = current.state.exchanges[-1]
             asked = tuple(
-                replace(a, answer=question.answer) if a.number == number else a
+                replace(a, answer=pending.answer) if a.number == number else a
                 for a in exchange.asked
             )
             self._replace_last(current, working=True, asked=asked)
-            question.decided.set()
+            pending.decided.set()
 
     def _check_open(self, conversation: str) -> None:
         """Called with the lock held."""
@@ -439,7 +445,7 @@ class LiveConversation:
             conversation, working=True, current=(*exchange.current, outcome)
         )  # abandoned: nothing, the Run stops at the provider
 
-    def _put(self, conversation: _Conversation, call: ToolCall) -> bool:
+    def _ask_and_wait(self, conversation: _Conversation, call: ToolCall) -> bool:
         """Ask the person about a critical call and wait for the answer; any doubt is a no.
 
         Called in the thread of the Run, by its gate; the wait does not hold the lock.
@@ -460,10 +466,10 @@ class LiveConversation:
         with self._lock:
             if conversation.provider.abandoned:
                 return False  # nothing reaches the state of an abandoned Conversation
-            question = _Question(next(self._numbers))
+            pending = _Pending(next(self._numbers))
             exchange = conversation.state.exchanges[-1]
             asked = Asked(
-                question.number,
+                pending.number,
                 len(exchange.turns) + 1,
                 len(exchange.current),
                 contact.name,
@@ -472,16 +478,16 @@ class LiveConversation:
                 text,
                 Answer.WAITING,
             )
-            conversation.question = question
+            conversation.pending = pending
             self._replace_last(conversation, working=True, asked=(*exchange.asked, asked))
         waiting_since = conversation.controller.clock()
-        question.decided.wait()
+        pending.decided.wait()
         conversation.controller.waited += conversation.controller.clock() - waiting_since
         with self._lock:
-            conversation.question = None
+            conversation.pending = None
             if conversation.provider.abandoned:
                 return False
-            if question.answer is Answer.YES:
+            if pending.answer is Answer.YES:
                 return True  # `decide` showed the yes; `_Watched` records what the call does
             exchange = conversation.state.exchanges[-1]
             self._replace_last(conversation, working=True, current=(*exchange.current, denial))

@@ -963,7 +963,7 @@ def test_a_yes_racing_a_restart_never_sends(stores):
         spawn.wait()
         old_store, new_store = stores
         assert new_store.list_messages() == [] and live.state().pending is None
-        if refused:  # the new Conversation came first: the yes never reached the question
+        if refused:  # the new Conversation came first: the yes never reached the Pending call
             assert old_store.list_messages() == []
         # else the yes came first: the message may have gone before the restart, a true effect
 
@@ -986,7 +986,7 @@ def test_the_wait_does_not_count_towards_the_time_limit():
 def test_a_yes_and_a_restart_while_the_run_wakes_never_send(stores, monkeypatch):
     woke, release = threading.Event(), threading.Event()
 
-    class HeldQuestion(live_conversation._Question):
+    class HeldPending(live_conversation._Pending):
         def __init__(self, number):
             super().__init__(number)
             decided = self.decided
@@ -1000,7 +1000,7 @@ def test_a_yes_and_a_restart_while_the_run_wakes_never_send(stores, monkeypatch)
 
             decided.wait = held
 
-    monkeypatch.setattr(live_conversation, "_Question", HeldQuestion)
+    monkeypatch.setattr(live_conversation, "_Pending", HeldPending)
     provider = Model(calls(MESSAGE), answer("Sent."))
     live, spawn = started(provider)
     old = live.state().id
