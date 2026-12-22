@@ -1,4 +1,4 @@
-# iris-app
+# iris-orch
 
 IRIS is a personal and office agentic assistant, built one step at a time. At the first step
 (`00-first-contact`) you ask one question on the command line, IRIS sends it to a language model
