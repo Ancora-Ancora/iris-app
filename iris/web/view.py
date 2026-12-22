@@ -10,7 +10,7 @@ from typing import Any
 from iris.harness.tool_turn import Outcome
 from iris.live_conversation import Answer, Asked, ConversationState, Exchange, Fault, Limits
 from iris.schemas.context import BUDGET_EXCEEDED
-from iris.schemas.run import AgentRun, StopReason, Turn
+from iris.schemas.run import AgentRun, StopReason
 from iris.schemas.text import is_blank, visible_only
 from iris.web import texts
 
@@ -271,39 +271,33 @@ def _column(state: ConversationState) -> dict:
     return column
 
 
-def _pending(state: ConversationState) -> dict | None:
+def _pending(state: ConversationState) -> tuple[dict | None, dict | None]:
+    """The Pending call for the thread, and its entry on top of the column."""
     asked = state.pending
     if asked is None:
-        return None
+        return None, None
+    exchange = len(state.exchanges) - 1
     name = visible_only(asked.name)
     words = name.split()
-    return {
-        "number": asked.number,
-        "exchange": len(state.exchanges) - 1,
-        "name": name,
-        "button": texts.send_button(words[0] if words else None),
-    }
-
-
-def _waiting(state: ConversationState) -> dict | None:
-    asked = state.pending
-    if asked is None:
-        return None
-    return {
-        "title": texts.WAITING_FOR_YOU,
-        "text": visible_only(texts.message_to(asked.name)),
-        "exchange": len(state.exchanges) - 1,
-    }
+    button = texts.send_button(words[0] if words else None)
+    return (
+        {"number": asked.number, "exchange": exchange, "name": name, "button": button},
+        {
+            "title": texts.WAITING_FOR_YOU,
+            "text": visible_only(texts.message_to(asked.name)),
+            "exchange": exchange,
+        },
+    )
 
 
 def page(state: ConversationState) -> dict:
     """The whole Conversation as the page shows it, JSON-ready."""
     column = _column(state)
-    column["waiting"] = _waiting(state)
+    pending, column["waiting"] = _pending(state)
     return {
         "id": state.id,
         "working": state.working,
         "exchanges": [_exchange(e, state.limits) for e in state.exchanges],
-        "pending": _pending(state),
+        "pending": pending,
         "column": column,
     }

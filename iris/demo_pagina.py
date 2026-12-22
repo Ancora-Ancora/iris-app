@@ -25,6 +25,7 @@ from iris.harness.compaction import PENDING_INSTRUCTIONS, SUMMARY_INSTRUCTIONS
 from iris.harness.gateway import LLMProvider, ProviderError
 from iris.harness.problems import one_line
 from iris.harness.prompt_loader import load_system_prompt
+from iris.harness.tool_turn import DENIED
 from iris.harness.turn_controller import TurnController
 from iris.live_conversation import LiveConversation
 from iris.schemas.context import ContextPolicy
@@ -70,7 +71,7 @@ def _tool(name: str, arguments: dict, number: int) -> LLMResponse:
 
 def _after_message(outcome: str) -> LLMResponse:
     """The answer that follows what became of the message: sent, denied by the person, or failed."""
-    if outcome.startswith("DENIED"):
+    if outcome.startswith(DENIED):
         return _text("Non ho inviato il messaggio a Marta: hai scelto di non inviarlo.")
     try:
         sent = isinstance(json.loads(outcome), dict)  # the content of a send; an error is text

@@ -485,13 +485,10 @@ class LiveConversation:
         conversation.controller.waited += conversation.controller.clock() - waiting_since
         with self._lock:
             conversation.pending = None
-            if conversation.provider.abandoned:
-                return False
-            if pending.answer is Answer.YES:
+            if pending.answer is Answer.YES and not conversation.provider.abandoned:
                 return True  # `decide` showed the yes; `_Watched` records what the call does
-            exchange = conversation.state.exchanges[-1]
-            self._replace_last(conversation, working=True, current=(*exchange.current, denial))
-            return False
+        self._add_step(conversation, denial)
+        return False
 
     def _fail(self, conversation: _Conversation, error: BaseException) -> None:
         """End the exchange without a Run: the Context will never hold its request."""
