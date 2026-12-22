@@ -1,4 +1,4 @@
-# iris-orch: instructions for coding agents
+# iris-app: instructions for coding agents
 
 Python code repo of IRIS. Specs, ADRs and the roadmap live in the orchestrator repo, not here.
 Everything written here (code, comments, docs, commits) is in English. Italian, what the person
