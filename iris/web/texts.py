@@ -24,6 +24,7 @@ ANSWER_NOT_AFTER_DENIAL = (
 ANSWER_ACCESS = "Non ho accesso al modello. Non ricorderò questa richiesta."
 ANSWER_UNEXPECTED = "Qualcosa è andato storto. Non ricorderò questa richiesta."
 
+MESSAGE_SENDING = "Invio in corso"
 MESSAGE_SENT = "Messaggio inviato"
 MESSAGE_NOT_SENT = "Messaggio non inviato"
 NOT_SENT_BY_CHOICE = "Hai scelto di non inviarlo."

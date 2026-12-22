@@ -203,8 +203,10 @@ def _message(asked: Asked, step: Step | None) -> dict:
     outcome, title, why, details = "waiting", None, None, None
     if asked.answer is Answer.NO:
         outcome, title, why = "refused", texts.MESSAGE_NOT_SENT, texts.NOT_SENT_BY_CHOICE
-    elif asked.answer is Answer.YES and step is not None:
-        if step.status == "done":
+    elif asked.answer is Answer.YES:
+        if step is None:  # approved, and what the send came to is not known yet
+            outcome, title = "sending", texts.MESSAGE_SENDING
+        elif step.status == "done":
             outcome, title = "sent", texts.MESSAGE_SENT
         else:
             outcome, title, why = "failed", texts.MESSAGE_NOT_SENT, texts.SEND_FAILED

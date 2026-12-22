@@ -691,6 +691,13 @@ def test_a_message_sent_carries_the_contacts_name_not_the_calls():
     assert view["column"]["missed"] == []
 
 
+def test_a_message_approved_and_not_yet_sent_asks_nothing():
+    view = with_asked(answer=Answer.YES)
+    (message,) = view["exchanges"][0]["messages"]
+    assert (message["outcome"], message["title"], message["why"]) == ("sending", "Invio in corso", None)
+    assert view["pending"] is None and view["column"]["waiting"] is None
+
+
 def test_a_message_refused_by_choice():
     view = with_asked(bad(call("send_message"), DENIED), answer=Answer.NO)
     (message,) = view["exchanges"][0]["messages"]

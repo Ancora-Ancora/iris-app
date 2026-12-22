@@ -106,7 +106,7 @@ function drawMessage({ number, outcome, title, why, name, channel, address, text
   put(box, "cause", details);
   box.querySelector(".failure").hidden = details === null;
   const decide = box.querySelector(".decide");
-  decide.hidden = !asks; // approved and not yet sent: it waits no more for the person
+  decide.hidden = !asks;
   if (asks) {
     box.classList.add("asks");
     box.querySelector(".yes").textContent = pending.button;
