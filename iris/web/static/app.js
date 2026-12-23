@@ -487,6 +487,9 @@ document.querySelector(".examples").addEventListener("click", (event) => {
   if (example) send(example.textContent, { fromBox: false });
 });
 
+// The width of style.css: a wider page shows no sheet, which would stay open unseen.
+matchMedia("(max-width:760px)").addEventListener("change", () => setSheet(false));
+
 bar.addEventListener("click", () => setSheet(bar.getAttribute("aria-expanded") === "false"));
 
 desk.addEventListener("click", (event) => {

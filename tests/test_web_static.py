@@ -280,3 +280,11 @@ def test_both_answers_look_disabled_while_they_are():
     rule = re.search(r"\.decide button:disabled[^{]*\{(.*?)\}", style)
     assert rule and "color:var(--soft);" in rule.group(1)
     assert rule.start() > style.index(".decide button:hover")  # the pointer on it does not light it up
+
+
+def test_the_sheet_closes_where_the_page_stops_showing_it():
+    """A rotated phone or a widened window uncovers the message waiting, and closing the sheet holds its answers."""
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    style = (STATIC / "style.css").read_text(encoding="utf-8")
+    [narrow] = re.findall(r"@media (\(max-width:\d+px\)) \{", style)
+    assert f'matchMedia("{narrow}").addEventListener("change", () => setSheet(false));' in script
