@@ -203,6 +203,24 @@ def test_words_that_are_not_there_are_shown_without_brackets_too(versions, where
     assert one.citation is None
 
 
+@pytest.mark.parametrize("between", ["secondo", "come si legge nel documento", "(orario estivo), cfr.", "è scritto in", "— fonte:"])
+def test_words_and_an_identifier_in_the_same_sentence_are_one_citation(versions, between):
+    held, made_up = checked(f"«tre giorni» [a2025.md#0]. «quattro giorni» {between} a2025.md#0.")
+    assert held.citation and (made_up.quoted, made_up.citation) == ("quattro giorni", None)
+    [one] = checked(f"Sono «tre giorni» {between} a2025.md#0.")
+    assert (one.quoted, one.citation.chunk_id) == ("tre giorni", "a2025.md#0")
+
+
+@pytest.mark.parametrize("text", [
+    "«Cresta» costa. Come dice a2025.md#0, sono «tre giorni» [a2025.md#0]",
+    "«Cresta»: bella!\nCome dice a2025.md#0, sono «tre giorni» [a2025.md#0]",
+    "Sono «tre giorni» [a2025.md#0]. La «Cresta» è su https://x.it/a.md#3",
+])  # fmt: skip
+def test_words_of_another_sentence_are_not_of_the_identifier(versions, text):
+    [one] = checked(text)
+    assert (one.quoted, one.citation.chunk_id) == ("tre giorni", "a2025.md#0")
+
+
 def test_a_document_of_another_folder_is_not_the_one_cited(versions):
     held, other = checked("«tre giorni» [a2025.md#0], come in hr/a2025.md#0")
     assert held.citation and (other.quoted, other.citation) == ("hr/a2025.md#0", None)
@@ -245,7 +263,8 @@ def test_long_answers_are_checked_quickly():
 
     start = time.perf_counter()
     for text in ("«" * 20_000, "«a" * 20_000, "«a»" * 20_000, "[" * 20_000, "«a» [" * 10_000, "«" + "«a»" * 20_000,
-                 "«a» b" * 10_000, "a.md#1 " * 10_000, "«a» a.md#1 " * 3_000, "a" * 50_000 + ".md", "«a» " + "—" * 50_000):  # fmt: skip
+                 "«a» b" * 10_000, "a.md#1 " * 10_000, "«a» a.md#1 " * 3_000, "a" * 50_000 + ".md", "«a» " + "—" * 50_000,
+                 "«a» b a.md#1 " * 5_000, "«a» b).md#1 " * 10_000):  # fmt: skip
         check(text, {})
     assert time.perf_counter() - start < 3
 
