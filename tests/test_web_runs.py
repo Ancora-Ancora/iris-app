@@ -140,7 +140,7 @@ def test_only_the_whole_identifier():
     live = opened()
     [line] = ask(live)["runs"]["list"]
     response = client(live).get(f"/api/runs/{line['id'][:8]}")
-    assert (response.status_code, response.json()) == (404, {"error": "no_run"})
+    assert (response.status_code, response.json()) == (404, {"error": "not_there"})
 
 
 def test_a_run_that_cannot_be_recorded(caplog):

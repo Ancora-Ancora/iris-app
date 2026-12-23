@@ -101,6 +101,17 @@ def latest(folder: Path, limit: int | None = None) -> list[tuple[str, Report]]:
     return found
 
 
+def named(folder: Path, name: str) -> Report:
+    """The report of that name; `LookupError` when it is not there or cannot be read."""
+    if any(path.stem == name for path in folder.glob("*.json")):
+        path = folder / f"{name}.json"
+        try:
+            return _read(path, path.stat().st_mtime_ns)
+        except (OSError, ValueError):
+            pass
+    raise LookupError("no report")
+
+
 @lru_cache(maxsize=64)
 def _read(path: Path, changed: int) -> Report:
     """A report never changes: the page asks for them again every second."""

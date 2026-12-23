@@ -331,6 +331,7 @@ Is it done, and is it right (`06-verification-b`):
   `results_contain`, `max_turns`. Any other is an error. Each case runs on a new temporary file.
 - With the simulated model the suite proves the program, not the model: only `--live` does that. A case that
   fails is not to be repeated until it passes: decide whether the case or IRIS is wrong.
+- In the page `Valutazioni` shows the latest twenty reports, read only.
 - Every time it writes a new report in `reports/` (git-ignored), with the runs whole. They are not among the
   runs of `iris.runtime.telemetry`, nor is what they cost.
 
@@ -367,7 +368,7 @@ provider and its key, as the chat does.
   attesa` holds the message waiting for your answer, `Archivio` the reminders and notes of the
   conversation, `Posta in uscita` its messages, sent and not sent; both list also
   what was kept before this conversation. `Memoria` shows the Profile and the latest fifty Memories,
-  read only. Each has its own address (`#attesa`, `#archivio`, `#posta`, `#memoria`, `#esecuzioni`), so Back works. On a phone the menu opens from the button at
+  read only. Each has its own address (`#attesa`, `#archivio`, `#posta`, `#memoria`, `#esecuzioni`, `#valutazioni`), so Back works. On a phone the menu opens from the button at
   the top.
 - `Tema` goes from the system's theme to the light one and to the dark one. The theme and the closed
   menu are the only things the browser keeps.
@@ -572,6 +573,7 @@ yet run.
 | 06-verification R14, R15 / AC16, AC17, AC18 | a budget in tokens and dollars, used up for good; a missing price is unknown, never zero | `iris/harness/budget.py`, `iris/harness/loop.py`, `iris/accounts.py` | `tests/test_budget.py` |
 | 06-verification R6, R7 / AC7 | every run recorded, summary of a period, a trace turn by turn | `iris/runtime/telemetry.py` | `tests/test_telemetry.py` |
 | 06-verification-a, page | view `Esecuzioni`: the last seven days, the latest fifty runs, each turn by turn; a stop at the spending limit | `iris/web/view.py`, `iris/web/server.py`, `iris/web/static/` | `tests/test_web_runs.py` |
+| 06-verification-b, page | view `Valutazioni`: the latest twenty reports, each with its cases | `iris/web/view.py`, `iris/web/server.py`, `iris/web/static/` | `tests/test_web_reports.py` |
 | 06-verification R9–R13 / AC9–AC15 | a goal declared finished is checked: evidence, checks, judge | `iris/verification/` | `tests/test_verification.py`, `tests/test_suite_command.py` |
 | 06-verification R1–R5, R8 / AC1–AC6, AC8 | cases on result and path, suite, reports | `evals/`, `iris/schemas/eval.py`, `iris/runtime/verification.py`, `iris/runtime/cases.py`, `iris/runtime/reports.py` | `tests/test_evaluation.py`, `tests/test_suite_command.py` |
 | 05-memory-a, page | view `Memoria`, what was kept before the conversation | `iris/web/view.py`, `iris/web/static/` | `tests/test_web_memory.py` |

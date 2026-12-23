@@ -12,6 +12,7 @@ from iris.exchange import Answer, Asked, Exchange, Fault, Limits
 from iris.harness.budget import is_spending_limit
 from iris.harness.tool_turn import Outcome
 from iris.live_conversation import ConversationState, Earlier, Known
+from iris.runtime.reports import SIMULATED, Report
 from iris.runtime.telemetry import shortened
 from iris.schemas.context import BUDGET_EXCEEDED
 from iris.schemas.llm import ToolCall
@@ -404,6 +405,40 @@ def trace(run: AgentRun) -> dict:
             for turn in run.turns
         ],
         "stop": None if run.stop_reason is StopReason.COMPLETED else texts.run_stop(run.stop_reason, _clean(run.stop_detail)),
+    }
+
+
+def report_list(found: list[tuple[str, Report]]) -> list[dict]:
+    """The reports of the evaluation suite, one line each."""
+    return [
+        {
+            "id": name,
+            "title": texts.report_title(report.passed, report.total, report.complete),
+            "when": texts.date_text(report.at),
+            "more": ", ".join(
+                [
+                    texts.model(None if report.model == SIMULATED else visible_only(report.model)),
+                    texts.tokens(report.input_tokens + report.output_tokens),
+                    texts.duration(report.seconds),
+                ]
+            ),
+        }
+        for name, report in found
+    ]
+
+
+def report_cases(report: Report) -> dict:
+    return {
+        "cases": [
+            {
+                "title": visible_only(result.case_id),
+                "passed": result.passed,
+                "outcome": texts.case_outcome(result.passed, result.score, result.result_passed, result.path_passed),
+                "notes": [visible_only(note) for note in result.notes],
+                "run": result.run_ref,
+            }
+            for result in (attempt.result for attempt in report.attempts)
+        ]
     }
 
 
