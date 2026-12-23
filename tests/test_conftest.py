@@ -24,7 +24,7 @@ def test_environment_variables_are_absent_in_a_normal_test():
         "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE",
         "IRIS_MAX_TURNS", "IRIS_MAX_SECONDS", "IRIS_MAX_TOKENS",
         "IRIS_CONTEXT_MAX_TOKENS", "IRIS_MAX_TOOL_RESULT_TOKENS",
-        "IRIS_COMPACT_THRESHOLD", "IRIS_KEEP_RECENT",
+        "IRIS_COMPACT_THRESHOLD", "IRIS_KEEP_RECENT", "IRIS_USER",
     }
     for name in ENVIRONMENT_VARIABLES:
         assert name not in os.environ

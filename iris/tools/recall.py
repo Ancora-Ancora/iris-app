@@ -34,7 +34,12 @@ SPEC = ToolSpec(
 def make(memory: MemoryStore) -> Callable[..., str]:
     def recall(query: str, k: int = 5) -> str:
         found = memory.recall(query, int(k))  # 3.0 passes the schema
-        shown = [e.model_copy(update={"relevance": round(e.relevance, 2)}) for e in found]
+        shown = [
+            e.model_copy(
+                update={"relevance": round(e.relevance, 2), "created_at": e.created_at.astimezone()}
+            )
+            for e in found
+        ]
         return json.dumps([e.model_dump(mode="json", exclude={"id"}) for e in shown], ensure_ascii=False)
 
     return recall

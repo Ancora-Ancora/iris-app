@@ -9,13 +9,13 @@ import unicodedata
 from datetime import datetime, timezone
 from typing import Any
 
+from iris.config import DEFAULT_OWNER
 from iris.harness.database import Database
 from iris.harness.problems import one_line
 from iris.schemas.context import PROFILE_MARK
 from iris.schemas.memory import MemoryEntry, UserProfile
 from iris.schemas.text import is_blank, text_problem
 
-DEFAULT_OWNER = "local"
 MAX_ENTRIES = 60  # of the Profile: it is in every request and is never compacted
 MAX_LENGTH = 200  # of each of its texts
 
@@ -124,7 +124,7 @@ class MemoryStore:
             raise ValueError("at least one memory must be asked")
         asked = _asked_words(query)
         found = []
-        for entry in self._mine():
+        for entry in self.all():
             shared = len(asked & _words(entry.content))
             if shared:
                 found.append(entry.model_copy(update={"relevance": shared / len(asked)}))
@@ -132,9 +132,9 @@ class MemoryStore:
         return found[:k]
 
     def latest(self, limit: int) -> list[MemoryEntry]:
-        return sorted(self._mine(), key=lambda e: e.created_at, reverse=True)[:limit]
+        return sorted(self.all(), key=lambda e: e.created_at, reverse=True)[:limit]
 
-    def _mine(self) -> list[MemoryEntry]:
+    def all(self) -> list[MemoryEntry]:
         """The Owner's, the last written first."""
         with self._db.transaction() as run:
             rows = run.execute(
@@ -165,12 +165,17 @@ class MemoryStore:
         return UserProfile(user_id=self._user_id, **merged, updated_at=now)
 
     def profile_text(self) -> str | None:
-        """The Profile as the model reads it, one entry a line; None when it is empty."""
+        """The Profile as the model reads it; None when it is empty."""
+        lines = self.profile_lines()
+        return "\n".join([PROFILE_MARK, *lines]) if lines else None
+
+    def profile_lines(self) -> list[str]:
+        """The Profile, one entry a line."""
         profile = self.get_profile(self._user_id)
         lines = [f"preference: {name} = {value}" for name, value in profile.preferences.items()]
         lines += [f"person: {name} = {value}" for name, value in profile.known_people.items()]
         lines += [f"fact: {fact}" for fact in profile.stable_facts]
-        return "\n".join([PROFILE_MARK, *map(one_line, lines)]) if lines else None
+        return [one_line(line) for line in lines]
 
     def _check_owner(self, user_id: str) -> None:
         if user_id != self._user_id:

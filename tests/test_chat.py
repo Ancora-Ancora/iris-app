@@ -284,7 +284,7 @@ def test_unknown_command(script, pipe, capsys, line, shown):
     pipe(f"{line}\n")
     assert main([]) == 0
     err = capsys.readouterr().err
-    assert err.splitlines()[0] == f"unknown command {shown}: use /context or /exit"
+    assert err.splitlines()[0] == f"unknown command {shown}: use /context, /memory or /exit"
     assert provider.requests == []
 
 
@@ -304,7 +304,7 @@ def test_effects_at_the_end(script, pipe, capsys):
     pipe("Save\nTwo\nThree\n/exit\n")
     assert main([]) == 0
     err = capsys.readouterr().err
-    assert err.count("[effects, simulated and not kept]") == 1
+    assert err.count("[effects, simulated and kept on this computer]") == 1
     assert re.search(r"^  note .*Buy milk$", err, re.M)
 
 
@@ -378,13 +378,13 @@ def test_start_up_error(script, pipe, capsys, args):
 @pytest.fixture
 def second_interruption(monkeypatch):
     """A Ctrl-C that arrives when the chat is about to print the effects."""
-    real = iris.chat.print_effects
+    real = iris.chat.print_kept_effects
 
-    def interrupted(before, after):
+    def interrupted(kept, before):
         signal.raise_signal(signal.SIGINT)
-        real(before, after)
+        real(kept, before)
 
-    monkeypatch.setattr(iris.chat, "print_effects", interrupted)
+    monkeypatch.setattr(iris.chat, "print_kept_effects", interrupted)
 
 
 @pytest.mark.parametrize("end", ["/exit\n", "", KeyboardInterrupt()])
@@ -541,13 +541,13 @@ def test_too_much_protected_content(script, pipe, capsys, monkeypatch):
     monkeypatch.setenv("IRIS_MAX_TOOL_RESULT_TOKENS", "500")
     provider = script(answer("ok"))
     pipe("!" + "keep this " * 250 + "\n" + "!" + "and this " * 250 + "\nTwo\n")
-    assert main(["--budget", "2950"]) == 0
+    assert main(["--budget", "3530"]) == 0
     captured = capsys.readouterr()
     assert len(provider.requests) == 1
     assert captured.out.count("the context does not fit its budget") == 2
     lines = captured.err.splitlines()
     assert lines.count(HINT) == 2
-    assert lines[lines.index(HINT) - 1].startswith("stop: error (context budget of 2950 tokens")
+    assert lines[lines.index(HINT) - 1].startswith("stop: error (context budget of 3530 tokens")
 
 
 def test_no_hint_for_another_error(script, pipe, capsys):
@@ -619,6 +619,7 @@ def test_pty_interruption_denies_at_the_question_and_ends_at_the_prompt():
         wait_for(b"you> ")
         os.write(master, b"Tell Marta\n")
         wait_for(b"Approve? [y/N] ")
+        time.sleep(0.3)  # until it reads: an interruption just before would wait for a line
         os.write(master, b"\x03")
         wait_for(b"DENIED-ONE")
         wait_for(b"you> ", 2)
@@ -627,6 +628,7 @@ def test_pty_interruption_denies_at_the_question_and_ends_at_the_prompt():
         os.write(master, b"s\n")
         wait_for(b"SENT-TWO")
         wait_for(b"you> ", 3)
+        time.sleep(0.3)
         os.write(master, b"\x03")
         wait_for(b"  message ")
         assert child.wait(timeout=15) == 0

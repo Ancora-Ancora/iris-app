@@ -130,7 +130,7 @@ def test_effects_at_the_end(started, capsys, end):
     assert started(calls(NOTE), answer("Saved."), visit=visit, end=end)[0] == 0
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert captured.err == "\n[effects, simulated and not kept]\n  note note-3: Buy milk\n"
+    assert captured.err == "\n[effects, simulated and kept on this computer]\n  note note-3: Buy milk\n"
     assert signal.getsignal(signal.SIGINT) is handler
 
 
@@ -139,9 +139,9 @@ def second_interruption(monkeypatch):
     """A Ctrl-C that arrives when the command is about to print the effects."""
     real = command.print_effects
 
-    def interrupted(before, after):
+    def interrupted(before, after, **options):
         signal.raise_signal(signal.SIGINT)
-        real(before, after)
+        real(before, after, **options)
 
     monkeypatch.setattr(command, "print_effects", interrupted)
 
@@ -278,7 +278,7 @@ def test_each_record_is_one_write(monkeypatch):
     report.run_ended(run, ContextMeasures())  # its thread was late: the effects close the output
     assert len(err.texts) == 2
     assert re.fullmatch(r"stop: completed\n\[context: .*\]\n", err.texts[0])
-    assert err.texts[1] == "\n[effects, simulated and not kept]\n  note note-3: Buy milk\n"
+    assert err.texts[1] == "\n[effects, simulated and kept on this computer]\n  note note-3: Buy milk\n"
 
 
 # The socket
@@ -392,7 +392,7 @@ def test_address_printed_and_page_there(tmp_path):
         child.interrupt()
         assert child.wait() == 0
         assert child.line() == ""
-        assert child.err() == "\n[effects, simulated and not kept]\n  note note-3: Buy milk\n"
+        assert child.err() == "\n[effects, simulated and kept on this computer]\n  note note-3: Buy milk\n"
 
 
 def test_started_again_on_the_same_port(tmp_path):

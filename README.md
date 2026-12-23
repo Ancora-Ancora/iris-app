@@ -89,6 +89,8 @@ cp .env.example .env     # then edit .env; it is git-ignored, never commit it
 | `IRIS_MAX_TOOL_RESULT_TOKENS` | `2000` | estimated size above which a Tool result is archived and replaced by an excerpt; a whole number, at least 500 |
 | `IRIS_COMPACT_THRESHOLD` | `0.8` | share of the context budget above which the older part of the conversation is to be summarised; a number from 0 to 1, where 1 means no compaction (a restart stays possible) |
 | `IRIS_KEEP_RECENT` | `6` | how many of the latest messages compaction keeps as they are; a whole number, 0 or more |
+| `IRIS_DB` | `data/iris.sqlite3` in the project, whatever the current directory | the file of the memory, the notes and the reminders; made when missing, readable by you only, git-ignored; an explicit relative path is resolved against the current directory |
+| `IRIS_USER` | `local` | whose memory it is: each Owner sees only their own |
 
 Precedence, highest first: command-line option > environment variable > `.env` > default.
 An empty value counts as unset (the next source applies).
@@ -220,7 +222,8 @@ printf 'Cerca notizie su Python\nRiassumile\n' | .venv/bin/python -m iris.chat
 
 - `!text` sends `text` and keeps it as it is in the Context for the whole chat; `[protected]`
   confirms it.
-- `/context` shows the measures of the conversation so far, `/exit` ends the chat. Any other line
+- `/context` shows the measures of the conversation so far, `/memory` what IRIS remembers, `/exit`
+  ends the chat. Any other line
   made only of `/` and one word is reported as an unknown command and not sent; `/etc/hosts` or
   `/word and more` is a message. Blank lines are ignored.
 - Options: `--model`, `--identity`, `--nega`, `--max-turns`, `--max-seconds` and `--max-tokens` as
@@ -239,6 +242,29 @@ printf 'Cerca notizie su Python\nRiassumile\n' | .venv/bin/python -m iris.chat
   discarded. A configuration or identity error exits 1.
 - A character that the encoding of standard output cannot hold is printed as `?`. When standard
   output is closed (e.g. `| head -1`) the chat ends as at the end of the input.
+
+Memory (`05-memory-a`): `iris.chat`, `iris.web` and `iris.agent_hello` keep, in the file `IRIS_DB`,
+the notes, reminders and messages of the simulated actions and what IRIS remembers of you. The
+other commands keep nothing.
+
+```bash
+.venv/bin/python -m iris.agent_hello "Vivo a Valencia e sono vegana"
+.venv/bin/python -m iris.agent_hello "Cosa cucino stasera?"      # another program, the same Profile
+sqlite3 data/iris.sqlite3 'SELECT * FROM memories'               # any SQLite client reads it
+.venv/bin/python -m iris.demo_memoria            # no key, no network: three conversations
+.venv/bin/python -m iris.demo_memoria selettiva  # what a limit saves over forty memories
+.venv/bin/python -m iris.demo_memoria utenti     # two owners who do not see each other
+```
+
+- The Profile (preferences, known people, stable facts) is what is always true of you: it is in every
+  request, marked as data, at most 60 entries. IRIS writes it with `update_profile`.
+- Memories are single events, decisions and details: IRIS writes them with `remember` and reads them
+  only when needed with `recall`, which matches words. The messages of a conversation are not kept.
+- `/memory` in the chat shows the Profile and the latest ten Memories. The effects at the end list
+  what was added, under `[effects, simulated and kept on this computer]`.
+- The file is not encrypted. To forget everything, stop IRIS and delete it.
+- A file that cannot be opened, or is not one of IRIS, prints one `iris: ...` line and exits 1; the
+  file is not touched. A write that fails during a Run is told to the model as an error.
 
 Demo of the page: the same page with a simulated model, so it needs no key and no network.
 
@@ -467,3 +493,8 @@ yet run.
 | R13 / AC17 | when even the clean Context exceeds the budget, or a call is waiting, `ContextBudgetExceeded`, no request to the provider, an `error` outcome, and no Restart | `iris/harness/context_manager.py`, `iris/harness/loop.py` | `tests/test_context_restart.py` (`test_protected_messages_above_the_budget`, `test_pending_call_prevents_the_restart`, `test_nothing_is_archived_for_a_clean_context_then_refused`), `tests/test_chat.py::test_too_much_protected_content` |
 | context live run | the model finds a detail in an archived result; estimate and reported tokens printed | `tests/live/test_live_context.py` | not in the default run (`-m live`) |
 | long conversation live run | a real model holds the 30-exchange Conversation with the tight budget; peak, total, summaries, facts kept and cached tokens printed | `tests/live/test_live_long_context.py`, `tests/live/cached_tokens.py` | `tests/test_live_cached_tokens.py`; the live test is not in the default run (`-m live`) |
+| 05-memory R1 to R4, R6 / AC1 to AC4 | Memories with kind, origin and date survive the program; recall within a limit, relevant then recent | `iris/harness/memory.py`, `iris/schemas/memory.py` | `tests/test_memory.py` |
+| 05-memory R5, R9 / AC6, AC9, AC10 | Memories only through `recall`; the Profile in every request, changed by `update_profile` | `iris/tools/`, `iris/harness/context_manager.py` | `tests/test_memory_tools.py`, `tests/test_kept.py` |
+| 05-memory R7 / AC5 | one file, readable with a SQLite client | `iris/harness/database.py` | `tests/test_memory.py` (`test_file_is_readable_with_a_client`) |
+| 05-memory R8 / AC7 | each Owner apart, the filter before the limit; `PermissionError` for another's Profile | `iris/harness/memory.py` | `tests/test_memory.py` (`test_owner_filter_comes_before_the_limit`, `test_profile_of_someone_else_is_refused`) |
+| 05-memory R10 / AC11 | notes, reminders, contacts and messages survive the program | `iris/mock_backend/sqlite_store.py`, `iris/kept.py` | `tests/test_store.py`, `tests/test_sqlite_store.py` |

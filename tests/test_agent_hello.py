@@ -65,7 +65,7 @@ def test_lines_of_a_run(script, ask, capsys):
         "turn 3: answer",
         "stop: completed",
     ]
-    assert "[effects, simulated and not kept]" in lines
+    assert "[effects, simulated and kept on this computer]" in lines
     assert any(line.startswith("  note ") and "Buy milk" in line for line in lines)
 
 
@@ -165,11 +165,11 @@ def test_call_proposed_after_a_denial_is_shown_as_not_run(script, ask, capsys):
 READ = ("read_archive", {"ref": "arc-9"})
 
 
-def test_first_request_offers_six_tools_and_reading_asks_nobody(script, ask):
+def test_first_request_offers_eight_tools_and_reading_asks_nobody(script, ask):
     provider = script(calls(READ), answer("Done."))
     assert main(["Read it"]) == 0
     names = [t["function"]["name"] if "function" in t else t["name"] for t in provider.requests[0][1]]
-    assert len(names) == 6 and names[-1] == "read_archive"
+    assert len(names) == 8 and names[-3:] == ["read_archive", "remember", "update_profile"]
     assert ask == []
 
 
@@ -311,7 +311,7 @@ def test_compaction_is_shown_only_with_verbose(context, ask, capsys):
 
 
 def test_restart_is_shown_once_by_default(context, ask, capsys):
-    context(4000, 1, *searches(5))
+    context(4900, 1, *searches(5))
     assert main(["Search"]) == 0
     err = capsys.readouterr().err
     lines = [line for line in err.splitlines() if "restart:" in line]
@@ -325,7 +325,7 @@ def test_restart_is_shown_once_by_default(context, ask, capsys):
 
 
 def test_restart_in_the_measures_and_the_trace(context, ask, capsys):
-    context(4000, 1, *searches(5))
+    context(4900, 1, *searches(5))
     assert main(["--verbose", "--trace", "Search"]) == 0
     err = capsys.readouterr().err
     assert re.search(r"; 0 compactions, 1 restarts, summaries", err)
@@ -342,10 +342,11 @@ def test_failed_summary_is_one_line_and_the_run_goes_on(context, ask, capsys):
     assert captured.out == "All done.\n"
 
 
-def test_limits_warning_when_the_threshold_is_above_half_the_budget(script, ask, capsys, monkeypatch):
+def test_limits_warning_when_the_threshold_is_above_half_the_budget(script, ask, capsys, monkeypatch, tmp_path):
     monkeypatch.setenv("IRIS_CONTEXT_MAX_TOKENS", "2400")
+    (tmp_path / "identity.md").write_text("You are IRIS.")  # the real one does not fit with the Tools
     script(answer("Done."))
-    assert main(["Search"]) == 0
+    assert main(["--identity", str(tmp_path / "identity.md"), "Search"]) == 0
     err = capsys.readouterr().err
     warning = (
         "iris: warning: IRIS_MAX_TOOL_RESULT_TOKENS (2000) is above half of "
@@ -368,7 +369,7 @@ def test_no_limits_warning_at_4000_or_by_default(script, ask, capsys, monkeypatc
 def test_handlers_and_levels_are_restored_without_verbose(context, ask):
     names = ["iris.harness.tool_turn", "iris.harness.context_manager"]
     before = [(logging.getLogger(n).handlers[:], logging.getLogger(n).level) for n in names]
-    context(4000, 1, *searches(5))
+    context(4900, 1, *searches(5))
     main(["Search"])
     after = [(logging.getLogger(n).handlers[:], logging.getLogger(n).level) for n in names]
     assert after == before
@@ -396,7 +397,7 @@ def root_handler():
 def test_restart_and_failed_summary_lines_are_printed_once_with_a_root_handler(
     context, ask, capsys, root_handler, verbose
 ):
-    context(4000, 1, *searches(5))
+    context(4900, 1, *searches(5))
     assert main([*verbose, "Search"]) == 0
     err = capsys.readouterr().err
     assert err.count("restart: the conversation goes on") == 1

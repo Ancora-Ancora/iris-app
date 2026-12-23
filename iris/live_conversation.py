@@ -28,6 +28,7 @@ from iris.harness.loop import AgentLoop
 from iris.harness.problems import one_line
 from iris.harness.tool_turn import DENIED, Outcome
 from iris.harness.turn_controller import Stop, TurnController
+from iris.kept import Kept
 from iris.mock_backend.store import Store
 from iris.schemas.context import ContextMeasures, ContextPolicy
 from iris.schemas.llm import LLMResponse, ToolCall
@@ -244,19 +245,27 @@ class _Conversation:
         on_turn: Callable[[_Conversation, Turn], None],
         on_step: Callable[[_Conversation, Outcome], None],
         ask_and_wait: Callable[[_Conversation, ToolCall], bool],
+        kept: Kept | None,
     ) -> None:
         controller = self.controller = _PausingController(shared)
-        self.store = Store()
-        self.at_start = self.store.snapshot()
+        memory = None if kept is None else kept.memory
+        self.store = Store() if kept is None else kept.store
+        self.snapshot = self.store.snapshot if kept is None else kept.snapshot
+        self.at_start = self.snapshot()
         self.provider = _AbandonableProvider(provider)
         archive = ContextArchive(policy.max_tool_result_tokens)
         registry = _Watched(
-            build_registry(self.store, archive),
+            build_registry(self.store, archive, memory),
             lambda outcome: on_step(self, outcome),
             lambda: self.provider.abandoned,
         )
         self.context = ContextManager(
-            identity, policy, archive, complete=self.provider.complete, risk=registry.risk
+            identity,
+            policy,
+            archive,
+            complete=self.provider.complete,
+            risk=registry.risk,
+            profile=None if memory is None else memory.profile_text,
         )
         self.loop = AgentLoop(
             self.provider,
@@ -300,6 +309,8 @@ class LiveConversation:
     At most one Run of it is in progress. After `restart` or `close` nothing the Run left behind
     does reaches the state, and it sends no further request.
 
+    Each Conversation has its own Mock store, or shares what is `kept` with the others.
+
     Each critical call of a Run waits, as the state's `pending`, for `decide`; `restart` and
     `close` wake it with a denial.
 
@@ -315,6 +326,7 @@ class LiveConversation:
         *,
         policy: ContextPolicy,
         controller: TurnController,
+        kept: Kept | None = None,
         on_run: Callable[[AgentRun, ContextMeasures], None] | None = None,
         spawn: Callable[[Callable[[], None]], None] = _start_thread,
     ) -> None:
@@ -330,6 +342,7 @@ class LiveConversation:
             self._add_turn,
             self._add_step,
             self._ask_and_wait,
+            kept,
         )
         self._open = self._new()
         self._effects: tuple[dict, dict] | None = None  # set once closed
@@ -370,12 +383,13 @@ class LiveConversation:
     def close(self) -> tuple[dict, dict]:
         """Abandon the Run in progress and refuse any later action.
 
-        Returns the Mock store of the open Conversation at its start and now; again, the same.
+        Returns the store of the open Conversation, and the memory it was given, at its start and now;
+        again, the same.
         """
         with self._lock:
             if self._effects is None:
                 self._open.abandon()
-                self._effects = (self._open.at_start, self._open.store.snapshot())
+                self._effects = (self._open.at_start, self._open.snapshot())
             return self._effects
 
     def decide(self, conversation: str, number: int, *, approve: bool) -> None:
