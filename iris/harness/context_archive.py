@@ -1,5 +1,8 @@
 """In-memory archive of texts too large for the context, with bounded reads."""
 
+from __future__ import annotations
+
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from iris.harness.tokens import bytes_to_tokens, estimate
@@ -32,6 +35,21 @@ class ContextArchive:
     def __init__(self, max_read_tokens: int = 2_000) -> None:
         self._max_read_tokens = max_read_tokens
         self._entries: dict[str, _Entry] = {}
+
+    @classmethod
+    def restored(
+        cls, entries: Iterable[tuple[str, str, int, bool]], max_read_tokens: int = 2_000
+    ) -> ContextArchive:
+        """An Archive with what `entries` gave of another; new references go on from there."""
+        archive = cls(max_read_tokens)
+        archive._entries = {
+            ref: _Entry(content.split("\n"), tokens, bool(split)) for ref, content, tokens, split in entries
+        }
+        return archive
+
+    def entries(self) -> list[tuple[str, str, int, bool]]:
+        """Each reference with its text, as cut in lines, its tokens and whether a line was cut."""
+        return [(ref, "\n".join(e.lines), e.tokens, e.split) for ref, e in list(self._entries.items())]
 
     @property
     def max_read_tokens(self) -> int:

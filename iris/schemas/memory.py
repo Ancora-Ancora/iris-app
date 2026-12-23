@@ -1,10 +1,12 @@
-"""What IRIS keeps of a person: Memories and the Profile."""
+"""What IRIS keeps of a person: Memories, the Profile and saved Conversations."""
 
 import uuid
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from pydantic import Field
 
+from iris.schemas.context import Message
 from iris.schemas.domain import Instant, Schema, Text
 
 
@@ -25,3 +27,12 @@ class UserProfile(Schema):
     known_people: dict[Text, Text] = {}
     stable_facts: list[Text] = []
     updated_at: Instant | None = None  # None until something is written
+
+
+@dataclass(frozen=True)
+class SessionState:
+    """The messages of a saved Conversation, as they stand in its Context."""
+
+    session_id: str
+    messages: list[Message] = field(default_factory=list)
+    updated_at: datetime | None = None  # given when it is saved
