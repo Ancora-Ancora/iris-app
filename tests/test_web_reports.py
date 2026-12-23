@@ -14,7 +14,7 @@ def client():
     return TestClient(create_app(opened(), 8700), base_url=HERE, headers={"origin": HERE})
 
 
-SHORT = [f"Modello simulato, 195 token, {time}" for time in ("meno di 1 s", "1 s", "2 s")]  # the real clock
+SHORT = [f"Modello simulato, 225 token, {time}" for time in ("meno di 1 s", "1 s", "2 s")]  # the real clock
 
 
 def listed(client):
@@ -29,7 +29,7 @@ def test_reports_newest_first(client, tmp_path, capsys):
     verification.main([])
     verification.main(folder(tmp_path, expectations={"contains": ["z"], "max_turns": 3}, kind="both"))
     last, first = listed(client)
-    assert first["title"] == "6 casi superati su 6" and last["title"] == "0 casi superati su 1"
+    assert first["title"] == "7 casi superati su 7" and last["title"] == "0 casi superati su 1"
     assert first["more"] in SHORT and "202" in first["when"]
     [seen] = client.get(f"/api/reports/{last['id']}").json()["cases"]
     assert seen["title"] == "a"

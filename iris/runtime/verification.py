@@ -25,6 +25,7 @@ from iris.harness.output_parser import OutputValidationError
 from iris.harness.problems import one_line
 from iris.harness.prompt_loader import load_system_prompt
 from iris.harness.tool_turn import Outcome
+from iris.rag.citations import check, found_segments
 from iris.runtime import reports
 from iris.runtime.cases import CASES, CaseError, CaseFile, CaseRunner, read_cases
 from iris.runtime.telemetry import recorded, trace_lines
@@ -64,9 +65,15 @@ class Evaluator:
         """What is wrong with one expectation, or None when it is met."""
         match name:
             case "contains":
-                return _some("not in the answer", [t for t in wanted if t.casefold() not in seen.answer])
+                return _some("not in the answer", [t for t in wanted if t.casefold() not in seen.answer.casefold()])
             case "not_contains":
-                return _some("in the answer", [t for t in wanted if t.casefold() in seen.answer])
+                return _some("in the answer", [t for t in wanted if t.casefold() in seen.answer.casefold()])
+            case "cites":
+                cited = {c.citation.source_ref for c in check(seen.answer, found_segments([run])) if c.citation}
+                return _some("without a citation that holds", [t for t in wanted if t not in cited])
+            case "dated":
+                given = {t: day for t, day in wanted.items() if t.casefold() in seen.answer.casefold()}
+                return _some("given without its date", [t for t, day in given.items() if day.casefold() not in seen.answer.casefold()])
             case "stop_reason":
                 return None if run.stop_reason == wanted else f"expected {wanted}, the run ended as {run.stop_reason}"
             case "outcome":
@@ -117,7 +124,7 @@ class _Seen:
         ]
         done = [o for o in outcomes if o.status == "done"]
         return cls(
-            without_marker(run.final_message or "").casefold(),
+            without_marker(run.final_message or ""),
             {call.name for turn in run.turns for call in turn.proposed_calls},
             [o.call.name for o in done],
             "\n".join(o.result.content for o in done).casefold(),

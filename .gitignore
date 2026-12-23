@@ -227,3 +227,6 @@ __marimo__/
 
 # IRIS: the reports of the evaluation suite
 /reports/
+
+# IRIS: the documents of the person who uses it
+/documenti/

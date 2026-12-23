@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 NOTICE_COMPACTED = "I messaggi più vecchi sono stati riassunti. IRIS può ancora rileggerli."
@@ -34,6 +34,12 @@ SEND_FAILED = "L'invio non è riuscito."
 
 NO_RESULTS = "Nessun risultato"
 NO_MEMORIES = "Nessun ricordo"
+NO_DOCUMENTS = "Niente di simile nei documenti"
+UNDATED = "data non indicata"
+NOT_VERIFIED = "Citazione non verificata"
+INDEX_OF_ANOTHER_MODEL = "I documenti vanno indicizzati di nuovo: il modello è cambiato."
+INDEX_WITHOUT_KEY = "IRIS non può cercare nei documenti: serve una chiave di OpenAI."
+INDEX_UNREADABLE = "Non riesco a leggere i documenti indicizzati. Prova a indicizzarli di nuovo."
 
 _KINDS = {"event": "Evento", "decision": "Decisione", "person": "Persona", "detail": "Dettaglio"}
 
@@ -57,6 +63,19 @@ def date_text(moment: datetime) -> str:
             pass
     day = _WEEKDAYS[moment.weekday()]
     return f"{day} {moment.day} {_MONTHS[moment.month - 1]} {moment.year}, {moment:%H:%M}"
+
+
+def day_text(day: date | None) -> str:
+    """`10 marzo 2025`"""
+    return UNDATED if day is None else f"{day.day} {_MONTHS[day.month - 1]} {day.year}"
+
+
+def document_text(day: date | None, segments: int) -> str:
+    return f"{day_text(day)}, {'1 segmento' if segments == 1 else f'{number(segments)} segmenti'}"
+
+
+def source_title(name: str, day: date | None) -> str:
+    return f"{name}, {day_text(day)}"
 
 
 def memory_text(kind: str, moment: datetime) -> str:
@@ -178,6 +197,10 @@ def step_text(tool: str, status: str, *, query: str | None = None, name: str | N
         if done:
             return f"Ha cercato «{query}»" if query else "Ha cercato sul web"
         return f"Ricerca «{query}» non riuscita" if query else "Ricerca non riuscita"
+    if tool == "search_docs":
+        if done:
+            return f"Ha cercato «{query}» nei documenti" if query else "Ha cercato nei documenti"
+        return "Ricerca nei documenti non riuscita"
     fixed = {
         "save_note": ("Ha salvato una nota", "Nota non salvata"),
         "set_reminder": ("Ha creato un promemoria", "Promemoria non creato"),

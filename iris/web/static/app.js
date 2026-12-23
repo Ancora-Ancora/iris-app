@@ -147,6 +147,15 @@ function drawMessages(list, messages) {
   });
 }
 
+/** A Citation of an answer: where it comes from, or that it does not hold, and the words quoted. */
+function drawSource({ title, quoted, holds }) {
+  const item = copy("source");
+  put(item, "title", title);
+  item.querySelector("q").textContent = quoted;
+  item.classList.toggle("unverified", !holds);
+  return item;
+}
+
 /** Bring one exchange up to date in place, so that what the person unfolded stays so. */
 function fill(element, exchange) {
   const find = (name) => element.querySelector(`.${name}`);
@@ -158,6 +167,8 @@ function fill(element, exchange) {
   put(element, "answer", exchange.answer);
   put(element, "details", exchange.details);
   find("why").hidden = exchange.details === null;
+  find("sources").hidden = exchange.sources.length === 0;
+  find("sources").querySelector("ul").replaceChildren(...exchange.sources.map(drawSource));
   put(element, "steps-title", exchange.steps_title);
 
   const steps = find("steps");
@@ -281,7 +292,7 @@ function drawTurn({ title, message, calls }) {
 }
 
 /** Draw the views beside the Conversation, and what the menu says of them. */
-function drawViews({ waiting, records, outbox, memory, runs, reports }) {
+function drawViews({ waiting, records, outbox, memory, knowledge, runs, reports }) {
   drawRuns(runs);
   drawReports(reports);
   drawPile("waiting", waiting);
@@ -294,6 +305,9 @@ function drawViews({ waiting, records, outbox, memory, runs, reports }) {
   drawPile("earlier-sent", outbox.earlier);
   for (const name of ["preferences", "people", "facts", "memories"]) drawPile(name, memory[name]);
   byId("unreadable").hidden = memory.readable;
+  drawPile("documents", knowledge.documents);
+  byId("not-searched").hidden = knowledge.problem === null;
+  byId("not-searched").textContent = knowledge.problem ?? "";
   for (const nothing of document.querySelectorAll(".nothing")) {
     nothing.hidden = nothing.closest("[data-view]").querySelector(".thing, .alert:not([hidden])") !== null;
   }

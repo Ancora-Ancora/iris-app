@@ -18,6 +18,10 @@ def _texts(value: Any) -> bool:
     return isinstance(value, list) and bool(value) and all(isinstance(v, str) and not is_blank(v) for v in value)
 
 
+def _pairs(value: Any) -> bool:
+    return isinstance(value, dict) and bool(value) and _texts([*value, *value.values()])
+
+
 _OUTCOMES = ("completed", "incomplete", "verification_failed")
 # Every expectation there is, with the values it takes: a program checks each, but `judge`.
 RESULT: dict[str, Callable[[Any], bool]] = {
@@ -25,6 +29,8 @@ RESULT: dict[str, Callable[[Any], bool]] = {
     "not_contains": _texts,
     "stop_reason": lambda value: value in list(StopReason),
     "outcome": lambda value: value in _OUTCOMES,
+    "cites": _texts,  # documents, each with a Citation that holds
+    "dated": _pairs,  # a text the answer may give only together with another, its date
     "judge": lambda value: isinstance(value, str) and not is_blank(value),
 }
 PATH: dict[str, Callable[[Any], bool]] = {

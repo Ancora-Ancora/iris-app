@@ -679,8 +679,8 @@ def _with_blocking_tool(monkeypatch):
     reached, go = threading.Event(), threading.Event()
     real = live_conversation.build_registry
 
-    def build(store, archive, memory):
-        registry = real(store, archive, memory)
+    def build(*known):
+        registry = real(*known)
 
         def pause() -> str:
             reached.set()

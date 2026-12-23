@@ -19,7 +19,9 @@ from iris.harness.problems import one_line
 from iris.harness.prompt_loader import load_system_prompt
 from iris.harness.turn_controller import TurnController
 from iris.kept import open_kept, print_kept_effects
-from iris.run_output import context_log, limits_warning, measures_line, print_turn, stop_line
+from iris.rag.citations import source_lines
+from iris.rag.documents import Documents
+from iris.run_output import context_log, documents_warning, limits_warning, measures_line, print_turn, stop_line
 from iris.schemas.context import measures_as_dict
 from iris.schemas.run import StopReason, run_as_dict
 from iris.schemas.text import visible_only
@@ -78,7 +80,8 @@ def main(argv: list[str] | None = None) -> int:
         accounts = open_accounts(settings, kept)
         meter = Meter(provider, settings.model)
         archive = ContextArchive(settings.max_tool_result_tokens)
-        registry = build_registry(kept.store, archive, kept.memory)
+        indexed = Documents(settings).now()
+        registry = build_registry(kept.store, archive, kept.memory, indexed.retriever)
         gate = ApprovalGate(registry, deny_all if args.nega else ask_on_terminal)
         context = ContextManager(
             identity,
@@ -107,9 +110,9 @@ def main(argv: list[str] | None = None) -> int:
             f"identity={settings.identity_label}]",
             file=sys.stderr,
         )
-    warning = limits_warning(settings)
-    if warning:
-        print(warning, file=sys.stderr)
+    for warning in (limits_warning(settings), documents_warning(indexed)):
+        if warning:
+            print(warning, file=sys.stderr)
     try:
         try:
             with context_log(args.verbose):
@@ -118,6 +121,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"iris: {one_line(str(error))}", file=sys.stderr)
             return 1
         print(stop_line(run), file=sys.stderr)
+        for line in source_lines(run.final_message or "", [run]):
+            print(line, file=sys.stderr)
         if args.verify:
             verified = Verifier().verify(Goal(request), run)
             print(f"verification: {verified.outcome}", file=sys.stderr)

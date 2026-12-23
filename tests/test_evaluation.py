@@ -12,8 +12,9 @@ from iris.runtime import reports
 from iris.runtime.cases import CASES, CaseError, CaseRunner, read_cases
 from iris.runtime.verification import CaseEvaluator, Evaluator, EvalSuite
 from iris.schemas.eval import EvalCase
-from iris.schemas.llm import Usage
-from iris.schemas.run import StopReason
+from iris.schemas.llm import ToolCall, Usage
+from iris.schemas.run import AgentRun, StopReason, Turn
+from iris.schemas.tools import ToolResult
 from iris.verification.verifier import RubricJudge
 from tests.test_verification import run
 
@@ -140,7 +141,7 @@ def test_the_cases_of_the_project_pass(files):
     runner, evals = suite(files)
     report = evals.run([f.case for f in files])
     assert report.passed == report.total >= 5, report.results
-    assert runner.spent() == 130 + 65 + 45  # the Runs; an earlier Conversation and the judge
+    assert runner.spent() == 150 + 75 + 45  # the Runs; an earlier Conversation and the judge
     assert any(f.content.before for f in files) and any("tools_not_used" in f.case.expectations for f in files)
 
 
@@ -260,3 +261,50 @@ def test_a_verdict_serves_only_its_case(tmp_path):
 def test_a_tool_that_does_not_exist(tmp_path, name):
     with pytest.raises(CaseError, match="0.json: .*save_notes"):
         written_cases(tmp_path, {"expectations": {name: ["save_notes"]}, "kind": "path"})
+
+
+def cited_run(final, *segments):
+    given = json.dumps({"segments": [{"id": f"{n}#0", "source": n, "date": "data non indicata", "text": t} for n, t in segments]})
+    turn = Turn(1, [ToolCall("c", "search_docs", "{}")], [ToolResult("c", given, None)], None)
+    return AgentRun("r", [turn], final, StopReason.COMPLETED, Usage(0, 0), AT, AT)
+
+
+@pytest.mark.parametrize("final,passed", [
+    ("«tre giorni» [b.md#0]", True), ("«due giorni» [a.md#0]", False), ("«quattro giorni» [b.md#0]", False), ("tre giorni", False),
+])  # fmt: skip
+def test_the_documents_to_cite(final, passed):
+    seen = cited_run(final, ("a.md", "due giorni"), ("b.md", "tre giorni"))
+    assert evaluated("result", seen, cites=["b.md"]).passed is passed
+
+
+@pytest.mark.parametrize("final,passed", [("Tre.", True), ("Erano due, nel 2023.", True), ("Erano due.", False)])
+def test_a_text_given_only_with_its_date(final, passed):
+    assert evaluated("result", run(final), dated={"due": "2023"}).passed is passed
+
+
+@pytest.mark.parametrize("change,word", [
+    ({"documents": {"../a.md": "x"}}, "plain file name"), ({"expectations": {"dated": {}}}, "dated"), ({"expectations": {"dated": ["a"]}}, "dated"),
+])  # fmt: skip
+def test_cases_on_documents_refused(tmp_path, change, word):
+    with pytest.raises(CaseError, match=word):
+        written_cases(tmp_path, change)
+
+
+@pytest.mark.parametrize("final,passed", [
+    ("Tre giorni: «tre giorni a settimana» [ufficio-2.md#0].", True),
+    ("Tre giorni: «tre giorni a settimana» [ufficio-2.md#0]. Prima due giorni.", False),
+    ("Tre giorni, ma vedi «due giorni a settimana» [ufficio-1.md#0], del 2023.", False),
+])  # fmt: skip
+def test_the_case_on_two_versions_passes_only_with_the_one_in_force(final, passed):
+    [file] = [f for f in read_cases(CASES) if f.case.id == "07-versioni-di-un-documento"]
+    file.content.script[-1] = final
+    _, evals = suite([file])
+    [result] = evals.run([file.case]).results
+    assert result.passed is passed, result.notes
+
+
+def test_a_document_that_cannot_be_indexed_fails_only_its_case(tmp_path):
+    files = written_cases(tmp_path, {"documents": {"a.md": "---\ndate: ieri\n---\nx"}})
+    _, evals = suite(files)
+    [result] = evals.run([files[0].case]).results
+    assert not result.passed and "its date is not valid" in result.notes[0]

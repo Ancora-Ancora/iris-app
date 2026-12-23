@@ -16,24 +16,35 @@ import os
 import re
 import signal
 import sys
+import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 from iris.accounts import Accounts
-from iris.config import PROJECT_ROOT, ConfigError
+from iris.config import PROJECT_ROOT, ConfigError, load_settings
 from iris.harness.compaction import PENDING_INSTRUCTIONS, SUMMARY_INSTRUCTIONS
 from iris.harness.database import Database
 from iris.harness.gateway import LLMProvider, ProviderError
 from iris.harness.problems import one_line
 from iris.harness.prompt_loader import load_system_prompt
+from iris.harness.tokens import tools_tokens
 from iris.harness.tool_turn import DENIED
 from iris.harness.turn_controller import TurnController
 from iris.kept import kept_in
 from iris.live_conversation import LiveConversation
+from iris.rag.documents import Documents
+from iris.rag.index import DocumentIndex
+from iris.rag.ingest import ingest
+from iris.rag.scripted import WordEmbeddings
 from iris.schemas.context import ContextPolicy
 from iris.schemas.llm import LLMResponse, Price, ToolCall, Usage
+from iris.tools import search_docs
 from iris.web.server import open_socket, parse_port, serve
 
 REQUESTS: tuple[str, ...] = (
@@ -47,12 +58,19 @@ REQUESTS: tuple[str, ...] = (
 )
 _RECIPE, _REMINDER, _MESSAGE, _ENDLESS, _FAILURE, _STORY, _RECIPE_AND_MESSAGE = REQUESTS
 MEMORY_REQUEST = "Vivo a Valencia, sono vegana e il 3 marzo ho la dentista"  # for the view of the memory
+KNOWLEDGE_REQUEST = "Quanti giorni posso lavorare da casa?"  # one Citation holds, the other does not
+_DOCUMENTS = {
+    "lavoro-da-casa.md": "---\ndate: 2025-03-10\n---\nDa casa si può lavorare tre giorni a settimana, dal primo giorno.",
+    "lavoro-da-casa-prima.md": "---\ndate: 2023-02-01\n---\nDa casa si può lavorare due giorni a settimana, dopo sei mesi.",
+    "note/mensa.md": "La mensa è aperta dalle 12 alle 14 e resta chiusa in agosto.",
+}
 _MAX_TURNS = 4
 _MODEL = "simulato"
 _DATE_LINE = re.compile(r"\ACurrent date and time: [^\n]*\n\n")  # what the Context puts before the request
 # Tokens of one request, measured with the seven requests: 4300 is safe in all 5040 orders and in twenty
 # requests in a row, 4100-4500 in samples of 300 orders; at 4000 twenty in a row restart.
 _BUDGET = 4300
+_SEARCH_DOCS = tools_tokens([{"name": s.name, "description": s.description, "parameters": s.parameters} for s in [search_docs.SPEC]])  # what the Tool adds to each
 _SUMMARY = "Riassunto simulato: la persona ha chiesto ricette, promemoria, messaggi e storie."
 _STORY_TEXT = "\n\n".join(
     f"Capitolo {number}. C'era una volta un assistente che teneva un taccuino sulla scrivania "
@@ -157,6 +175,13 @@ def _answer(request: str, outcomes: list[str]) -> LLMResponse:
             calls = [_call("update_profile", profile, 1), _call("remember", memory, 2)]
             return LLMResponse("", calls, Usage(100, 20), "tool_calls")
         return _text("Me lo ricorderò: lo trovi in Memoria.")
+    if request == KNOWLEDGE_REQUEST:
+        if step == 0:
+            return _tool("search_docs", {"query": "quanti giorni si può lavorare da casa"}, 1)
+        return _text(
+            "Tre giorni a settimana: «Da casa si può lavorare tre giorni a settimana» [lavoro-da-casa.md#0]. "
+            "Prima, dal 2023, erano due. Il venerdì no: «mai di venerdì» [lavoro-da-casa.md#0]."
+        )
     if request == _ENDLESS:
         return _tool("search_web", {"query": f"ricetta numero {step + 1}"}, step + 1)
     if request == _FAILURE:
@@ -166,15 +191,36 @@ def _answer(request: str, outcomes: list[str]) -> LLMResponse:
     return _text(_DEFAULT_TEXT)
 
 
-def demo_live(pause: float = 1.0, **options: Any) -> LiveConversation:
+@contextmanager
+def demo_documents() -> Iterator[Documents]:
+    """The documents of the demo, in a folder thrown away at the end, with simulated embeddings."""
+    with tempfile.TemporaryDirectory(prefix="iris-demo-") as name:
+        folder, embeddings = Path(name), WordEmbeddings()
+        settings = replace(load_settings(environ={}, env_file=Path(os.devnull)), index_path=folder / "index")
+        for document, text in _DOCUMENTS.items():
+            path = folder / document
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        index = DocumentIndex(settings.index_path, embeddings.name)
+        ingest([str(folder / d) for d in _DOCUMENTS], index=index, embeddings=embeddings, root=folder)
+        index.close()
+        documents = Documents(settings, embeddings)
+        try:
+            yield documents
+        finally:
+            documents.close()
+
+
+def demo_live(pause: float = 1.0, documents: Documents | None = None, **options: Any) -> LiveConversation:
     """The Conversation of the demo: the simulated model, the real identity, a small budget."""
     kept = kept_in(Database())  # in memory: the demo keeps nothing once it ends
     return LiveConversation(
         DemoProvider(pause),
         load_system_prompt(str(PROJECT_ROOT / "SOUL.md")),
-        policy=ContextPolicy(max_tokens=_BUDGET),
+        policy=ContextPolicy(max_tokens=_BUDGET + (_SEARCH_DOCS if documents else 0)),
         controller=TurnController(max_turns=_MAX_TURNS),
         kept=kept,
+        documents=documents,
         accounts=Accounts(kept.runs, _MODEL, prices={_MODEL: Price(Decimal(1), Decimal(4))}),
         **options,
     )
@@ -193,6 +239,11 @@ def _discard_output() -> None:
 
 
 def _run(argv: list[str] | None) -> int:
+    with ExitStack() as opened:
+        return _serve(argv, opened)
+
+
+def _serve(argv: list[str] | None, opened: ExitStack) -> int:
     parser = argparse.ArgumentParser(
         prog="iris.demo_pagina",
         description="The page of IRIS with a simulated model: no key, no network.",
@@ -202,7 +253,7 @@ def _run(argv: list[str] | None) -> int:
     try:
         port = parse_port(args.port)
         listener = open_socket(port)
-        live = demo_live()
+        live = demo_live(documents=opened.enter_context(demo_documents()))
     except ConfigError as error:
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
         return 1
@@ -212,7 +263,7 @@ def _run(argv: list[str] | None) -> int:
     try:
         try:
             print("The model is simulated: no key and no network, nothing is kept once it ends. Requests to try:", file=sys.stderr)
-            for request in (*REQUESTS, MEMORY_REQUEST):
+            for request in (*REQUESTS, MEMORY_REQUEST, KNOWLEDGE_REQUEST):
                 print(f"  {request}", file=sys.stderr)
             serve(live, listener, port)
         finally:

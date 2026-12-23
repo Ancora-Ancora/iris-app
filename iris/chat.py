@@ -31,7 +31,9 @@ from iris.harness.prompt_loader import load_system_prompt
 from iris.harness.state_manager import Changed, Checkpoint, StateManager
 from iris.harness.turn_controller import TurnController
 from iris.kept import Kept, checkpoint, memory_lines, open_kept, print_kept_effects
-from iris.run_output import context_log, limits_warning, measures_line, print_turn, stop_line
+from iris.rag.citations import source_lines
+from iris.rag.documents import Documents, Indexed
+from iris.run_output import context_log, documents_warning, limits_warning, measures_line, print_turn, stop_line
 from iris.schemas.context import BUDGET_EXCEEDED
 from iris.schemas.run import AgentRun, StopReason
 from iris.schemas.text import is_blank, visible_only, writable
@@ -110,6 +112,10 @@ class _Conversation:
     def add(self, request: str, protected: bool, run: AgentRun) -> None:
         self._exchanges.append(Exchange(request, protected, tuple(run.turns), run, limits=self._limits))
 
+    def sources(self, run: AgentRun) -> list[str]:
+        """The Citations of its answer, checked on what the whole Conversation found."""
+        return source_lines(run.final_message or "", [e.run for e in self._exchanges if e.run is not None])
+
     def save(self, name: str) -> str:
         """Save under the name, or under the one it has when blank; the line to show."""
         name = name or self._name or ""
@@ -147,7 +153,7 @@ def _resumed(kept: Kept, name: str, max_read_tokens: int) -> Checkpoint:
     return found
 
 
-def _open(args: argparse.Namespace) -> tuple[Settings, Kept, ContextManager, _Pursue, _Conversation]:
+def _open(args: argparse.Namespace) -> tuple[Settings, Kept, ContextManager, _Pursue, _Conversation, Indexed]:
     """What the whole chat shares, from the options and the environment."""
     settings = load_settings(
         {
@@ -167,7 +173,8 @@ def _open(args: argparse.Namespace) -> tuple[Settings, Kept, ContextManager, _Pu
     accounts = open_accounts(settings, kept)
     meter = Meter(provider, settings.model)
     archive = ContextArchive(limit) if found is None else found.archive
-    registry = build_registry(kept.store, archive, kept.memory)
+    indexed = Documents(settings).now()
+    registry = build_registry(kept.store, archive, kept.memory, indexed.retriever)
     gate = ApprovalGate(registry, deny_all if args.nega else ask_on_terminal)
     context = ContextManager(
         identity,
@@ -187,7 +194,7 @@ def _open(args: argparse.Namespace) -> tuple[Settings, Kept, ContextManager, _Pu
     def pursue(request: str) -> AgentRun:
         return accounts.pursue(loop, meter, request)
 
-    return settings, kept, context, pursue, conversation
+    return settings, kept, context, pursue, conversation, indexed
 
 
 def _ask_line() -> str:
@@ -215,8 +222,10 @@ def _next_line() -> str | None:
     return writable(line).strip()
 
 
-def _show(run: AgentRun, context: ContextManager, verbose: bool) -> None:
+def _show(run: AgentRun, context: ContextManager, sources: list[str], verbose: bool) -> None:
     print(visible_only(without_marker(run.final_message or "")), flush=True)
+    for line in sources:
+        print(line, file=sys.stderr)
     if run.stop_reason is not StopReason.COMPLETED:
         print(stop_line(run), file=sys.stderr)
     if verbose:
@@ -261,7 +270,7 @@ def _converse(
         run = pursue(request)
         context.keep(run, protected=protected)
         conversation.add(request, protected, run)
-        _show(run, context, verbose)
+        _show(run, context, conversation.sources(run), verbose)
 
 
 def _ignore_interruptions() -> None:
@@ -279,7 +288,7 @@ def _discard_output() -> None:
 
 def _chat(args: argparse.Namespace) -> int:
     try:
-        settings, kept, context, pursue, conversation = _open(args)
+        settings, kept, context, pursue, conversation, indexed = _open(args)
         before = kept.snapshot()
     except (ConfigError, FileNotFoundError, ValueError, ProviderError, DatabaseError) as error:
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
@@ -301,9 +310,9 @@ def _chat(args: argparse.Namespace) -> int:
                 )
             if args.resume is not None:
                 print(f"[resumed {one_line(args.resume)}]", file=sys.stderr)
-            warning = limits_warning(settings)
-            if warning:
-                print(warning, file=sys.stderr)
+            for warning in (limits_warning(settings), documents_warning(indexed)):
+                if warning:
+                    print(warning, file=sys.stderr)
             with context_log(args.verbose):
                 _converse(kept, context, pursue, conversation, args.verbose)
         finally:

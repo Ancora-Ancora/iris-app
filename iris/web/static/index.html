@@ -27,7 +27,7 @@
     <li><a class="entry" href="#archivio" data-entry="archivio"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v3H2zM3 6v7h10V6M6 9h4"/></svg><span>Archivio</span></a></li>
     <li><a class="entry" href="#posta" data-entry="posta"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8l12-5-4 11-3-5z"/></svg><span>Posta in uscita</span></a></li>
     <li><a class="entry" href="#memoria" data-entry="memoria"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2a6 6 0 100 12A6 6 0 008 2zM8 6a2 2 0 100 4 2 2 0 000-4z"/></svg><span>Memoria</span></a></li>
-    <li><span class="entry off" title="Non ancora disponibile"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h4l1 1 1-1h4v10H9l-1 1-1-1H3zM8 4v9"/></svg><span>Conoscenza</span> <span class="sr">Non ancora disponibile</span></span></li>
+    <li><a class="entry" href="#conoscenza" data-entry="conoscenza"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h4l1 1 1-1h4v10H9l-1 1-1-1H3zM8 4v9"/></svg><span>Conoscenza</span></a></li>
     <li><span class="entry off" title="Non ancora disponibile"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2h5l3 3v9H4zM9 2v3h3"/></svg><span>File</span> <span class="sr">Non ancora disponibile</span></span></li>
   </ul>
   <h2 id="menu-controllo">Controllo</h2>
@@ -136,6 +136,14 @@
       <p class="nothing" hidden>Qui troverai quello che IRIS ricorda di te.</p>
       </div></div>
     </section>
+    <section class="view" data-view="conoscenza" data-title="Conoscenza" hidden>
+      <div class="scroll" tabindex="0" role="region" aria-label="Conoscenza"><div class="column">
+      <p class="simulated">Metti i documenti, in formato .md o .txt, nella cartella <code>documenti</code> (o in quella indicata da <code>IRIS_DOCS</code>) e avvia dal terminale: <code>python -m iris.rag.ingest</code>. I testi vengono inviati a OpenAI per essere indicizzati, e così le domande con cui IRIS li cerca.</p>
+      <p class="alert" id="not-searched" role="status" hidden></p>
+      <section class="pile" id="documents" hidden><h2>Documenti</h2><ul></ul></section>
+      <p class="nothing" hidden>Qui troverai i documenti che IRIS può consultare.</p>
+      </div></div>
+    </section>
     <section class="view" data-view="esecuzioni" data-title="Esecuzioni" hidden>
       <div class="scroll" tabindex="0" role="region" aria-label="Esecuzioni"><div class="column">
       <p class="simulated">Le ultime richieste, anche quelle fatte dal terminale. Restano salvate su questo computer.</p>
@@ -182,6 +190,7 @@
       <div class="asked"></div>
       <p class="stopped"></p>
       <p class="answer"></p>
+      <section class="sources"><h2>Fonti</h2><ul></ul></section>
       <details class="why"><summary>Dettagli</summary><p class="details"></p></details>
       <details class="folded"><summary class="steps-title"></summary></details>
       <p class="working">IRIS ci sta lavorando</p>
@@ -196,6 +205,10 @@
     <span class="mark failed" role="img" aria-label="non riuscito">!</span>
     <div><span class="text"></span><small class="detail"></small></div>
   </li>
+</template>
+
+<template id="source">
+  <li><b class="title"></b><q></q></li>
 </template>
 
 <template id="thing">

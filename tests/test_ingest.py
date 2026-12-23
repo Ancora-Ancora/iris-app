@@ -1,0 +1,234 @@
+"""Documents become Segments: cutting, headers, the index on disk and the command."""
+
+from datetime import date
+
+import pytest
+
+from iris.config import ConfigError, load_settings
+from iris.providers.openai_embeddings import OpenAIEmbeddings
+from iris.rag import ingest as module
+from iris.rag.index import DocumentIndex, EmbeddingMismatch, IndexUnusable
+from iris.rag.ingest import chunk, ingest, main
+from iris.schemas.knowledge import ChunkPolicy, IngestReport
+from iris.rag.scripted import WordEmbeddings
+
+LONG = "\n\n".join(f"Paragrafo {i}. " + "Una frase qualunque del testo. " * 8 for i in range(12))
+
+
+@pytest.fixture
+def docs(tmp_path):
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    return folder
+
+
+@pytest.fixture
+def index(tmp_path):
+    return DocumentIndex(tmp_path / "index", "words")
+
+
+def write(folder, name, text, day=None):
+    path = folder / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(f"---\ntitle: X\ndate: {day}\n---\n\n{text}" if day else text, encoding="utf-8")
+    return str(path)
+
+
+def run(index, docs, *paths, embeddings=None, **more):
+    return ingest(list(paths), index=index, embeddings=embeddings or WordEmbeddings(), root=docs, **more)
+
+
+@pytest.mark.parametrize("strategy", ["recursive", "fixed"])
+@pytest.mark.parametrize("size,overlap", [(200, 0), (200, 50), (800, 100), (7, 6), (1, 0)])
+def test_segments_are_passages_of_the_text_and_lose_nothing(strategy, size, overlap):
+    marks = ["", " ", "", ". ", "", "\n", "", "\n\n"]
+    text = "".join(chr(0x4E00 + i) + marks[i % 8] for i in range(3000))  # no character twice: each place is certain
+    chunks = chunk(text, ChunkPolicy(size, overlap, strategy))
+    assert all(0 < len(c.content) <= size for c in chunks)
+    assert [c.position for c in chunks] == list(range(len(chunks)))
+    covered = 0
+    for c in chunks:
+        at = text.index(c.content, 0 if overlap else covered)
+        assert not text[covered:at].strip()
+        covered = at + len(c.content)
+    assert not text[covered:].strip()
+
+
+def test_a_cut_falls_between_paragraphs_when_it_can():
+    chunks = chunk(LONG, ChunkPolicy(600, 0))
+    assert all(c.content.startswith("Paragrafo") for c in chunks)
+
+
+def test_overlap_repeats_the_end_of_the_segment_before():
+    first, second, *_ = chunk("parola " * 100, ChunkPolicy(100, 30))
+    assert first.content[-20:] in second.content[:35] and second.content.startswith("parola")
+
+
+@pytest.mark.parametrize("text", ["", " \n\n ", "\u200b"])
+def test_no_text_no_segment(text):
+    assert chunk(text, ChunkPolicy()) == []
+
+
+@pytest.mark.parametrize("bad", [{"size": 0}, {"overlap": -1}, {"size": 10, "overlap": 10}, {"strategy": "x"}])
+def test_policy_not_valid(bad):
+    with pytest.raises(ValueError):
+        ChunkPolicy(**bad)
+
+
+def test_a_missing_path_is_an_error_and_the_other_counts(index, docs):
+    good, missing = write(docs, "a.md", "Ciao mondo"), str(docs / "no.md")
+    report = run(index, docs, good, missing)
+    assert (report.indexed_files, report.indexed_chunks) == (1, 1) == (len(index.documents()), len(index))
+    assert list(report.errors) == [missing]
+
+
+def test_no_paths():
+    assert ingest([]) == IngestReport(0, 0, {})
+
+
+def test_a_file_indexed_again_leaves_no_earlier_segment(index, docs):
+    run(index, docs, write(docs, "a.md", LONG))
+    assert len(index) > 3
+    assert run(index, docs, write(docs, "a.md", "Corto.")).indexed_chunks == 1
+    assert len(index) == 1
+
+
+def test_a_file_that_became_bad_leaves_no_segment(index, docs):
+    run(index, docs, write(docs, "a.md", "Ciao", "2025-01-01"))
+    assert run(index, docs, write(docs, "a.md", "Ciao", "ieri")).indexed_files == 0
+    assert len(index) == 0
+
+
+def test_dates(index, docs):
+    dated, plain = write(docs, "dated.md", "Uno", "2025-03-10"), write(docs, "plain.md", "Due")
+    wrong = [write(docs, f"w{i}.md", "Tre", day) for i, day in enumerate(["2025-02-30", "10/03/2025", "20250310", "2025-3-1"])]
+    report = run(index, docs, dated, plain, *wrong)
+    assert [(d.source_ref, d.date) for d in index.documents()] == [("dated.md", date(2025, 3, 10)), ("plain.md", None)]
+    assert report.indexed_files == 2 and sorted(report.errors) == wrong
+
+
+@pytest.mark.parametrize("text", ["---\ntitle: X\n---\nCorpo", "---\ndate: '2025-03-10'\n---\nCorpo", "---\nnon chiusa\nCorpo"])
+def test_headers(index, docs, text):
+    assert run(index, docs, write(docs, "a.md", text)).errors == {}
+
+
+@pytest.mark.parametrize("name,content", [("a.pdf", b"x"), ("a.md", b"\xff\xfe\x00"), ("a.md", b"  \n"), ("a.md", b"---\ntitle: x\n---\n")])
+def test_files_that_cannot_be_indexed(index, docs, name, content):
+    (docs / name).write_bytes(content)
+    report = run(index, docs, str(docs / name))
+    assert report.indexed_files == 0 and len(report.errors) == 1
+
+
+def test_documents_are_named_from_the_folder(index, docs):
+    run(index, docs, write(docs, "a.md", "Uno"), write(docs, "hr/a.md", "Due"))
+    assert [d.source_ref for d in index.documents()] == ["a.md", "hr/a.md"]
+    assert {c.id for c in index.nearest(WordEmbeddings().embed_query("Uno"), 5)} == {"a.md#0", "hr/a.md#0"}
+
+
+def test_an_unchanged_document_is_not_embedded_again(index, docs):
+    words = WordEmbeddings()
+    path = write(docs, "a.md", "Ciao")
+    assert run(index, docs, path, embeddings=words) == run(index, docs, path, embeddings=words)
+    assert len(words.asked) == 1
+
+
+def test_a_service_that_fails_leaves_the_document_as_it_was(index, docs):
+    path = write(docs, "a.md", "Ciao")
+    run(index, docs, path)
+    write(docs, "a.md", "Addio")
+    assert list(run(index, docs, path, embeddings=WordEmbeddings(fails=True)).errors) == [path]
+    assert index.nearest(WordEmbeddings().embed_query("Ciao"), 1)[0].content == "Ciao"
+
+
+def test_the_index_stays_and_belongs_to_its_model(tmp_path, docs, index):
+    DocumentIndex(tmp_path / "index", "words")
+    assert len(DocumentIndex(tmp_path / "index", "words")) == 0
+    run(index, docs, write(docs, "a.md", "Ciao"))
+    assert len(DocumentIndex(tmp_path / "index", "words")) == 1
+    with pytest.raises(EmbeddingMismatch, match="indexed with words, not with other"):
+        DocumentIndex(tmp_path / "index", "other")
+    assert len(DocumentIndex(tmp_path / "index", "other", anew=True)) == 0
+    assert len(DocumentIndex(tmp_path / "index", "words")) == 1  # nothing took its place
+
+
+def test_an_empty_index_takes_the_new_model(tmp_path):
+    DocumentIndex(tmp_path / "i", "a")
+    DocumentIndex(tmp_path / "i", "b")
+    (tmp_path / "file").write_text("x")
+    with pytest.raises(IndexUnusable):
+        DocumentIndex(tmp_path / "file", "a", anew=True)
+
+
+@pytest.fixture
+def command(monkeypatch, docs):
+    monkeypatch.setenv("IRIS_DOCS", str(docs))
+    words = WordEmbeddings()
+    monkeypatch.setattr(module, "embeddings_from_config", lambda settings: words)
+    return words
+
+
+def test_command_follows_the_folder(command, docs, capsys):
+    write(docs, "a.md", "Uno"), write(docs, "b.md", "Due"), write(docs, ".nascosto/c.md", "Tre")
+    assert main([]) == 0
+    out = capsys.readouterr().out
+    assert "sent to OpenAI" in out and "2 files indexed, 2 segments" in out
+    (docs / "a.md").unlink()
+    assert main([]) == 0
+    assert "removed: a.md" in capsys.readouterr().out
+    assert [d.source_ref for d in DocumentIndex(load_settings().index_path, "words").documents()] == ["b.md"]
+
+
+def test_command_tells_what_failed(command, docs, capsys):
+    assert main([write(docs, "a.md", "Uno"), str(docs / "no.md")]) == 1
+    seen = capsys.readouterr()
+    assert "1 files indexed" in seen.out and "no.md: No such file" in seen.err
+
+
+def test_command_with_another_model(command, docs, capsys):
+    path = write(docs, "a.md", "Uno")
+    assert main([]) == 0
+    command.name = "other"
+    assert main([path]) == 1 and "index them again" in capsys.readouterr().err
+    assert main([]) == 0
+
+
+@pytest.mark.parametrize("value", ["2", "-1.5", "molto", "nan", "0,3"])
+def test_threshold_not_valid(monkeypatch, value, capsys):
+    monkeypatch.setenv("IRIS_RETRIEVAL_MIN_SCORE", value)
+    with pytest.raises(ConfigError, match="IRIS_RETRIEVAL_MIN_SCORE"):
+        load_settings()
+    assert main([]) == 1
+
+
+def test_settings(monkeypatch):
+    settings = load_settings()
+    assert settings.embedding_model == "text-embedding-3-small" and settings.retrieval_min_score == 0.3
+    monkeypatch.setenv("IRIS_EMBEDDING_MODEL", "m"), monkeypatch.setenv("IRIS_RETRIEVAL_MIN_SCORE", "-0.2")
+    monkeypatch.setenv("IRIS_PROVIDER", "anthropic"), monkeypatch.setenv("OPENAI_API_KEY", "k")
+    settings = load_settings()
+    assert (settings.embedding_model, settings.retrieval_min_score, settings.embedding_key) == ("m", -0.2, "k")
+
+
+def test_embeddings_need_a_key(docs, monkeypatch, capsys):
+    monkeypatch.setenv("IRIS_DOCS", str(docs))
+    assert main([]) == 1 and "OPENAI_API_KEY is not set" in capsys.readouterr().err
+
+
+def test_openai_embeddings_in_batches_and_in_order():
+    from types import SimpleNamespace as N
+
+    class Client:
+        asked = []
+
+        @property
+        def embeddings(self):
+            return self
+
+        def create(self, **request):
+            self.asked.append(request)
+            return N(data=[N(index=i, embedding=[float(t)]) for i, t in reversed(list(enumerate(request["input"])))])
+
+    real = OpenAIEmbeddings(load_settings(), client=Client())
+    assert real.embed_documents([str(i) for i in range(230)]) == [[float(i)] for i in range(230)]
+    assert [len(r["input"]) for r in Client.asked] == [100, 100, 30] and Client.asked[0]["model"] == real.name
+    assert real.embed_query("7") == [7.0]

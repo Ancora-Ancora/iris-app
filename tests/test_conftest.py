@@ -25,7 +25,7 @@ def test_environment_variables_are_absent_in_a_normal_test():
         "IRIS_MAX_TURNS", "IRIS_MAX_SECONDS", "IRIS_MAX_TOKENS",
         "IRIS_CONTEXT_MAX_TOKENS", "IRIS_MAX_TOOL_RESULT_TOKENS",
         "IRIS_COMPACT_THRESHOLD", "IRIS_KEEP_RECENT", "IRIS_USER", "IRIS_BUDGET_MAX_TOKENS",
-        "IRIS_BUDGET_MAX_COST", "IRIS_PRICES",
+        "IRIS_BUDGET_MAX_COST", "IRIS_PRICES", "IRIS_EMBEDDING_MODEL", "IRIS_RETRIEVAL_MIN_SCORE",
     }
     for name in ENVIRONMENT_VARIABLES:
         assert name not in os.environ
