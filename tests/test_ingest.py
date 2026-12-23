@@ -166,6 +166,34 @@ def test_a_date_among_prose_is_text(index, docs, text):
     assert index.documents()[0].date is None
 
 
+BEFORE = ["\n", "\n \n\t\n", " ", "\u200b", "\ufeff\n"]
+
+
+@pytest.mark.parametrize("before", BEFORE)
+def test_a_header_after_nothing_that_is_seen(index, docs, before):
+    path = docs / "orari.md"
+    path.write_text(f"{before}---\ndate: 2025-03-10\n---\nCorpo", encoding="utf-8")
+    assert run(index, docs, str(path)).errors == {}
+    [found] = index.nearest(WordEmbeddings().embed_query("Corpo"), 5)
+    assert (found.date, found.content) == (date(2025, 3, 10), "Corpo")
+
+
+@pytest.mark.parametrize("text", [*(f"{b}---\ndate: boh\n---\nCorpo" for b in BEFORE), " ---\n date: 2025-03-10\n ---\nCorpo"])
+def test_a_wrong_date_after_nothing_that_is_seen_is_an_error(index, docs, text):
+    path = docs / "orari.md"
+    path.write_text(text, encoding="utf-8")
+    assert list(run(index, docs, str(path)).errors) == [str(path)] and len(index) == 0
+
+
+@pytest.mark.parametrize("text", ["\n---\nUna frase.\n---\nCorpo", "\n\nCorpo", "Prima\n---\ndate: x\n---\nCorpo"])
+def test_text_after_an_empty_line_is_kept(index, docs, text):
+    path = docs / "orari.md"
+    path.write_text(text, encoding="utf-8")
+    assert run(index, docs, str(path)).errors == {}
+    [found] = index.nearest(WordEmbeddings().embed_query("Corpo"), 5)
+    assert (found.date, found.content) == (None, text.strip())
+
+
 @pytest.mark.parametrize("text", ["Orario:9-12", "Vedi https://x.it", "update:2025-03-10"])
 def test_other_words_with_a_colon_between_two_rules_are_text(index, docs, text):
     path = docs / "orari.md"

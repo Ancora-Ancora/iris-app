@@ -95,13 +95,15 @@ def _header(text: str) -> tuple[date | None, str]:
     """The date the document declares, and its text without the header.
 
     Only lines `name: value` with a title or a date are a header: any other text between two rules
-    is kept. A date that cannot be read is an error, never ignored; one under another name is not of
-    the document.
+    is kept. Before it there may be only what is not seen. A date that cannot be read is an error,
+    never ignored; one under another name is not of the document.
     """
-    first, *lines = text.split("\n")
-    if first.rstrip() != "---":
+    lines = text.split("\n")
+    start = next((i for i, line in enumerate(lines) if not is_blank(line)), 0)
+    first, lines = lines[start], lines[start + 1 :]
+    if visible_only(first).strip() != "---":
         return None, text
-    end = next((i for i, line in enumerate(lines) if line.rstrip() == "---"), None)
+    end = next((i for i, line in enumerate(lines) if line.rstrip() in ("---", first.rstrip())), None)
     values: dict[str, str] = {}
     whole, prose = True, False
     parent = misplaced = False
