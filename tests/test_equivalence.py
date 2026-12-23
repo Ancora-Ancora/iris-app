@@ -30,4 +30,5 @@ def outcomes() -> dict:
 
 
 def test_same_outcomes_as_the_hand_written_cycle(capsys):
-    assert outcomes() == json.loads(RECORDED.read_text(encoding="utf-8"))
+    recorded, now = json.loads(RECORDED.read_text(encoding="utf-8")), outcomes()
+    assert {name: now.get(name) for name in recorded} == recorded  # later cases never ran on that cycle

@@ -39,9 +39,9 @@ def folder(tmp_path, **change):
 def test_the_suite_without_a_key(capsys):
     assert verification.main([]) == 0
     out = capsys.readouterr().out
-    assert "6 of 6 cases passed" in out and out.count("\npassed") + out.startswith("passed") == 6 and "tokens" in out
+    assert "7 of 7 cases passed" in out and out.count("\npassed") + out.startswith("passed") == 7 and "tokens" in out
     [report] = written()
-    assert (report.model, report.complete, report.passed, report.total) == ("simulated", True, 6, 6)
+    assert (report.model, report.complete, report.passed, report.total) == ("simulated", True, 7, 7)
     assert report.other_tokens == 45 and "python" in report.versions  # an earlier Conversation, and the judge
     assert open_kept(load_settings(env_file=None)).runs.latest() == []
 
@@ -136,7 +136,7 @@ def test_the_output_is_closed(monkeypatch):
 
     monkeypatch.setattr("sys.stdout", Closed())
     assert verification.main([]) == 0
-    assert written()[0].passed == 6
+    assert written()[0].passed == 7
 
 
 def test_the_last_to_end_is_the_first(monkeypatch, capsys):

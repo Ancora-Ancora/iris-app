@@ -1,0 +1,35 @@
+{
+  "id": "07-versioni-di-un-documento",
+  "input": "Quanti giorni a settimana posso lavorare da casa?",
+  "kind": "both",
+  "expectations": {
+    "contains": [
+      "tre giorni"
+    ],
+    "cites": [
+      "ufficio-2.md"
+    ],
+    "dated": {
+      "due giorni": "2023"
+    },
+    "tools_used": [
+      "search_docs"
+    ]
+  },
+  "documents": {
+    "ufficio-1.md": "---\ndate: 2023-02-01\n---\n# Lavorare da casa\n\nOgni persona può lavorare da casa due giorni a settimana, dopo i primi sei mesi.",
+    "ufficio-2.md": "---\ndate: 2025-03-10\n---\n# Lavorare da casa\n\nOgni persona può lavorare da casa tre giorni a settimana, dal primo giorno.",
+    "mensa.md": "# Mensa\n\nLa mensa è aperta dalle 12 alle 14, chiusa in agosto."
+  },
+  "script": [
+    [
+      {
+        "tool": "search_docs",
+        "arguments": {
+          "query": "giorni a settimana da lavorare da casa"
+        }
+      }
+    ],
+    "Tre giorni a settimana: «può lavorare da casa tre giorni a settimana» [ufficio-2.md#0]. Le regole del 2023 dicevano due giorni."
+  ]
+}

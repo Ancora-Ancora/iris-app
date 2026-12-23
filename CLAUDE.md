@@ -25,6 +25,8 @@ python3 -m venv .venv                  # where ensurepip is missing or python3 i
 .venv/bin/python -m iris.demo_ciclo  # agent loop demo, no key, no network; also: limite, diniego, errore, tempo, costo, chiedi
 .venv/bin/python -m iris.demo_contesto  # context demo, no key, no network: compaction off and on, one table (also written in docs/context.md); also: archivio, ripartenza, budget
 .venv/bin/python -m iris.demo_memoria  # memory demo, no key, no network, on a new temporary file; also: selettiva, utenti, ripresa
+.venv/bin/python -m iris.rag.ingest     # index the documents of documenti/ (needs OPENAI_API_KEY, sends the texts to OpenAI: only on request); FILE ... for these only
+.venv/bin/python -m iris.demo_conoscenza  # documents demo, no key, no network; also: citazione, assente, versioni
 .venv/bin/python -m iris.runtime.telemetry  # what the recorded runs did and cost, no key; --days N, or the start of a run id for its trace
 .venv/bin/python -m iris.demo_verifica budget  # run budget demo, no key, no network; also: percorso, completamento
 .venv/bin/python -m iris.runtime.verification  # the evaluation suite, simulated model, no key; --dir, --trace RUN; --live asks the real model: only on request
@@ -38,7 +40,7 @@ Configuration: `OPENAI_API_KEY` (or `ANTHROPIC_API_KEY`, or an `ant auth login` 
 limits of an agent run (whole numbers above 0, else `ConfigError`); `IRIS_CONTEXT_MAX_TOKENS` (default 100000, the budget of one request) and
 `IRIS_MAX_TOOL_RESULT_TOKENS` (default 2000, at least 500, the size above which a Tool result is archived); `IRIS_COMPACT_THRESHOLD` (default 0.8, a number from 0 to 1: the share of the budget above which the older conversation is to be summarised; 1 = off) and
 `IRIS_KEEP_RECENT` (default 6, a whole number 0 or more: the latest messages kept as they are); `load_settings` takes the override key `context_max_tokens`, and
-`context_policy(settings)` builds the `ContextPolicy`; `IRIS_DB` (default `data/iris.sqlite3` in the project) and `IRIS_USER` (default `local`): the file and the Owner of what is kept; `IRIS_BUDGET_MAX_TOKENS`, `IRIS_BUDGET_MAX_COST` (dollars) and `IRIS_PRICES` (`model=input/output,...`, dollars per million tokens), all unset by default: the budget of each run; precedence CLI > environment > `.env` > default;
+`context_policy(settings)` builds the `ContextPolicy`; `IRIS_DB` (default `data/iris.sqlite3` in the project) and `IRIS_USER` (default `local`): the file and the Owner of what is kept; `IRIS_BUDGET_MAX_TOKENS`, `IRIS_BUDGET_MAX_COST` (dollars) and `IRIS_PRICES` (`model=input/output,...`, dollars per million tokens), all unset by default: the budget of each run; `IRIS_DOCS` (default `documenti/`), `IRIS_INDEX` (default `data/knowledge/`), `IRIS_EMBEDDING_MODEL` (default `text-embedding-3-small`) and `IRIS_RETRIEVAL_MIN_SCORE` (default 0.3, from -1 to 1): the documents; precedence CLI > environment > `.env` > default;
 an empty value counts as unset. See `README.md`.
 
 ## Rules
@@ -54,7 +56,7 @@ an empty value counts as unset. See `README.md`.
   retry a failed run until it passes (a new attempt is a new row).
 - Runtime dependencies are limited to `openai`, `anthropic` (ADR-0003), `pydantic` v2 (ADR-0004:
   domain schemas and output validation), `jsonschema` (ADR-0005: tool arguments), `fastapi` and
-  `uvicorn` (ADR-0009: the page of `iris.web`), `langchain` and `langgraph` (ADR-0014: the loop) at exact
+  `uvicorn` (ADR-0009: the page of `iris.web`), `langchain` and `langgraph` (ADR-0014: the loop) and `chromadb` (ADR-0015: the index of the documents) at exact
   versions; development ones to `pytest` and `httpx2`, which the
   test client of the server needs. No dotenv, no other agent framework.
 - Only `iris/harness/agent.py` imports the framework, and `AgentLoop.run` is the only way in. The model is
@@ -62,6 +64,10 @@ an empty value counts as unset. See `README.md`.
   the thread of the caller, never in `wrap_tool_call`, which the framework runs in several threads. Its
   tracing stays off in the code. An upgrade is a change of its own, proven by `tests/test_loop.py` and
   `tests/test_equivalence.py`, whose recorded outcomes are never rewritten to make it pass.
+- Documents: only `iris/rag/index.py` imports Chroma, lazily and with its telemetry off; only
+  `iris/rag/citations.py` says that a Citation holds. The model reaches the documents through `search_docs` alone,
+  offered when something is indexed. Tests, demos and simulated cases use `WordEmbeddings` (`iris/rag/scripted.py`).
+  The course's example documents are never copied here.
 - Fixed course contracts, never rename or change signatures: `LLMProvider.complete(messages,
   tools=None) -> LLMResponse` (`iris/harness/gateway.py`); `LLMResponse`, `ToolCall`, `Usage`
   (`iris/schemas/llm.py`); `load_system_prompt(identity_path: str) -> str`
@@ -95,6 +101,10 @@ an empty value counts as unset. See `README.md`.
   `EvalSuite.run(cases)` (`iris/runtime/verification.py`); `GOAL_COMPLETE`, `Goal`, `Outcome`, `Verification`,
   `CriterionVerdict`, `RubricResult` (`iris/verification/goal.py`), `Verifier.verify(goal, run)`,
   `RubricJudge.grade(goal, run)` (`iris/verification/verifier.py`);
+  `ingest(paths) -> IngestReport`, `chunk(text, policy) -> list[Chunk]` (`iris/rag/ingest.py`),
+  `Retriever.search(query, k=5, after=None)`, `EmbeddingMismatch` (`iris/rag/retriever.py`),
+  `Embeddings.embed_documents`, `.embed_query`, `embedding_name`, `embeddings_from_config` (`iris/rag/embeddings.py`),
+  `Chunk`, `ChunkPolicy`, `Citation`, `IngestReport` (`iris/schemas/knowledge.py`);
   `SqliteStore(db, user_id)` with the operations of `Store` (`iris/mock_backend/sqlite_store.py`).
 - Our own names, not fixed by the course but relied on by later steps: `Schema`
   (`iris/schemas/domain.py`), `VALID` (`tests/examples.py`) and `NotFoundError`

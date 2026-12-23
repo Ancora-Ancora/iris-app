@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -24,15 +26,21 @@ from iris.harness.scripted import ScriptedProvider, answer, calls
 from iris.harness.turn_controller import TurnController
 from iris.kept import kept_in
 from iris.mock_backend.store import Store
+from iris.rag.embeddings import embedding_name, embeddings_from_config
+from iris.rag.index import DocumentIndex
+from iris.rag.ingest import ingest
+from iris.rag.retriever import Retriever
+from iris.rag.scripted import WordEmbeddings
 from iris.schemas.domain import Schema
 from iris.schemas.eval import EvalCase, Kind
 from iris.schemas.llm import LLMResponse
 from iris.schemas.run import AgentRun, StopReason
-from iris.tools import build_registry
+from iris.tools import build_registry, search_docs
 from iris.verification.goal import with_marker
 from iris.verification.verifier import RubricJudge
 
 CASES = PROJECT_ROOT / "evals"
+_SIMULATED_SCORE = 0.1  # the threshold for vectors made by words
 _TOOLS = ("tools_used", "tools_not_used", "tools_order")  # expectations that name Tools
 
 
@@ -66,6 +74,7 @@ class _Content(Schema):
     expectations: dict[str, Any]
     kind: Kind
     script: _Script
+    documents: dict[str, str] = {}  # name -> text, with its header: what `search_docs` finds
     before: list[_Earlier] = []
     approve: bool = False
     verdicts: list[_Verdict] = []
@@ -97,6 +106,8 @@ def read_cases(folder: Path) -> list[CaseFile]:
             unknown = {t for name in _TOOLS for t in case.expectations.get(name, [])} - tools
             if unknown:
                 raise ValueError(f"no such tool: {', '.join(sorted(unknown))}")
+            if any(Path(name).name != name for name in content.documents):
+                raise ValueError("a document needs a plain file name")
             if case.id in found:
                 raise ValueError(f"the id {case.id!r} is that of another case")
         except (OSError, ValueError) as error:
@@ -124,7 +135,8 @@ def _simulated_judge(content: _Content) -> LLMProvider:
 
 def _known_tools() -> set[str]:
     db = Database()
-    return {spec.name for spec in build_registry(Store(), ContextArchive(), MemoryStore(db)).specs()}
+    known = build_registry(Store(), ContextArchive(), MemoryStore(db)).specs()
+    return {spec.name for spec in (*known, search_docs.SPEC)}
 
 
 class CaseRunner:
@@ -144,11 +156,34 @@ class CaseRunner:
         content = self._files[case.id]
         with tempfile.TemporaryDirectory(prefix="iris-eval-") as folder:
             path = Path(folder) / "iris.sqlite3"
-            for earlier in content.before:
-                run = self._converse(path, earlier.input, earlier.script, content.approve)
-                if run.stop_reason is not StopReason.COMPLETED:
-                    raise CaseError(f"the earlier conversation ended as {run.stop_reason}: {run.stop_detail}")
-            return self._converse(path, content.input, content.script, content.approve)
+            with self._indexed(content.documents, Path(folder)) as retriever:
+                return self._after_earlier(path, content, retriever)
+
+    def _after_earlier(self, path: Path, content: _Content, retriever: Retriever | None) -> AgentRun:
+        for earlier in content.before:
+            run = self._converse(path, earlier.input, earlier.script, content.approve, retriever)
+            if run.stop_reason is not StopReason.COMPLETED:
+                raise CaseError(f"the earlier conversation ended as {run.stop_reason}: {run.stop_detail}")
+        return self._converse(path, content.input, content.script, content.approve, retriever)
+
+    @contextmanager
+    def _indexed(self, documents: dict[str, str], folder: Path) -> Iterator[Retriever | None]:
+        """The documents of a case in an index of its own; None without any."""
+        if not documents:
+            yield None
+            return
+        for name, text in documents.items():
+            (folder / name).write_text(text, encoding="utf-8")
+        live = self._provider is not None
+        embeddings = embeddings_from_config(self._settings) if live else WordEmbeddings()
+        index = DocumentIndex(folder / "knowledge", embedding_name(embeddings))
+        try:
+            paths = [str(folder / name) for name in documents]
+            if errors := ingest(paths, index=index, embeddings=embeddings, root=folder).errors:
+                raise CaseError(f"a document cannot be indexed: {next(iter(errors.values()))}")
+            yield Retriever(index, embeddings, self._settings.retrieval_min_score if live else _SIMULATED_SCORE)
+        finally:
+            index.close()
 
     def judge(self, case: EvalCase) -> RubricJudge:
         """The one for the case just run: it spends the budget of that Run."""
@@ -159,7 +194,7 @@ class CaseRunner:
         """Every token asked so far: Runs, earlier Conversations, summaries of the Context, judges."""
         return sum(budget.snapshot().tokens_used for budget in self._budgets)
 
-    def _converse(self, path: Path, request: str, script: _Script, approve: bool) -> AgentRun:
+    def _converse(self, path: Path, request: str, script: _Script, approve: bool, retriever: Retriever | None) -> AgentRun:
         """One request in a program that starts now: only the file comes from the others."""
         settings = self._settings
         provider = self._provider or simulated(script)
@@ -171,7 +206,7 @@ class CaseRunner:
             meter.budget = budget = RunBudget() if self._provider is None else new_budget(settings)
             self._budgets.append(budget)
             archive = ContextArchive(settings.max_tool_result_tokens)
-            registry = build_registry(kept.store, archive, kept.memory)
+            registry = build_registry(kept.store, archive, kept.memory, retriever)
             context = ContextManager(
                 self._identity,
                 context_policy(settings),

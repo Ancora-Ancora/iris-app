@@ -64,9 +64,9 @@ On our development host Python 3.14.4 crashes at random (segmentation fault in t
 collector, with or without IRIS code); the same suite on 3.13 does not.
 
 As an alternative to the editable install, `pip install -r requirements.txt` installs the
-dependencies (`openai`, `anthropic`, `pydantic`, `jsonschema`, `fastapi`, `uvicorn`, `langchain`, `langgraph`, `pytest`, `httpx2`).
+dependencies (`openai`, `anthropic`, `pydantic`, `jsonschema`, `fastapi`, `uvicorn`, `langchain`, `langgraph`, `chromadb`, `pytest`, `httpx2`).
 
-Runtime dependencies: `openai`, `anthropic`, `pydantic`, `jsonschema`, `fastapi`, `uvicorn`, `langchain` and `langgraph` (exact versions, like their `langchain-core`, `langgraph-checkpoint` and `langsmith`). Dev
+Runtime dependencies: `openai`, `anthropic`, `pydantic`, `jsonschema`, `fastapi`, `uvicorn`, `langchain`, `langgraph` and `chromadb` (exact versions, like the first two's `langchain-core`, `langgraph-checkpoint` and `langsmith`). Dev
 dependencies: `pytest`, `httpx2`. Nothing else.
 
 ## Configuration
@@ -92,6 +92,10 @@ cp .env.example .env     # then edit .env; it is git-ignored, never commit it
 | `IRIS_BUDGET_MAX_TOKENS` | none | token limit of one agent run, summaries of the context included; a whole number above 0 |
 | `IRIS_BUDGET_MAX_COST` | none | spending limit of one agent run, in dollars; a number above 0 |
 | `IRIS_PRICES` | none | price of the models, `model=input/output` separated by commas, in dollars per million tokens |
+| `IRIS_DOCS` | `documenti/` in the project | the folder of the documents IRIS may search; git-ignored |
+| `IRIS_INDEX` | `data/knowledge/` in the project | where their index is kept; it can always be made again |
+| `IRIS_EMBEDDING_MODEL` | `text-embedding-3-small` | the OpenAI model that turns texts into vectors; after changing it index the documents again |
+| `IRIS_RETRIEVAL_MIN_SCORE` | `0.3` | from -1 to 1: passages less similar than this to the question are not given to the model; right for the default model, to be tuned for another |
 | `IRIS_DB` | `data/iris.sqlite3` in the project, whatever the current directory | the file of the memory, the notes and the reminders; made when missing, readable by you only, git-ignored; an explicit relative path is resolved against the current directory |
 | `IRIS_USER` | `local` | whose memory it is: each Owner sees only their own |
 
@@ -246,6 +250,32 @@ printf 'Cerca notizie su Python\nRiassumile\n' | .venv/bin/python -m iris.chat
 - A character that the encoding of standard output cannot hold is printed as `?`. When standard
   output is closed (e.g. `| head -1`) the chat ends as at the end of the input.
 
+Documents (`07-framework-rag-b`): IRIS searches your `.md` and `.txt` files and cites them.
+
+```bash
+mkdir -p documenti                               # put the files here, in subfolders too
+.venv/bin/python -m iris.rag.ingest              # index the whole folder; again after any change
+.venv/bin/python -m iris.rag.ingest documenti/a.md   # these files only
+.venv/bin/python -m iris.agent_hello "Quanti giorni posso lavorare da casa?"
+.venv/bin/python -m iris.demo_conoscenza         # no key, no network; also: citazione, assente, versioni
+```
+
+- **The texts are sent to OpenAI** to be indexed, and so is each question that searches them, also when the
+  model is Claude: put in the folder only what may be sent. It needs `OPENAI_API_KEY` and costs a little, outside
+  `IRIS_BUDGET_MAX_COST`. A file that did not change is not sent again.
+- A file may begin with a header that holds its date: `---`, `date: 2025-03-10`, `---`. An invalid date is an
+  error of that file. Without one the date is unknown: that of the file on disk is never used.
+- The whole-folder command also drops the documents that are no longer there. A file with an error is not indexed.
+- An answer cites as `«words» [name.md#3]`. The program looks for those words in that passage, among those the
+  conversation found, and prints `[source: ...]` or `[citation not verified: ...]` on standard error; the page
+  shows them under the answer. A citation that holds proves the words, not the sentence built on them.
+- Of two versions with different values IRIS is told to use the latest date. Nothing above the threshold means it is
+  told to say that the documents do not say; a passage above it may still not hold the answer.
+- `document_recall` and `document_reciprocal_rank` (`iris/rag/retriever.py`) measure whether the right *document* was
+  found, not whether the passage holds the answer.
+- A program already open sees changed documents at once; for the first index ever made open a new conversation in
+  the page, or start the command again.
+
 Memory (`05-memory-a`): `iris.chat`, `iris.web` and `iris.agent_hello` keep, in the file `IRIS_DB`,
 the notes, reminders and messages of the simulated actions and what IRIS remembers of you. The
 other commands keep nothing.
@@ -326,8 +356,8 @@ Is it done, and is it right (`06-verification-b`):
   marker is never shown in an answer, only in the trace of a run, and everyday requests do not ask for it.
 - A case is a file of `evals/`: `id`, `input`, `kind` (`result`, `path` or `both`), `expectations`, `script`
   (the answers of the simulated model, not read with `--live`), and if needed `before` (earlier conversations),
-  `approve` and `verdicts` (of the simulated judge). Expectations on the result: `contains`, `not_contains`,
-  `stop_reason`, `outcome`, `judge`; on the path: `tools_used` (with success), `tools_not_used`, `tools_order`,
+  `approve`, `verdicts` (of the simulated judge) and `documents` (name and text, indexed for the case alone). Expectations on the result: `contains`, `not_contains`,
+  `stop_reason`, `outcome`, `judge`, `cites` (documents with a citation that holds), `dated` (a text allowed only with its date); on the path: `tools_used` (with success), `tools_not_used`, `tools_order`,
   `results_contain`, `max_turns`. Any other is an error. Each case runs on a new temporary file.
 - With the simulated model the suite proves the program, not the model: only `--live` does that. A case that
   fails is not to be repeated until it passes: decide whether the case or IRIS is wrong.
@@ -579,3 +609,6 @@ yet run.
 | 07-framework-rag R1–R3 / AC1, AC2, AC17, AC18 | the loop runs on LangChain's `create_agent` with the outcomes it had before; calls take effect in the order proposed; nothing is asked once the budget is used up; nothing is sent to a tracing service | `iris/harness/agent.py`, `iris/harness/loop.py` | `tests/test_loop.py` (unchanged, but for the two that read the source), `tests/test_agent.py`, `tests/test_equivalence.py` |
 | 05-memory-a, page | view `Memoria`, what was kept before the conversation | `iris/web/view.py`, `iris/web/static/` | `tests/test_web_memory.py` |
 | 05-memory R10 / AC11 | notes, reminders, contacts and messages survive the program | `iris/mock_backend/sqlite_store.py`, `iris/kept.py` | `tests/test_store.py`, `tests/test_sqlite_store.py` |
+| 07-framework-rag R4, R5, R8, R11, R12 / AC4, AC7–AC10, AC14, AC15, AC19 | documents segmented and indexed with their date; search by meaning above a threshold, since a date | `iris/rag/`, `iris/schemas/knowledge.py`, `iris/providers/openai_embeddings.py` | `tests/test_ingest.py`, `tests/test_retriever.py` |
+| 07-framework-rag R6, R7, R13 / AC3, AC5, AC6, AC16 | `search_docs`, citations checked by the program, the version in force | `iris/tools/search_docs.py`, `iris/rag/citations.py`, `evals/07-versioni-di-un-documento.json` | `tests/test_search_docs.py`, `tests/test_evaluation.py` |
+| 07-framework-rag-b, page | view `Conoscenza`, sources under an answer | `iris/web/view.py`, `iris/web/static/` | `tests/test_web_knowledge.py` |
