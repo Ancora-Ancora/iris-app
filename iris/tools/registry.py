@@ -1,7 +1,6 @@
 """The only place that checks and runs tools: arguments are ours to verify, outcomes uniform."""
 
 import json
-import re
 from collections.abc import Callable
 from typing import Any
 
@@ -12,7 +11,7 @@ from pydantic_core import from_json
 
 from iris.harness.problems import describe, duplicate_keys, validation_problems
 from iris.schemas.llm import ToolCall
-from iris.schemas.text import invisible, is_blank, text_problem
+from iris.schemas.text import invisible, is_blank, text_problem, writable
 from iris.schemas.tools import RiskLevel, ToolError, ToolResult, ToolSpec
 
 _TYPE_NAMES = {
@@ -111,7 +110,6 @@ def _arguments_problems(raw: str, validator: Draft202012Validator) -> list[str]:
     return problems + list(dict.fromkeys(schema)) + _text_problems(decoded, [])
 
 
-_SURROGATES = re.compile("[\ud800-\udfff]")
 
 
 def _failure(exc: BaseException) -> str:
@@ -222,4 +220,4 @@ class ToolRegistry:
             return self._error(call, _failure(exc))
         if not isinstance(output, str):
             return self._error(call, f"tool {call.name} returned {type(output).__name__}, not text")
-        return ToolResult(call.id, _SURROGATES.sub("\ufffd", output), None)
+        return ToolResult(call.id, writable(output), None)

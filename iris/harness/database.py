@@ -20,6 +20,12 @@ _TABLES = (
     "known_people TEXT NOT NULL, stable_facts TEXT NOT NULL, updated_at TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS store_items (user_id TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, "
     "position INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (user_id, kind, id))",
+    "CREATE TABLE IF NOT EXISTS sessions (user_id TEXT NOT NULL, session_id TEXT NOT NULL, "
+    "messages TEXT NOT NULL, updated_at TEXT NOT NULL, title TEXT NOT NULL, record TEXT, "
+    "PRIMARY KEY (user_id, session_id))",
+    "CREATE TABLE IF NOT EXISTS archive (user_id TEXT NOT NULL, session_id TEXT NOT NULL, "
+    "position INTEGER NOT NULL, ref TEXT NOT NULL, content TEXT NOT NULL, tokens INTEGER NOT NULL, "
+    "split INTEGER NOT NULL, PRIMARY KEY (user_id, session_id, ref))",
 )
 
 
@@ -93,7 +99,7 @@ class Database:
         """Turn a value that is not one IRIS wrote into an error of the file."""
         try:
             yield
-        except (ValueError, TypeError, AttributeError):
+        except (ValueError, TypeError, AttributeError, KeyError):
             raise DatabaseError(f"cannot use {self._name}: a row cannot be read") from None
 
     def close(self) -> None:

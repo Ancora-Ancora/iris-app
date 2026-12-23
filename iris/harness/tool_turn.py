@@ -21,6 +21,7 @@ from iris.tools.registry import ToolRegistry
 MAX_CALLS = 8
 DENIED = "DENIED"
 _DENIED_TEXT = "DENIED: the person did not approve; the action was NOT performed"
+_ERROR = "ERROR: "
 _INCOMPLETE = ("length", "content_filter", "other")
 _log = logging.getLogger(__name__)
 
@@ -44,7 +45,7 @@ class Outcome:
         elif result.error == DENIED:
             content = _DENIED_TEXT
         else:
-            content = f"ERROR: {result.error}"
+            content = f"{_ERROR}{result.error}"
         return {"role": "tool", "tool_call_id": self.call.id, "content": content}
 
     @property

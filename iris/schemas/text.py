@@ -1,7 +1,9 @@
 """The visible-text rule: which characters a domain text may not hold, and what counts as blank."""
 
+import re
 import unicodedata
 
+_SURROGATES = re.compile("[\ud800-\udfff]")
 _KEPT_CONTROLS = {"\n", "\t"}
 _KEPT_FORMATS = {"\u200c", "\u200d"}  # joiners: needed by emoji sequences and Persian
 _BLANK_EXTRA = {"\u115f", "\u1160", "\u2800", "\u3164", "\uffa0"}
@@ -31,6 +33,11 @@ def invisible(text: str) -> str | None:
 def visible_only(text: str) -> str:
     """The text with every refused character replaced by a space; line feed and tab stay."""
     return "".join(" " if _refused(char) else char for char in text)
+
+
+def writable(text: str) -> str:
+    """The text with every lone surrogate, which no file can hold, replaced by U+FFFD."""
+    return _SURROGATES.sub("\ufffd", text)
 
 
 def is_blank(text: str) -> bool:

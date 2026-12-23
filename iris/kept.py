@@ -1,16 +1,22 @@
-"""What the commands keep for the Owner across programs: the store and the memory, in one file."""
+"""What the commands keep for the Owner across programs: the store, the memory, the saved Conversations."""
 
 from __future__ import annotations
 
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from iris.config import Settings
 from iris.effects import print_effects
+from iris.exchange import Exchange, exchanges_as_text, title_of
+from iris.harness.context_archive import ContextArchive
+from iris.harness.context_manager import ContextManager
 from iris.harness.database import Database, DatabaseError
 from iris.harness.memory import MemoryStore
 from iris.harness.problems import one_line
+from iris.harness.state_manager import Checkpoint, StateManager
 from iris.mock_backend.sqlite_store import SqliteStore
+from iris.schemas.memory import SessionState
 
 _LATEST = 10
 
@@ -19,6 +25,7 @@ _LATEST = 10
 class Kept:
     store: SqliteStore
     memory: MemoryStore
+    states: StateManager
 
     def snapshot(self) -> dict:
         """Everything kept, for `print_effects`."""
@@ -29,7 +36,23 @@ class Kept:
 def open_kept(settings: Settings) -> Kept:
     """The file and the Owner the settings name; `DatabaseError` when it cannot be used."""
     db = Database(settings.db_path)
-    return Kept(SqliteStore(db, settings.user), MemoryStore(db, settings.user))
+    return Kept(SqliteStore(db, settings.user), MemoryStore(db, settings.user), StateManager(db, settings.user))
+
+
+def checkpoint(
+    session_id: str,
+    context: ContextManager,
+    archive: ContextArchive,
+    title: str | None,
+    exchanges: Sequence[Exchange],
+) -> Checkpoint:
+    """The Conversation as it is now, to be saved; without a title it takes that of its first request."""
+    return Checkpoint(
+        SessionState(session_id, context.conversation()),
+        archive,
+        title or title_of(exchanges),
+        exchanges_as_text(exchanges),
+    )
 
 
 def print_kept_effects(kept: Kept, before: dict) -> None:

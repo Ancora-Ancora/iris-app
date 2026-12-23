@@ -9,17 +9,16 @@ from __future__ import annotations
 import itertools
 import json
 import logging
-import re
 import threading
 import traceback
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import timedelta
-from enum import StrEnum
 from typing import Any
 
 from iris.config import ConfigError
+from iris.exchange import Answer, Asked, Exchange, Failure, Fault, Limits, read_exchanges
 from iris.gates.approval import ApprovalGate
 from iris.harness.context_archive import ContextArchive
 from iris.harness.context_manager import ContextManager
@@ -27,9 +26,10 @@ from iris.harness.database import DatabaseError
 from iris.harness.gateway import LLMProvider
 from iris.harness.loop import AgentLoop
 from iris.harness.problems import one_line
+from iris.harness.state_manager import Changed, Checkpoint, Saved
 from iris.harness.tool_turn import DENIED, Outcome
 from iris.harness.turn_controller import Stop, TurnController
-from iris.kept import Kept
+from iris.kept import Kept, checkpoint
 from iris.mock_backend.sqlite_store import SqliteStore
 from iris.mock_backend.store import Store
 from iris.schemas.context import ContextMeasures, ContextPolicy
@@ -37,13 +37,13 @@ from iris.schemas.domain import Message, Note, Reminder
 from iris.schemas.llm import LLMResponse, ToolCall
 from iris.schemas.memory import MemoryEntry, UserProfile
 from iris.schemas.run import AgentRun, Turn
-from iris.schemas.text import is_blank
+from iris.schemas.text import is_blank, writable
 from iris.schemas.tools import RiskLevel, ToolResult, ToolSpec
 from iris.tools import build_registry, send_message
 from iris.tools.registry import ToolRegistry
 
-_SURROGATES = re.compile("[\ud800-\udfff]")
 _LATEST = 50  # Memories shown
+_WRITERS = ("save_note", "set_reminder", "send_message")  # of what `Earlier` lists
 _log = logging.getLogger(__name__)
 
 
@@ -55,6 +55,10 @@ class Closed(Exception):
     """The id is not the one of the open Conversation, or no Conversation is open any more."""
 
 
+class NotSaved(Exception):
+    """No Conversation is saved with that id."""
+
+
 class NotOpen(Exception):
     """The number is not the one of the Pending call of the open Conversation."""
 
@@ -64,67 +68,6 @@ class _Abandoned(BaseException):
 
     Not an `Exception`: the context manager would take it for a failed summary and go on.
     """
-
-
-class Fault(StrEnum):
-    ACCESS = "access"  # the model cannot be used as configured, e.g. no sign-in
-    UNEXPECTED = "unexpected"
-
-
-@dataclass(frozen=True)
-class Failure:
-    """Why a request ended without a Run."""
-
-    fault: Fault
-    detail: str
-
-
-class Answer(StrEnum):
-    WAITING = "waiting"
-    YES = "yes"
-    NO = "no"
-
-
-@dataclass(frozen=True)
-class Asked:
-    """A critical message put to the person, as the Outbox would keep it, and their answer."""
-
-    number: int  # given by the server, never repeated while it runs
-    turn: int  # the index of its Turn
-    position: int  # of the call in its Turn, from 0
-    name: str
-    channel: str
-    address: str
-    text: str
-    answer: Answer
-
-
-@dataclass(frozen=True)
-class Limits:
-    """The limits of each Run; None is no limit."""
-
-    turns: int
-    seconds: int | None
-    tokens: int | None
-
-
-@dataclass(frozen=True)
-class Exchange:
-    """One request and what came of it so far."""
-
-    request: str
-    protected: bool = False
-    turns: tuple[Turn, ...] = ()
-    run: AgentRun | None = None  # None until it ends, and for good after a failure
-    failure: Failure | None = None
-    compacted: bool = False  # the Context was compacted to pursue this request
-    restarted: bool = False
-    asked: tuple[Asked, ...] = ()
-    current: tuple[Outcome, ...] = ()  # the Turn in progress, in call order
-
-    @property
-    def ended(self) -> bool:
-        return self.run is not None or self.failure is not None
 
 
 @dataclass(frozen=True)
@@ -142,6 +85,7 @@ class Known:
 
     profile: UserProfile | None
     memories: tuple[MemoryEntry, ...] = ()
+    saved: tuple[Saved, ...] = ()  # Conversations, the latest saved first
 
 
 @dataclass(frozen=True)
@@ -151,6 +95,8 @@ class ConversationState:
     limits: Limits
     exchanges: tuple[Exchange, ...]
     earlier: Earlier = Earlier()
+    unsaved: bool = False  # a finished Run is not saved
+    kept: bool = False  # it can be found again among the saved ones
 
     @property
     def pending(self) -> Asked | None:
@@ -256,13 +202,29 @@ class _PageGate(ApprovalGate):
         return self._ask_and_wait(call)
 
 
-def _earlier(store: SqliteStore) -> Earlier:
-    initial = {item["id"] for items in Store().snapshot().values() for item in items}
+def _earlier(store: SqliteStore, exchanges: tuple[Exchange, ...]) -> Earlier:
+    """What the store holds but for its initial content and what the exchanges themselves wrote."""
+    left_out = {item["id"] for items in Store().snapshot().values() for item in items}
+    left_out |= {
+        written
+        for exchange in exchanges
+        for turn in exchange.turns
+        for call, result in zip(turn.proposed_calls, turn.results)
+        if call.name in _WRITERS and result.error is None and (written := _written_id(result.content))
+    }
 
     def added(items: list) -> tuple:
-        return tuple(item for item in items if item.id not in initial)
+        return tuple(item for item in items if item.id not in left_out)
 
     return Earlier(added(store.list_notes()), added(store.list_reminders()), added(store.list_messages()))
+
+
+def _written_id(content: str) -> str | None:
+    try:
+        data = json.loads(content)
+        return str(data.get("sent", data)["id"])  # a message is told under `sent`
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return None
 
 
 class _Conversation:
@@ -278,6 +240,8 @@ class _Conversation:
         on_step: Callable[[_Conversation, Outcome], None],
         ask_and_wait: Callable[[_Conversation, ToolCall], bool],
         kept: Kept | None,
+        found: Checkpoint | None = None,
+        exchanges: tuple[Exchange, ...] = (),
     ) -> None:
         controller = self.controller = _PausingController(shared)
         memory = None if kept is None else kept.memory
@@ -285,7 +249,10 @@ class _Conversation:
         self.snapshot = self.store.snapshot if kept is None else kept.snapshot
         self.at_start = self.snapshot()
         self.provider = _AbandonableProvider(provider)
-        archive = ContextArchive(policy.max_tool_result_tokens)
+        archive = ContextArchive(policy.max_tool_result_tokens) if found is None else found.archive
+        self.archive = archive
+        self.title = None if found is None else found.title
+        self.saved_at = None if found is None else found.state.updated_at
         registry = _Watched(
             build_registry(self.store, archive, memory),
             lambda outcome: on_step(self, outcome),
@@ -299,6 +266,8 @@ class _Conversation:
             risk=registry.risk,
             profile=None if memory is None else memory.profile_text,
         )
+        if found is not None:
+            self.context.resume(found.state.messages, [e.run for e in exchanges if e.run is not None])
         self.loop = AgentLoop(
             self.provider,
             registry,
@@ -310,8 +279,9 @@ class _Conversation:
         # The measures at the last Run kept: those of a Run not kept are dropped by the next one.
         self.last_measures = self.context.measures
         limits = Limits(controller.max_turns, controller.max_seconds, controller.max_tokens)
-        earlier = Earlier() if kept is None else _earlier(kept.store)
-        self.state = ConversationState(str(uuid.uuid4()), False, limits, (), earlier)
+        earlier = Earlier() if kept is None else _earlier(kept.store, exchanges)
+        name = str(uuid.uuid4()) if found is None else found.state.session_id
+        self.state = ConversationState(name, False, limits, exchanges, earlier, kept=found is not None)
         self.pending: _Pending | None = None  # the open one, while its Run waits for it
 
     def abandon(self) -> None:
@@ -366,9 +336,12 @@ class LiveConversation:
         self._on_run = on_run
         self._spawn = spawn
         self._lock = threading.Lock()  # held to read or replace a state, never during a Run
-        self._restarting = threading.Lock()  # one new Conversation at a time; taken before `_lock`
+        self._restarting = threading.Lock()  # one new Conversation at a time; taken before `_saving`
+        self._saving = threading.Lock()  # held to save, and to replace the open one; taken before `_lock`
         self._numbers = itertools.count(1)  # of the Pending calls, taken with the lock held
-        self._new = lambda: _Conversation(
+        self._kept = kept
+        self._max_read_tokens = policy.max_tool_result_tokens
+        self._new = lambda found=None, exchanges=(): _Conversation(
             provider,
             identity,
             policy,
@@ -377,6 +350,8 @@ class LiveConversation:
             self._add_step,
             self._ask_and_wait,
             kept,
+            found,
+            exchanges,
         )
         self._open = self._new()
         self._at_start = None if kept is None else self._open.at_start  # what is kept outlives each one
@@ -393,7 +368,8 @@ class LiveConversation:
             return Known(UserProfile(user_id="nobody"))
         try:
             profile = self._memory.get_profile(self._memory.user_id)
-            return Known(profile, tuple(self._memory.latest(_LATEST)))
+            saved = tuple(self._kept.states.saved())
+            return Known(profile, tuple(self._memory.latest(_LATEST)), saved)
         except DatabaseError as error:
             _log.debug("the memory could not be read: %s", type(error).__name__)
             return Known(None)
@@ -403,7 +379,7 @@ class LiveConversation:
 
         Raises `Closed`, `Busy` or, for a blank text, `ValueError`: nothing changes then.
         """
-        request = _SURROGATES.sub("\ufffd", text).strip()
+        request = writable(text).strip()
         with self._lock:
             current = self._open
             state = current.state
@@ -412,23 +388,65 @@ class LiveConversation:
                 raise Busy
             if is_blank(request):
                 raise ValueError("the request is blank")
-            exchanges = (*state.exchanges, Exchange(request, protected))
+            exchanges = (*state.exchanges, Exchange(request, protected, limits=state.limits))
             current.state = replace(state, working=True, exchanges=exchanges)
         try:
             self._spawn(lambda: self._pursue(current, request, protected))
         except Exception as error:  # e.g. no more threads: IRIS must not stay at work for ever
             self._fail(current, error)
 
-    def restart(self, conversation: str) -> None:
-        """Open a new Conversation, abandoning the Run in progress; `Closed` for another id."""
+    def restart(self, conversation: str, saved: str | None = None) -> None:
+        """Open a new Conversation or a saved one, abandoning the Run in progress.
+
+        Raises `Closed` for another id, `NotSaved`, or `DatabaseError`: nothing changes then.
+        """
         with self._restarting:
             with self._lock:
                 self._check_open(conversation)
-            new = self._new()  # it may read a file: not with the lock of the state held
-            with self._lock:
+            if saved == conversation:
+                return
+            new = self._new() if saved is None else self._saved(saved)  # it may read a file: not with the lock of the state held
+            # A save going on ends first: later it would replace what is saved after it.
+            with self._saving, self._lock:
                 self._check_open(conversation)
                 self._open.abandon()
                 self._open = new
+
+    def _saved(self, session_id: str) -> _Conversation:
+        found = None if self._kept is None else self._kept.states.read(session_id, self._max_read_tokens)
+        if found is None:
+            raise NotSaved
+        # Numbered again: those of the program that saved them may be taken here.
+        exchanges = tuple(
+            replace(e, asked=tuple(replace(a, number=next(self._numbers)) for a in e.asked))
+            for e in read_exchanges(found.record)
+        )
+        return self._new(found, exchanges)
+
+    def _save(self, conversation: _Conversation, last: Exchange) -> str | None:
+        """Save the Conversation, its last exchange ended, with `_saving` held; the id it is saved with.
+
+        None when it is not saved. When another program changed what was saved, both are kept: this
+        one goes on as a new Conversation.
+        """
+        if self._kept is None:
+            return None
+        exchanges = [*conversation.state.exchanges[:-1], last]
+        try:
+            now = checkpoint(
+                conversation.state.id, conversation.context, conversation.archive, conversation.title, exchanges
+            )
+            try:
+                at = self._kept.states.write(now, conversation.saved_at)
+            except Changed:
+                _log.warning("the saved conversation was changed by another program: saved as a new one")
+                now = replace(now, state=replace(now.state, session_id=str(uuid.uuid4())))
+                at = self._kept.states.write(now)
+        except Exception as error:  # the answer is shown all the same, and that it is not saved
+            _log.warning("the conversation could not be saved: %s", type(error).__name__)
+            return None
+        conversation.title, conversation.saved_at = now.title, at
+        return now.state.session_id
 
     def close(self) -> tuple[dict, dict]:
         """Abandon the Run in progress and refuse any later action.
@@ -484,7 +502,12 @@ class LiveConversation:
         reduced = self._reduced(conversation)
         conversation.last_measures = measures
         ended = {"turns": tuple(run.turns), "run": run, **reduced}
-        if not self._update(conversation, working=False, **ended) or self._on_run is None:
+        with self._saving:
+            if conversation.provider.abandoned:
+                return
+            saved = self._save(conversation, replace(conversation.state.exchanges[-1], **ended))
+            shown = self._update(conversation, working=False, saved=saved, **ended)
+        if not shown or self._on_run is None:
             return
         try:
             self._on_run(run, measures)
@@ -572,7 +595,9 @@ class LiveConversation:
             "restarted": now.restarts > before.restarts,
         }
 
-    def _update(self, conversation: _Conversation, *, working: bool, **changes: object) -> bool:
+    def _update(
+        self, conversation: _Conversation, *, working: bool, saved: str | None = "", **changes: object
+    ) -> bool:
         """Replace the state with one whose last exchange has the changes.
 
         False, and nothing changes, when the Conversation was abandoned.
@@ -581,6 +606,10 @@ class LiveConversation:
             if conversation.provider.abandoned:
                 return False
             self._replace_last(conversation, working=working, **changes)
+            if saved is None:
+                conversation.state = replace(conversation.state, unsaved=True)
+            elif saved:
+                conversation.state = replace(conversation.state, id=saved, unsaved=False, kept=True)
             return True
 
     @staticmethod

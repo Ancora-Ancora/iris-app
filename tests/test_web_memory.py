@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from iris.effects import effect_lines
 from iris.harness.database import Database
 from iris.harness.memory import MemoryStore
+from iris.harness.state_manager import StateManager
 from iris.harness.scripted import ScriptedProvider, answer, calls
 from iris.harness.turn_controller import TurnController
 from iris.kept import Kept
@@ -40,7 +41,7 @@ def opened(db, *steps, approve=True):
         "You are IRIS.",
         policy=ContextPolicy(),
         controller=TurnController(),
-        kept=Kept(SqliteStore(db, "local"), MemoryStore(db)),
+        kept=Kept(SqliteStore(db, "local"), MemoryStore(db), StateManager(db)),
         spawn=spawn,
     )
     return spawn.live

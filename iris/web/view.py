@@ -7,17 +7,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from iris.exchange import Answer, Asked, Exchange, Fault, Limits
 from iris.harness.tool_turn import Outcome
-from iris.live_conversation import (
-    Answer,
-    Asked,
-    ConversationState,
-    Earlier,
-    Exchange,
-    Fault,
-    Known,
-    Limits,
-)
+from iris.live_conversation import ConversationState, Earlier, Known
 from iris.schemas.context import BUDGET_EXCEEDED
 from iris.schemas.run import AgentRun, StopReason
 from iris.schemas.text import is_blank, visible_only
@@ -345,6 +337,19 @@ def _memory(known: Known | None) -> dict:
     return {"readable": known is None or profile is not None, **lists}
 
 
+def _saved(state: ConversationState, known: Known | None) -> list[dict] | None:
+    """The saved Conversations but for the open one; None when they cannot be read."""
+    if known is None:
+        return []
+    if known.profile is None:
+        return None
+    return [
+        {"id": s.session_id, "title": visible_only(s.title), "date": texts.date_text(s.updated_at)}
+        for s in known.saved
+        if s.session_id != state.id
+    ]
+
+
 def _pending_and_waiting(state: ConversationState) -> tuple[dict | None, list[dict]]:
     """The Pending call for the thread, and the list of what waits for the person."""
     asked = state.pending
@@ -373,7 +378,10 @@ def page(state: ConversationState, known: Known | None = None) -> dict:
     return {
         "id": state.id,
         "working": state.working,
-        "exchanges": [_exchange(e, state.limits) for e in state.exchanges],
+        "unsaved": state.unsaved,
+        "kept": state.kept,
+        "exchanges": [_exchange(e, e.limits or state.limits) for e in state.exchanges],
+        "saved": _saved(state, known),
         "pending": pending,
         "waiting": waiting,
         "records": {**views["records"], "earlier": earlier["records"]},

@@ -223,7 +223,7 @@ printf 'Cerca notizie su Python\nRiassumile\n' | .venv/bin/python -m iris.chat
 - `!text` sends `text` and keeps it as it is in the Context for the whole chat; `[protected]`
   confirms it.
 - `/context` shows the measures of the conversation so far, `/memory` what IRIS remembers, `/exit`
-  ends the chat. Any other line
+  ends the chat; for `/save` and `/saved` see below. Any other line
   made only of `/` and one word is reported as an unknown command and not sent; `/etc/hosts` or
   `/word and more` is a message. Blank lines are ignored.
 - Options: `--model`, `--identity`, `--nega`, `--max-turns`, `--max-seconds` and `--max-tokens` as
@@ -254,12 +254,13 @@ sqlite3 data/iris.sqlite3 'SELECT * FROM memories'               # any SQLite cl
 .venv/bin/python -m iris.demo_memoria            # no key, no network: three conversations
 .venv/bin/python -m iris.demo_memoria selettiva  # what a limit saves over forty memories
 .venv/bin/python -m iris.demo_memoria utenti     # two owners who do not see each other
+.venv/bin/python -m iris.demo_memoria ripresa    # a conversation saved and taken up again
 ```
 
 - The Profile (preferences, known people, stable facts) is what is always true of you: it is in every
   request, marked as data, at most 60 entries. IRIS writes it with `update_profile`.
 - Memories are single events, decisions and details: IRIS writes them with `remember` and reads them
-  only when needed with `recall`, which matches words. The messages of a conversation are not kept.
+  only when needed with `recall`, which matches words.
 - `/memory` in the chat shows the Profile and the latest ten Memories. The effects at the end list
   what was added, under `[effects, simulated and kept on this computer]`; what another program of IRIS
   wrote in the same file meanwhile is among them.
@@ -267,6 +268,22 @@ sqlite3 data/iris.sqlite3 'SELECT * FROM memories'               # any SQLite cl
 - The file is not encrypted. To forget everything, stop IRIS and delete it.
 - A file that cannot be opened, or is not one of IRIS, prints one `iris: ...` line and exits 1; the
   file is not touched. A write that fails during a Run is told to the model as an error.
+
+Saved conversations (`05-memory-b`): the messages of a conversation, with what was put aside from
+its Context, stay in `IRIS_DB` and can be taken up again. A new conversation never receives them.
+
+```bash
+.venv/bin/python -m iris.chat                  # /save cena keeps the conversation, /saved lists the saved ones
+.venv/bin/python -m iris.chat --resume cena    # another program goes on with it
+```
+
+- The chat saves only when asked: `/save name` the first time, then `/save` alone; what is said after
+  the last one is not saved. A name another conversation has is refused.
+- The page saves by itself each time IRIS finishes, and lists the saved conversations in its menu, those of
+  the chat too. A request that did not finish is not saved.
+- When another program changed the saved conversation meanwhile, nothing is overwritten: the page goes on
+  as a new conversation, the chat asks for a new name.
+- Nothing deletes one conversation yet: to forget them, stop IRIS and delete the file.
 
 Demo of the page: the same page with a simulated model, so it needs no key and no network.
 
@@ -294,8 +311,9 @@ provider and its key, as the chat does.
 - The command prints the address once the page can be opened, opens no browser and stays up until
   Ctrl-C. The conversation lives in the command, not in the page: reloading the page, closing it or
   opening a second one changes nothing.
-- When the command ends, or a new conversation is started from the page, the messages are gone;
-  notes, reminders, sent messages and the memory stay in `IRIS_DB`. The actions are simulated.
+- The conversation is saved in `IRIS_DB` each time IRIS finishes, and can be chosen again in the menu,
+  also after the command is started again; notes, reminders, sent messages and the memory stay there too.
+  The actions are simulated.
 - The menu shows every feature IRIS will have; those not built yet are dimmed and do nothing. `In
   attesa` holds the message waiting for your answer, `Archivio` the reminders and notes of the
   conversation, `Posta in uscita` its messages, sent and not sent; both list also
@@ -500,5 +518,7 @@ yet run.
 | 05-memory R5, R9 / AC6, AC9, AC10 | Memories only through `recall`; the Profile in every request, changed by `update_profile` | `iris/tools/`, `iris/harness/context_manager.py` | `tests/test_memory_tools.py`, `tests/test_kept.py` |
 | 05-memory R7 / AC5 | one file, readable with a SQLite client | `iris/harness/database.py` | `tests/test_memory.py` (`test_file_is_readable_with_a_client`) |
 | 05-memory R8 / AC7 | each Owner apart, the filter before the limit; `PermissionError` for another's Profile | `iris/harness/memory.py` | `tests/test_memory.py` (`test_owner_filter_comes_before_the_limit`, `test_profile_of_someone_else_is_refused`) |
+| 05-memory R2 / AC7, AC8 | a conversation saved for its Owner comes back after a restart with its archive; a new one has neither | `iris/harness/state_manager.py`, `iris/harness/context_manager.py` (`resume`), `iris/chat.py` | `tests/test_state_manager.py`, `tests/test_context_resume.py`, `tests/test_saved_chat.py` |
+| 05-memory-b, page | saves by itself, saved conversations in the menu | `iris/live_conversation.py`, `iris/web/` | `tests/test_web_saved.py` |
 | 05-memory-a, page | view `Memoria`, what was kept before the conversation | `iris/web/view.py`, `iris/web/static/` | `tests/test_web_memory.py` |
 | 05-memory R10 / AC11 | notes, reminders, contacts and messages survive the program | `iris/mock_backend/sqlite_store.py`, `iris/kept.py` | `tests/test_store.py`, `tests/test_sqlite_store.py` |

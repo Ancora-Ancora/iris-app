@@ -510,7 +510,7 @@ def test_the_page_is_json():
     shown(conversation, "Uno", "Due")
     view = page(conversation.state())
     assert json.loads(json.dumps(view)) == view
-    assert set(view) == {"id", "working", "exchanges", "pending", "waiting", "records", "outbox", "memory"}
+    assert set(view) == {"id", "working", "exchanges", "pending", "waiting", "records", "outbox", "memory", "unsaved", "kept", "saved"}
     assert set(view["exchanges"][0]) == {
         "request", "kept", "notice", "steps", "steps_title", "messages", "stopped", "answer",
         "details", "ended",
