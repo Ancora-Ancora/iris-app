@@ -33,6 +33,8 @@ from iris.harness.turn_controller import TurnController
 from iris.kept import Kept, checkpoint, memory_lines, open_kept, print_kept_effects
 from iris.rag.citations import source_lines
 from iris.rag.documents import Documents, Indexed
+from iris.real.pages import page_lines
+from iris.real.web_search import web_search
 from iris.run_output import context_log, documents_warning, limits_warning, measures_line, print_turn, stop_line
 from iris.schemas.context import BUDGET_EXCEEDED
 from iris.schemas.run import AgentRun, StopReason
@@ -113,8 +115,9 @@ class _Conversation:
         self._exchanges.append(Exchange(request, protected, tuple(run.turns), run, limits=self._limits))
 
     def sources(self, run: AgentRun) -> list[str]:
-        """The Citations of its answer, checked on what the whole Conversation found."""
-        return source_lines(run.final_message or "", [e.run for e in self._exchanges if e.run is not None])
+        """The Citations of its answer, checked on what the whole Conversation found, and its pages of the web."""
+        runs = [e.run for e in self._exchanges if e.run is not None]
+        return source_lines(run.final_message or "", runs) + page_lines(run.turns)
 
     def save(self, name: str) -> str:
         """Save under the name, or under the one it has when blank; the line to show."""
@@ -172,9 +175,10 @@ def _open(args: argparse.Namespace) -> tuple[Settings, Kept, ContextManager, _Pu
     found = None if args.resume is None else _resumed(kept, args.resume, limit)
     accounts = open_accounts(settings, kept)
     meter = Meter(provider, settings.model)
+    web = web_search(settings)
     archive = ContextArchive(limit) if found is None else found.archive
     indexed = Documents(settings).now()
-    registry = build_registry(kept.store, archive, kept.memory, indexed.retriever)
+    registry = build_registry(kept.store, archive, kept.memory, indexed.retriever, web and web(meter))
     gate = ApprovalGate(registry, deny_all if args.nega else ask_on_terminal)
     context = ContextManager(
         identity,

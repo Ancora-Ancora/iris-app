@@ -16,7 +16,7 @@ from iris.harness.memory import MemoryStore
 from iris.harness.problems import one_line
 from iris.harness.state_manager import Checkpoint, StateManager
 from iris.mock_backend.sqlite_store import SqliteStore
-from iris.rag.embeddings import Embeddings, embeddings_from_config
+from iris.rag.embeddings import Embeddings, hurried_embeddings
 from iris.runtime.telemetry import Telemetry
 from iris.schemas.memory import SessionState
 
@@ -50,7 +50,7 @@ def open_kept(settings: Settings) -> Kept:
 
     With an OpenAI key the Memories are found by meaning.
     """
-    embeddings = None if settings.embedding_key is None else embeddings_from_config(settings, hurry=True)
+    embeddings = None if settings.embedding_key is None else hurried_embeddings(settings)
     return kept_in(Database(settings.db_path), settings.user, embeddings)
 
 

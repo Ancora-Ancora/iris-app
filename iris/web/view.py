@@ -16,6 +16,7 @@ from iris.live_conversation import ConversationState, Earlier, Known
 from iris.rag.citations import Found, check, found_segments
 from iris.rag.documents import Indexed
 from iris.rag.index import EmbeddingMismatch
+from iris.real.pages import web_pages
 from iris.runtime.reports import SIMULATED, Report
 from iris.runtime.telemetry import shortened
 from iris.schemas.context import BUDGET_EXCEEDED
@@ -305,6 +306,10 @@ def _exchange(exchange: Exchange, limits: Limits, found: Found) -> dict:
         "stopped": stopped,
         "answer": _clean(answer),
         "sources": _sources(answer if exchange.run is not None else None, found),
+        "pages": [
+            {"title": p.title, "site": p.site, "url": p.url}
+            for p in (web_pages(exchange.turns) if answer else ())
+        ],
         "details": _clean(details),
         "ended": exchange.ended,
     }

@@ -40,7 +40,7 @@ Configuration: `OPENAI_API_KEY` (or `ANTHROPIC_API_KEY`, or an `ant auth login` 
 limits of an agent run (whole numbers above 0, else `ConfigError`); `IRIS_CONTEXT_MAX_TOKENS` (default 100000, the budget of one request) and
 `IRIS_MAX_TOOL_RESULT_TOKENS` (default 2000, at least 500, the size above which a Tool result is archived); `IRIS_COMPACT_THRESHOLD` (default 0.8, a number from 0 to 1: the share of the budget above which the older conversation is to be summarised; 1 = off) and
 `IRIS_KEEP_RECENT` (default 6, a whole number 0 or more: the latest messages kept as they are); `load_settings` takes the override key `context_max_tokens`, and
-`context_policy(settings)` builds the `ContextPolicy`; `IRIS_DB` (default `data/iris.sqlite3` in the project) and `IRIS_USER` (default `local`): the file and the Owner of what is kept; `IRIS_BUDGET_MAX_TOKENS`, `IRIS_BUDGET_MAX_COST` (dollars) and `IRIS_PRICES` (`model=input/output,...`, dollars per million tokens), all unset by default: the budget of each run; `IRIS_DOCS` (default `documenti/`), `IRIS_INDEX` (default `data/knowledge/`), `IRIS_EMBEDDING_MODEL` (default `text-embedding-3-small`) and `IRIS_RETRIEVAL_MIN_SCORE` (default 0.3, from -1 to 1): the documents; precedence CLI > environment > `.env` > default;
+`context_policy(settings)` builds the `ContextPolicy`; `IRIS_DB` (default `data/iris.sqlite3` in the project) and `IRIS_USER` (default `local`): the file and the Owner of what is kept; `IRIS_BUDGET_MAX_TOKENS`, `IRIS_BUDGET_MAX_COST` (dollars) and `IRIS_PRICES` (`model=input/output,...`, dollars per million tokens), all unset by default: the budget of each run; `IRIS_DOCS` (default `documenti/`), `IRIS_INDEX` (default `data/knowledge/`), `IRIS_EMBEDDING_MODEL` (default `text-embedding-3-small`) and `IRIS_RETRIEVAL_MIN_SCORE` (default 0.3, from -1 to 1): the documents; `IRIS_WEB_SEARCH` (`simulated` by default, or `openai`): the search of `search_web`; precedence CLI > environment > `.env` > default;
 an empty value counts as unset. See `README.md`.
 
 ## Rules
@@ -107,6 +107,10 @@ an empty value counts as unset. See `README.md`.
   `Embeddings.embed_documents`, `.embed_query`, `embedding_name`, `embeddings_from_config` (`iris/rag/embeddings.py`),
   `Chunk`, `ChunkPolicy`, `Citation`, `IngestReport` (`iris/schemas/knowledge.py`);
   `SqliteStore(db, user_id)` with the operations of `Store` (`iris/mock_backend/sqlite_store.py`).
+- The real web search (ADR-0016): `iris/real/web_search.py` declares the Tool and charges the budget (`RunBudget.spend`), a
+  `WebSearch` (`iris/providers/openai_web_search.py`, the only one that knows the service) searches, `iris/real/pages.py` tells
+  the page and the terminal which addresses were found. An address becomes a link only through `web_address`.
+- A Memory is embedded in `MemoryStore` only, before the transaction; `EmbeddingError` there means by words, never a lost Memory.
 - Our own names, not fixed by the course but relied on by later steps: `Schema`
   (`iris/schemas/domain.py`), `VALID` (`tests/examples.py`) and `NotFoundError`
   (`iris/mock_backend/store.py`); `ToolRegistry.check`, `.preview`, `.risk`

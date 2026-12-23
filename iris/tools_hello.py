@@ -7,15 +7,18 @@ import logging
 import sys
 from datetime import datetime
 
+from iris.accounts import new_budget
 from iris.config import ConfigError, load_settings
 from iris.effects import print_effects
 from iris.gates.approval import ApprovalGate, ask_on_terminal, deny_all
+from iris.harness.budget import Meter
 from iris.harness.gateway import ProviderError, create_provider
 from iris.harness.now import date_line, local_now
 from iris.harness.problems import one_line
 from iris.harness.prompt_loader import load_system_prompt
 from iris.harness.tool_turn import run_turn
 from iris.mock_backend.store import Store
+from iris.real.web_search import web_search
 from iris.schemas.text import visible_only
 from iris.tools import build_registry
 
@@ -62,7 +65,10 @@ def main(argv: list[str] | None = None) -> int:
         provider = create_provider(settings)
         identity = load_system_prompt(str(settings.identity_path))
         store = Store()
-        registry = build_registry(store)
+        meter = Meter(provider, settings.model)
+        meter.budget = new_budget(settings)
+        web = web_search(settings)
+        registry = build_registry(store, web=web and web(meter))
         gate = ApprovalGate(registry, deny_all if args.nega else ask_on_terminal)
         messages = build_messages(identity, request, _now())
         if args.verbose:

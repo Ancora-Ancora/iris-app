@@ -156,6 +156,25 @@ function drawSource({ title, quoted, holds }) {
   return item;
 }
 
+/** A page of the web, as a link that opens apart; the server lets only addresses of the web through. */
+function drawPage({ title, site, url }) {
+  const item = copy("web-page");
+  const link = item.querySelector("a");
+  link.textContent = title;
+  link.href = url;
+  put(item, "site", `${site}, si apre in un'altra scheda`);
+  return item;
+}
+
+/** Where an answer comes from. Drawn again only when it changes: a link in use keeps its focus. */
+function drawSources(section, sources, pages) {
+  const drawn = JSON.stringify([sources, pages]);
+  section.hidden = sources.length + pages.length === 0;
+  if (section.dataset.drawn === drawn) return;
+  section.dataset.drawn = drawn;
+  section.querySelector("ul").replaceChildren(...sources.map(drawSource), ...pages.map(drawPage));
+}
+
 /** Bring one exchange up to date in place, so that what the person unfolded stays so. */
 function fill(element, exchange) {
   const find = (name) => element.querySelector(`.${name}`);
@@ -167,8 +186,7 @@ function fill(element, exchange) {
   put(element, "answer", exchange.answer);
   put(element, "details", exchange.details);
   find("why").hidden = exchange.details === null;
-  find("sources").hidden = exchange.sources.length === 0;
-  find("sources").querySelector("ul").replaceChildren(...exchange.sources.map(drawSource));
+  drawSources(find("sources"), exchange.sources, exchange.pages);
   put(element, "steps-title", exchange.steps_title);
 
   const steps = find("steps");

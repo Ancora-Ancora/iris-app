@@ -392,3 +392,8 @@ def test_every_colour_is_named_in_the_themes():
 def test_views_say_nothing_before_the_state_is_known(start):
     words = [attrs for _, attrs in start.tags if attrs.get("class") == "nothing"]
     assert len(words) == 7 and all("hidden" in attrs for attrs in words)
+
+
+def test_every_id_of_the_page_is_there_once():
+    ids = re.findall(r'\bid="([^"]+)"', (STATIC / "index.html").read_text(encoding="utf-8"))
+    assert sorted(ids) == sorted(set(ids))

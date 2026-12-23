@@ -1,5 +1,7 @@
 """The tools of IRIS and the registry that holds them."""
 
+from collections.abc import Callable
+
 from iris.harness.context_archive import ContextArchive
 from iris.harness.database import Database
 from iris.harness.memory import MemoryStore
@@ -16,6 +18,7 @@ from iris.tools import (
     set_reminder,
     update_profile,
 )
+from iris.schemas.tools import ToolSpec
 from iris.tools.registry import ToolRegistry
 
 
@@ -24,16 +27,19 @@ def build_registry(
     archive: ContextArchive | None = None,
     memory: MemoryStore | None = None,
     retriever: Retriever | None = None,
+    web: tuple[ToolSpec, Callable[..., str]] | None = None,
 ) -> ToolRegistry:
     """A registry with the five tools on the given store.
 
     With an archive also read_archive; with a memory also remember and update_profile; with
-    a retriever also search_docs. Without a memory recall has nothing to find.
+    a retriever also search_docs. Without a memory recall has nothing to find. `web` is the real
+    search, in place of the simulated one.
     """
     registry = ToolRegistry()
     known = memory if memory is not None else MemoryStore(Database())
     registry.register(recall.SPEC, recall.make(known))
-    for module in (search_web, save_note, set_reminder, send_message):
+    registry.register(*(web or (search_web.SPEC, search_web.make(store))))
+    for module in (save_note, set_reminder, send_message):
         registry.register(module.SPEC, module.make(store))
     if archive is not None:
         registry.register(read_archive.SPEC, read_archive.make(archive))

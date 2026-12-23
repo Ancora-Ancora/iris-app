@@ -21,6 +21,8 @@ from iris.harness.turn_controller import TurnController
 from iris.kept import open_kept, print_kept_effects
 from iris.rag.citations import source_lines
 from iris.rag.documents import Documents
+from iris.real.pages import page_lines
+from iris.real.web_search import web_search
 from iris.run_output import context_log, documents_warning, limits_warning, measures_line, print_turn, stop_line
 from iris.schemas.context import measures_as_dict
 from iris.schemas.run import StopReason, run_as_dict
@@ -79,9 +81,10 @@ def main(argv: list[str] | None = None) -> int:
         before = kept.snapshot()
         accounts = open_accounts(settings, kept)
         meter = Meter(provider, settings.model)
+        web = web_search(settings)
         archive = ContextArchive(settings.max_tool_result_tokens)
         indexed = Documents(settings).now()
-        registry = build_registry(kept.store, archive, kept.memory, indexed.retriever)
+        registry = build_registry(kept.store, archive, kept.memory, indexed.retriever, web and web(meter))
         gate = ApprovalGate(registry, deny_all if args.nega else ask_on_terminal)
         context = ContextManager(
             identity,
@@ -121,7 +124,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"iris: {one_line(str(error))}", file=sys.stderr)
             return 1
         print(stop_line(run), file=sys.stderr)
-        for line in source_lines(run.final_message or "", [run]):
+        for line in source_lines(run.final_message or "", [run]) + page_lines(run.turns):
             print(line, file=sys.stderr)
         if args.verify:
             verified = Verifier().verify(Goal(request), run)

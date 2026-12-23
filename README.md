@@ -94,7 +94,8 @@ cp .env.example .env     # then edit .env; it is git-ignored, never commit it
 | `IRIS_PRICES` | none | price of the models, `model=input/output` separated by commas, in dollars per million tokens |
 | `IRIS_DOCS` | `documenti/` in the project | the folder of the documents IRIS may search; git-ignored |
 | `IRIS_INDEX` | `data/knowledge/` in the project | where their index is kept; it can always be made again |
-| `IRIS_EMBEDDING_MODEL` | `text-embedding-3-small` | the OpenAI model that turns texts into vectors; after changing it index the documents again |
+| `IRIS_EMBEDDING_MODEL` | `text-embedding-3-small` | the OpenAI model that turns texts into vectors; after changing it index the documents again; the Memories already kept are then found by words |
+| `IRIS_WEB_SEARCH` | `simulated` | `openai` searches the real web: it needs `OPENAI_API_KEY` and each search costs money |
 | `IRIS_RETRIEVAL_MIN_SCORE` | `0.3` | from -1 to 1: passages less similar than this to the question are not given to the model; right for the default model, to be tuned for another |
 | `IRIS_DB` | `data/iris.sqlite3` in the project, whatever the current directory | the file of the memory, the notes and the reminders; made when missing, readable by you only, git-ignored; an explicit relative path is resolved against the current directory |
 | `IRIS_USER` | `local` | whose memory it is: each Owner sees only their own |
@@ -281,6 +282,19 @@ mkdir -p documenti                               # put the files here, in subfol
 - A program already open searches the documents indexed again meanwhile. It must be started again for another
   embedding model; for the first index ever made, open a new conversation in the page or start the command again.
 
+Web search (`07-framework-rag-c`): simulated, over four made up pages, unless you ask for the real one.
+
+```bash
+IRIS_WEB_SEARCH=openai .venv/bin/python -m iris.agent_hello "Cerca sul web chi ha vinto l'ultimo Giro d'Italia"
+```
+
+- The query goes to OpenAI, which searches the web and writes what the pages say. IRIS receives only the statements
+  tied to an address, and is told so when there is none. They are summaries: the address is there to check them.
+- The pages found are printed as `[web: title: address]` on standard error, and are links under the answer in the page.
+- Each search costs a fee ($0.01 on 2026-12-23) and its tokens, both counted in `IRIS_BUDGET_MAX_COST`. With Claude as
+  the Provider, that limit also needs the price of `gpt-6-luna`, which makes the search, in `IRIS_PRICES`.
+- Demos and the evaluation suite always use the simulated search.
+
 Memory (`05-memory-a`): `iris.chat`, `iris.web` and `iris.agent_hello` keep, in the file `IRIS_DB`,
 the notes, reminders and messages of the simulated actions and what IRIS remembers of you. The
 other commands keep nothing.
@@ -298,7 +312,11 @@ sqlite3 data/iris.sqlite3 'SELECT * FROM memories'               # any SQLite cl
 - The Profile (preferences, known people, stable facts) is what is always true of you: it is in every
   request, marked as data, at most 60 entries. IRIS writes it with `update_profile`.
 - Memories are single events, decisions and details: IRIS writes them with `remember` and reads them
-  only when needed with `recall`, which matches words.
+  only when needed with `recall`. With `OPENAI_API_KEY` set (`07-framework-rag-c`) they are found by meaning: «città in cui
+  vivo» finds «L'utente vive a Valencia». Without it, and for the Memories kept before or while the service did not
+  answer, they are found by the words they share.
+- **With `OPENAI_API_KEY` set the text of each new Memory, and of each query of `recall`, is sent to OpenAI**, also
+  when the model is Claude. It costs very little, outside `IRIS_BUDGET_MAX_COST`.
 - `/memory` in the chat shows the Profile and the latest ten Memories. The effects at the end list
   what was added, under `[effects, simulated and kept on this computer]`; what another program of IRIS
   wrote in the same file meanwhile is among them.
@@ -616,4 +634,6 @@ yet run.
 | 05-memory R10 / AC11 | notes, reminders, contacts and messages survive the program | `iris/mock_backend/sqlite_store.py`, `iris/kept.py` | `tests/test_store.py`, `tests/test_sqlite_store.py` |
 | 07-framework-rag R4, R5, R8, R11, R12 / AC4, AC7–AC10, AC14, AC15, AC19 | documents segmented and indexed with their date; search by meaning above a threshold, since a date | `iris/rag/`, `iris/schemas/knowledge.py`, `iris/providers/openai_embeddings.py` | `tests/test_ingest.py`, `tests/test_retriever.py` |
 | 07-framework-rag R6, R7, R13 / AC3, AC5, AC6, AC16 | `search_docs`, citations checked by the program, the version in force | `iris/tools/search_docs.py`, `iris/rag/citations.py`, `evals/07-versioni-di-un-documento.json` | `tests/test_search_docs.py`, `tests/test_evaluation.py` |
+| 07-framework-rag R9 / AC10, AC11, AC12 | Memories found by meaning, by words without a vector of the model in use | `iris/harness/memory.py`, `iris/kept.py` | `tests/test_memory_meaning.py` |
+| 07-framework-rag R10 / AC13 | real web search behind the same tool, chosen by configuration | `iris/real/`, `iris/providers/openai_web_search.py` | `tests/test_web_search.py`, `tests/test_web_pages.py` |
 | 07-framework-rag-b, page | view `Conoscenza`, sources under an answer | `iris/web/view.py`, `iris/web/static/` | `tests/test_web_knowledge.py` |
