@@ -240,23 +240,98 @@ def test_an_index_that_cannot_be_reached_is_told(docs, words, monkeypatch):
     assert isinstance(documents.now().problem, IndexUnusable)
 
 
-@pytest.mark.parametrize("text,kept", [
-    ("---\nIntroduzione importante.\n---\nresto", "Introduzione importante."),
-    ("---\ntitle: X\ntags:\n  - a\n# nota\n---\nresto", None),
-])  # fmt: skip
-def test_what_is_a_header(docs, words, text, kept):
-    (docs / "a.md").write_text(text)
+KEPT = ["Introduzione importante.", "# Titolo", "- punto uno\n- punto due", "  rientro", "Attenzione: scade domani", "- Luca: 3\n" * 60 + "fine"]
+
+
+@pytest.mark.parametrize("first", KEPT)
+def test_text_between_two_rules_is_not_lost(docs, words, first):
+    (docs / "a.md").write_text(f"---\n{first}\n---\nresto")
     assert main([]) == 0
     [found] = DocumentIndex(load_settings().index_path, "words").nearest(words.embed_query("resto"), 1)
-    assert ("Introduzione" in found.content) is bool(kept) and "title" not in found.content
+    assert first.strip() in found.content and "resto" in found.content
 
 
-def test_a_header_with_a_date_and_no_end_is_an_error(docs, words, capsys):
-    (docs / "a.md").write_text("---\ntitle: X\ndate: 2025-99-10\nresto")
+@pytest.mark.parametrize("header", ["title: X\ntags:\n  - a\n- b\n# nota\n", "Date: 2025-03-10", '"date": 2025-03-10', "dc.title: X\ndate: 2025-03-10"])
+def test_a_header_is_not_text(docs, words, header):
+    (docs / "a.md").write_text(f"---\n{header}\n---\nresto")
+    assert main([]) == 0
+    index = DocumentIndex(load_settings().index_path, "words")
+    assert index.nearest(words.embed_query("resto"), 1)[0].content == "resto"
+    assert bool(index.documents()[0].date) is ("2025" in header)
+
+
+@pytest.mark.parametrize("text", ["---\ntitle: X\ndate: 2025-99-10\nresto", "---\ntitle: X\nuna frase\ndate: 2025-03-10\n---\nresto"])
+def test_a_date_that_cannot_be_read_is_never_silent(docs, words, capsys, text):
+    (docs / "a.md").write_text(text)
     assert main([]) == 1 and "header" in capsys.readouterr().err
+
+
+def test_only_what_is_ours_is_deleted(docs, words):
+    folder = load_settings().index_path
+    for name in ("index-notes", "index-0123456789ab"):
+        (folder / name).mkdir(parents=True)
+        (folder / name / "mine.txt").write_text("x")
+    (docs / "a.md").write_text("gatto")
+    killed = DocumentIndex(folder, "words", anew=True)
+    killed.close()
+    assert main([]) == 0 and main(["--anew"]) == 0 and main([]) == 0
+    assert (folder / "index-notes" / "mine.txt").exists() and (folder / "index-0123456789ab" / "mine.txt").exists()
+    assert len([p for p in folder.iterdir() if p.is_dir()]) == 3
+
+
+def test_one_ingest_at_a_time(docs, words, capsys):
+    (docs / "a.md").write_text("gatto")
+    with index_module.writer(load_settings().index_path):
+        assert main([]) == 1
+        assert "another program is indexing" in capsys.readouterr().err
+    assert main([]) == 0
+
+
+def test_an_open_program_recovers_after_an_ingest_killed_before_the_marker(docs, words, monkeypatch):
+    (docs / "a.md").write_text("lupo grigio")
+    assert main([]) == 0
+    retriever = Documents(load_settings(), words).now().retriever
+    assert texts(retriever, "lupo")
+    (docs / "a.md").write_text("volpe rossa")
+    with monkeypatch.context() as patch:
+        patch.setattr(DocumentIndex, "_mark", lambda self, name: (_ for _ in ()).throw(KeyboardInterrupt()))
+        with pytest.raises(KeyboardInterrupt):
+            main([])
+    before = index_module.marker(load_settings().index_path)
+    assert main([]) == 0 and index_module.marker(load_settings().index_path) != before
+    assert texts(retriever, "volpe") == ["volpe rossa"]
+
+
+def test_a_rebuild_that_fails_midway_keeps_a_good_index(docs, monkeypatch):
+    picky = Picky()
+    monkeypatch.setattr(module, "embeddings_from_config", lambda settings: picky)
+    for name in "abc":
+        (docs / f"{name}.md").write_text(f"testo {name}")
+    assert main([]) == 0
+    (docs / "b.md").write_text("vietato")
+    assert main(["--anew"]) == 1 and names() == ["a.md", "b.md", "c.md"]
+
+
+def test_a_path_written_in_a_strange_way_names_the_same_file(docs, words):
+    (docs / "a.md").write_text("gatto")
+    assert main([]) == 0
+    assert main([str(docs / "manca" / ".." / "a.md")]) == 0 and names() == ["a.md"]
 
 
 def test_a_soft_hyphen_does_not_split_a_word(docs, words):
     (docs / "a.md").write_text("lavo\u00adrare")
     assert main([]) == 0
     assert DocumentIndex(load_settings().index_path, "words").nearest(words.embed_query("lavorare"), 1)[0].content == "lavorare"
+
+
+def test_one_opening_does_not_make_another_old(docs, words):
+    (docs / "a.md").write_text("gatto")
+    assert main([]) == 0
+    folder = load_settings().index_path
+    first = DocumentIndex(folder, "words")
+    assert len(first) == 1
+    (docs / "a.md").write_text("cane")
+    elsewhere()
+    second = DocumentIndex(folder, "words")
+    for index in (second, first):
+        assert index.nearest(words.embed_query("cane"), 1)[0].score > 0.9

@@ -19,18 +19,16 @@ from pathlib import Path
 from iris.config import ConfigError, Settings, load_settings
 from iris.harness.problems import one_line
 from iris.rag.embeddings import EmbeddingError, Embeddings, embedding_name, embeddings_from_config
-from iris.rag.index import DocumentIndex, IndexUnusable
+from iris.rag.index import DocumentIndex, IndexUnusable, writer
 from iris.schemas.knowledge import Chunk, ChunkPolicy, IngestReport, day
 from iris.schemas.text import invisible, is_blank, visible_only
 
 SUFFIXES = (".md", ".txt")
 _LARGEST = 5_000_000  # bytes
-_FIELD = r"(?:[\w-][\w -]*:.*|[ \t]+\S.*|-[ \t].*|#.*|[ \t]*)\n"  # a line of a header; any other is text of the document
-_HEADER = re.compile(rf"\A---[ \t]*\n((?:(?!---){_FIELD})*)---[ \t]*(?:\n|\Z)")
-_OPEN = re.compile(rf"\A---[ \t]*\n(?:(?!---){_FIELD})*?date[ \t]*:")
+_KEY = re.compile(r"""["']?([\w.][\w .-]*?)["']?[ \t]*:(?:\s+(.*))?$""")  # a line `name: value` of a header
+_MORE = re.compile(r"\s|- |#|$")  # and a line that goes on from it
 _JOINED = str.maketrans("", "", "\u00ad\u2060")  # inside a word: not even a space
 _FAILURES = 2  # of the embeddings in a row: the service is down
-_DATE = re.compile(r"^date[ \t]*:(.*)$", re.MULTILINE)
 _CUTS = ("\n\n", "\n", ". ", " ")  # where to cut, the best first
 
 
@@ -83,34 +81,58 @@ def _read(path: Path) -> tuple[str, date | None]:
         raise _BadFile("not valid UTF-8") from None
     except OSError as exc:
         raise _BadFile(exc.strerror or "cannot be read") from None
-    header = _HEADER.match(text)
-    if header is None and _OPEN.match(text):
-        raise _BadFile("its header has no end: close it with a line ---")
-    body = visible_only((text[header.end() :] if header else text).translate(_JOINED))
+    declared, text = _header(text)
+    body = visible_only(text.translate(_JOINED))
     if is_blank(body):
         raise _BadFile("no text")
-    return body, _declared(header[1]) if header else None
+    return body, declared
 
 
-def _declared(header: str) -> date | None:
-    found = _DATE.search(header)
-    if found is None:
-        return None
-    value = found[1].strip().strip("'\"")
+def _header(text: str) -> tuple[date | None, str]:
+    """The date the document declares, and its text without the header.
+
+    Only lines `name: value` with a title or a date are a header: any other text between two rules
+    is kept. A date that cannot be read is an error, never ignored.
+    """
+    first, *lines = text.split("\n")
+    if first.rstrip() != "---":
+        return None, text
+    end = next((i for i, line in enumerate(lines) if line.rstrip() == "---"), None)
+    values: dict[str, str] = {}
+    whole = True
+    for line in lines[:end]:
+        if found := _KEY.match(line):
+            values.setdefault(found[1].lower(), found[2] or "")
+        elif not values or not _MORE.match(line):
+            whole = False
+            if end is None:
+                break  # the text begins here
+    if end is None:
+        if "date" in values:
+            raise _BadFile("its header has no end: close it with a line ---")
+        return None, text
+    if not whole and "date" in values:
+        raise _BadFile("its header cannot be read: write one `name: value` a line")
+    if not whole or not values.keys() & {"date", "title"}:
+        return None, text
+    return _date(values["date"]) if "date" in values else None, "\n".join(lines[end + 1 :])
+
+
+def _date(value: str) -> date:
     try:
-        return day(value)
+        return day(value.strip().strip("'\""))
     except ValueError:
         raise _BadFile("its date is not valid: write it as 2025-03-10") from None
 
 
-def _name(path: Path, root: Path) -> str:
-    """Its path from `root`; a link has the name of the link."""
+def _place(path: Path, root: Path) -> tuple[str, Path]:
+    """Its path from `root`, which names it, and the file to read; a link has the name of the link."""
     for path, root in ((Path(os.path.abspath(path)), Path(os.path.abspath(root))), (path.resolve(), root.resolve())):
         if path.is_relative_to(root):
             name = path.relative_to(root).as_posix()
             if invisible(name) is not None:
                 raise _BadFile("its name has characters that cannot be shown")
-            return name
+            return name, path
     raise _BadFile(f"outside the folder of the documents, {root}")
 
 
@@ -129,17 +151,25 @@ def ingest(
     """
     if not paths:
         return IngestReport()
+    return _ingest(paths, index, embeddings, policy, root)[0]
+
+
+def _ingest(
+    paths: list[str], index: DocumentIndex | None, embeddings: Embeddings | None, policy: ChunkPolicy, root: Path | None
+) -> tuple[IngestReport, bool]:
+    """Also whether the embeddings of some document failed."""
     if index is None or embeddings is None or root is None:
         settings = load_settings()
         root = root or settings.docs_path
         embeddings = embeddings or embeddings_from_config(settings)
         index = index or DocumentIndex(settings.index_path, embedding_name(embeddings))
     files = segments = failures = 0
+    failed = False
     errors: dict[str, str] = {}
     known, seen = index.digests(), set()
     for given in paths:
         try:
-            source = _name(Path(given), root)
+            source, path = _place(Path(given), root)
         except _BadFile as error:
             errors[given] = str(error)
             continue
@@ -147,7 +177,7 @@ def ingest(
             continue
         seen.add(source)
         try:
-            text, declared = _read(Path(given))
+            text, declared = _read(path)
         except _BadFile as error:
             errors[given] = str(error)
             index.remove(source)
@@ -165,12 +195,13 @@ def ingest(
             except EmbeddingError as error:
                 errors[given] = str(error)
                 failures += 1
+                failed = True
                 continue
             failures = 0
             index.replace(source, cut, vectors, digest)
             segments += len(cut)
         files += 1
-    return IngestReport(files, segments, errors)
+    return IngestReport(files, segments, errors), failed
 
 
 def found_in(folder: Path) -> list[str]:
@@ -191,29 +222,32 @@ def _run(paths: list[str], settings: Settings, anew: bool) -> IngestReport:
     embeddings = embeddings_from_config(settings)
     model = embedding_name(embeddings)
     print(f"the texts are sent to OpenAI to be indexed ({model})", flush=True)
-    index = None
-    if not anew:
+    with writer(settings.index_path):
+        good = None  # the index there now, when it can be used
         try:
-            index = DocumentIndex(settings.index_path, model)
+            good = DocumentIndex(settings.index_path, model)
         except IndexUnusable:  # of another model, or damaged
             if not whole:
                 raise
-    if index is None:
-        index = DocumentIndex(settings.index_path, model, anew=True)
-    elif whole:
-        wanted = {Path(path).relative_to(folder).as_posix() for path in paths}
-        for document in index.documents():
-            if document.source_ref not in wanted:
-                index.remove(document.source_ref)
-                print(f"removed: {one_line(document.source_ref)}")
-    try:
-        report = ingest(paths, index=index, embeddings=embeddings, root=folder)
-        if report.indexed_files or not report.errors:
-            index.commit()
-        return report
-    finally:
-        index.discard()  # nothing, once committed
-        index.close()
+        index = DocumentIndex(settings.index_path, model, anew=True) if anew or good is None else good
+        try:
+            if index is good and whole:
+                wanted = {Path(path).relative_to(folder).as_posix() for path in paths}
+                for document in index.documents():
+                    if document.source_ref not in wanted:
+                        index.remove(document.source_ref)
+                        print(f"removed: {one_line(document.source_ref)}")
+            report, failed = _ingest(paths, index, embeddings, ChunkPolicy(), folder)
+            if index is good or not failed or (report.indexed_files and good is None):
+                index.commit()
+            else:
+                print("iris: the index is the one of before", file=sys.stderr)
+            return report
+        finally:
+            index.discard()  # nothing, once committed
+            index.close()
+            if good is not None:
+                good.close()
 
 
 def main(argv: list[str] | None = None) -> int:

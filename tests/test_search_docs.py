@@ -149,6 +149,11 @@ def test_a_citation_that_does_not_hold(versions, text):
         'Il "Cresta" e "tre giorni" [a2025.md#0]',
         "«tre giorni» [a2023.md#0, a2025.md#0]",
         "«tre giorni» [a2025.md#0][a2023.md#0]",
+        "«tre giorni» [`a2025.md#0`]",
+        "«tre giorni» `[a2025.md#0]`",
+        "«tre giorni» [a2023.md#0-1, a2025.md#0]",
+        "«tre giorni» [a2025.md#4, 0]",
+        "«tre giorni» (a2025.md#0)",
     ],
 )
 def test_other_ways_to_write_a_citation_that_holds(versions, written):
@@ -164,6 +169,24 @@ def test_marks_and_accents_do_not_count(text, quoted):
     content = json.dumps({"segments": [{"id": "a [b], c.md#0", "source": "a [b], c.md", "date": "data non indicata", "text": text}]})
     assert check(f"«{quoted}» [a [b], c.md#0]", found_segments([run_with(content)]))[0].citation
     assert check("«file» [a [b], c.md#0]", found_segments([run_with(content)]))[0].citation is None
+
+
+@pytest.mark.parametrize("quoted,text", [
+    ("500 euro", "costa 1.500 euro"), ("costa 1", "costa 1.500 euro"), ("costa 1", "costa 1,5 euro"), ("5%", "sale del 3,5%"),
+    ("5 gradi", "fanno -5 gradi"), ("5 gradi", "fanno \u22125 gradi"), ("510 euro", "sono 5*10 euro"),
+])  # fmt: skip
+def test_part_of_a_number_is_not_a_quotation(quoted, text):
+    content = json.dumps({"segments": [{"id": "a.md#0", "source": "a.md", "date": "data non indicata", "text": text}]})
+    found = found_segments([run_with(content)])
+    assert check(f"«{quoted}» [a.md#0]", found)[0].citation is None
+    assert check(f"«{text}» [a.md#0]", found)[0].citation
+
+
+@pytest.mark.parametrize("where", ["[`a.md#1`]", "[a.md#1, 2]", "[a.md#1-2]", "(a.md#1)", "([a.md#1])", "[vedi a.md#1]", "[a.md#1 e a.md#2]"])
+@pytest.mark.parametrize("words", ["«inventato» ", ""])
+def test_a_made_up_citation_is_shown_however_it_is_written(where, words):
+    [one] = check(f"Costa dieci {words}{where}.", {})
+    assert one.citation is None
 
 
 def test_several_citations_in_order_each_once(versions):

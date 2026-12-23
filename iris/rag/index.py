@@ -18,7 +18,10 @@ from typing import Any
 from iris.schemas.knowledge import Chunk
 
 _MARKER = "current.json"
+_OURS = "made-by-iris"  # in every subfolder of ours: nothing else is ever deleted
 _NAME = "documents"
+_open_paths: set[str] = set()
+_paths_lock = threading.Lock()
 _MAKE = "make it again with python -m iris.rag.ingest"
 
 
@@ -63,6 +66,25 @@ def marker(folder: Path) -> Marker | None:
         raise IndexUnusable(f"the index of the documents cannot be read ({type(exc).__name__}): {_MAKE}") from exc
 
 
+@contextmanager
+def writer(folder: Path) -> Iterator[None]:
+    """One program at a time indexes; the system frees the place of one that was killed."""
+    with _told():
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        file = open(os.open(folder / "writer.lock", os.O_RDWR | os.O_CREAT, 0o600), "w")
+    with file:
+        try:
+            import fcntl
+        except ImportError:  # Windows: no protection
+            pass
+        else:
+            try:
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                raise IndexUnusable("another program is indexing the documents: wait for it to end") from None
+        yield
+
+
 class DocumentIndex:
     """Segments with their vectors, all of one embedding model.
 
@@ -75,6 +97,7 @@ class DocumentIndex:
         self._folder = folder
         self._lock = threading.RLock()  # the page looks while a Run searches
         self._client: Any = None
+        self._path: str | None = None
         self._segments: Any = None  # None: nothing is indexed
         self._marker: Marker | None = None
         self._aside: str | None = None  # the subfolder being built
@@ -86,24 +109,32 @@ class DocumentIndex:
 
     def _follow(self) -> None:
         """Open what is on disk now, when it is not what is open."""
-        if self._aside is not None or (now := marker(self._folder)) == self._marker:
-            return
-        self.close()
-        if now is None or (now.model != self.model and not now.segments):
-            return
-        if now.model != self.model:
-            raise EmbeddingMismatch(now.model, self.model)
-        with _told():
-            self._open(now.folder)
-            self._segments.count()
-        self._marker = now
+        while self._aside is None and (now := marker(self._folder)) != self._marker:
+            self.close()
+            if now is None or (now.model != self.model and not now.segments):
+                return
+            if now.model != self.model:
+                raise EmbeddingMismatch(now.model, self.model)
+            try:
+                with _told():
+                    if not (self._folder / now.folder).is_dir():
+                        raise FileNotFoundError(now.folder)  # Chroma would make it
+                    self._open(now.folder)
+                    self._segments.count()
+            except IndexUnusable:
+                self.close()
+                if marker(self._folder) == now:
+                    raise
+            else:
+                self._marker = now
 
     def _open(self, name: str, *, make: bool = False) -> None:
         import chromadb  # slow to import
         from chromadb.config import Settings
 
         # Chroma would otherwise send statistics of use to its makers.
-        self._client = chromadb.PersistentClient(str(self._folder / name), Settings(anonymized_telemetry=False))
+        self._path = _own_path(self._folder / name)
+        self._client = chromadb.PersistentClient(self._path, Settings(anonymized_telemetry=False))
         if make:
             self._segments = self._client.create_collection(
                 _NAME, embedding_function=None, configuration={"hnsw": {"space": "cosine"}}
@@ -116,18 +147,23 @@ class DocumentIndex:
         self._folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         name = f"index-{uuid.uuid4().hex[:12]}"
         (self._folder / name).mkdir(mode=0o700)  # also where the folder itself is open to others
+        (self._folder / name / _OURS).touch()
         self._aside = name
         self._open(name, make=True)
 
     def commit(self) -> None:
-        """What was built aside becomes the index; the one before is deleted."""
+        """What was built aside becomes the index, and the one before is deleted.
+
+        Without anything aside it only has the open programs read again, in case an earlier write
+        was cut short before telling them.
+        """
         with self._lock, _told():
-            if self._aside is None:
+            name, self._aside = self._aside or (self._marker and self._marker.folder), None
+            if name is None:
                 return
-            name, self._aside = self._aside, None
             self._mark(name)
             for path in self._folder.glob("index-*"):
-                if path.name != name:
+                if path.name != name and (path / _OURS).is_file():
                     shutil.rmtree(path, ignore_errors=True)
 
     def discard(self) -> None:
@@ -150,8 +186,13 @@ class DocumentIndex:
     def close(self) -> None:
         with self._lock:
             client, self._client, self._segments, self._marker = self._client, None, None, None
-            if client is not None:
-                client.close()
+            path, self._path = self._path, None
+            try:
+                if client is not None:
+                    client.close()
+            finally:
+                with _paths_lock:
+                    _open_paths.discard(path)
 
     def _reading[T](self, read: Callable[[Any], T], nothing: T) -> T:
         with self._lock:
@@ -236,6 +277,17 @@ class DocumentIndex:
 
     def _metadatas(self) -> list[dict]:
         return self._reading(lambda segments: segments.get(include=["metadatas"])["metadatas"], [])
+
+
+def _own_path(folder: Path) -> str:
+    """The folder written as no other opening has it: for the same path Chroma gives a client already
+    open, with the vectors it read then."""
+    path = str(folder)
+    with _paths_lock:
+        while path in _open_paths:
+            path += "/."
+        _open_paths.add(path)
+    return path
 
 
 def _largest_batch(client: Any) -> int:

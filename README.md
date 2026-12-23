@@ -264,12 +264,13 @@ mkdir -p documenti                               # put the files here, in subfol
 - **The texts are sent to OpenAI** to be indexed, and so is each question that searches them, also when the
   model is Claude: put in the folder only what may be sent. It needs `OPENAI_API_KEY` and costs a little, outside
   `IRIS_BUDGET_MAX_COST`. A file that did not change is not sent again.
-- A file may begin with a header that holds its date: `---`, `date: 2025-03-10`, `---`. An invalid date is an
-  error of that file. Without one the date is unknown: that of the file on disk is never used.
+- A file may begin with a header that holds its date: `---`, `date: 2025-03-10`, `---`, one
+  `name: value` a line. A date that cannot be read is an error of that file; text between two rules with neither
+  a date nor a title is text of the document. Without one the date is unknown: that of the file on disk is never used.
 - The whole-folder command also drops the documents that are no longer there. A file with an error is not indexed;
   one whose embeddings failed stays as it was. A file outside the folder is refused.
 - With another `IRIS_EMBEDDING_MODEL`, or a damaged index, the whole-folder command makes a new index, which takes
-  the place of the old one only when it is finished.
+  the place of the old one only when it is finished. One command at a time indexes.
 - An answer cites as `«words» [name.md#3]`. The program looks for those words in that passage, among those the
   conversation found (bold, italics, the shape of quotation marks and of spaces do not count), and prints `[source: ...]` or `[citation not verified: ...]` on standard error; the page
   shows them under the answer. A citation that holds proves the words, not the sentence built on them.

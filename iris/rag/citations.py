@@ -18,14 +18,15 @@ from iris.schemas.run import AgentRun
 
 TOOL = "search_docs"
 UNDATED = "data non indicata"
-# The words, then what may stand between them and the identifier.
-_QUOTED = re.compile(r'(?:«((?:[^«»]|«[^«»]*»)+)»|“([^“”]+)”|"([^"\n]+)")[\s.,;:*_(]*(?=\[)')
-_SEVERAL = re.compile(r"\[([^\[\]\n]{1,500}#\d+)\]")
-_BARE = re.compile(r"\[([^\[\]\n]+\.(?:md|txt)#\d+)\]", re.IGNORECASE)
+# The words, then what may stand between them and the identifier, in brackets of either shape.
+_QUOTED = re.compile(r'(?:«((?:[^«»]|«[^«»]*»)+)»|“([^“”]+)”|"([^"\n]+)")[\s.,;:*_`]*(?=\(?\[|\([^()\n]{1,500}#\d)')
+_BRACKETS = re.compile(r"\[([^\[\]\n]{1,500}#\d[^\[\]\n]{0,500})\]|\(([^()\[\]\n]{1,500}#\d[^()\[\]\n]{0,500})\)")
+_BARE = re.compile(r"\[[^\[\]\n]{1,500}\.(?:md|txt)#\d[^\[\]\n]{0,500}\]|\([^()\[\]\n]{1,500}\.(?:md|txt)#\d[^()\[\]\n]{0,500}\)", re.I)
+_NAMED = re.compile(r"(.*)#(\d+)(?:\s*[-–]\s*#?(\d+))?")
 _MARKS = str.maketrans(
-    {"“": '"', "”": '"', "«": '"', "»": '"', "’": "'", "‘": "'", "*": None, "`": None, "\u00ad": None, "\u2060": None}
+    {"“": '"', "”": '"', "«": '"', "»": '"', "’": "'", "‘": "'", "`": None, "\u00ad": None, "\u2060": None, "\u2212": "-"}
 )
-_UNDERSCORES = re.compile(r"(?<![^\W_])_+|_+(?![^\W_])")  # around words, not inside a name
+_EMPHASIS = re.compile(r"(?<![^\W_])[*_]+|[*_]+(?![^\W_])")  # around words, not inside a name or a sum
 
 
 @dataclass(frozen=True)
@@ -99,29 +100,49 @@ def check(answer: str, found: Found) -> list[Checked]:
 def _names(answer: str, at: int, found: Found) -> tuple[list[str], int]:
     """The identifiers in the brackets that begin here, and where they end."""
     names: list[str] = []
-    while answer.startswith("[", at):
+    if answer.startswith("([", at):
+        at += 1
+    while answer.startswith(("[", "("), at):
         known = next((n for n in found if answer.startswith(f"[{n}]", at)), None)  # a name may hold any character
         if known is not None:
             names.append(known)
             at += len(known) + 2
-        elif match := _SEVERAL.match(answer, at):
-            names += [match[1], *re.split(r"\s*[,;]\s*", match[1])]
+        elif match := _BRACKETS.match(answer, at):
+            names += _listed(match[1] or match[2])
             at = match.end()
         else:
             break
     return names, at
 
 
+def _listed(inside: str) -> Iterator[str]:
+    """`a.md#1, 2`, `a.md#1-2` and the like, one by one."""
+    inside = inside.replace("`", "").strip()
+    yield inside
+    source = ""
+    for part in re.split(r"\s*[,;]\s*|\s+e\s+", inside):
+        if match := _NAMED.fullmatch(part):
+            source = match[1] or source
+            first, last = int(match[2][:9]), int((match[3] or match[2])[:9])
+            for position in range(first, min(last, first + 20) + 1):
+                yield f"{source}#{position}"
+        elif source and part.isdecimal():
+            yield f"{source}#{part}"
+
+
 def _holds(quoted: str, text: str) -> bool:
     wanted, text = _plain(quoted), _plain(text)
     if not re.search(r"\w", wanted):
         return False
-    return re.search(rf"(?<!\w){re.escape(wanted)}(?!\w)", text) is not None
+    # Whole words, and whole numbers: neither «500» of 1.500, nor «5» of -5.
+    before = r"(?<!\w)(?<!\d[.,])(?<!^[-+])(?<!\s[-+])" if wanted[0].isdigit() else r"(?<!\w)"
+    after = r"(?!\w)(?![.,]\d)" if wanted[-1].isdigit() else r"(?!\w)"
+    return re.search(before + re.escape(wanted) + after, text) is not None
 
 
 def _plain(text: str) -> str:
     text = unicodedata.normalize("NFC", text).translate(_MARKS)
-    return " ".join(_UNDERSCORES.sub("", text).split())
+    return " ".join(_EMPHASIS.sub("", text).split())
 
 
 def source_lines(answer: str, runs: Iterable[AgentRun]) -> list[str]:
