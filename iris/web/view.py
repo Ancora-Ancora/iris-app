@@ -8,10 +8,14 @@ from datetime import datetime
 from itertools import zip_longest
 from typing import Any
 
+from iris.config import ConfigError
 from iris.exchange import Answer, Asked, Exchange, Fault, Limits
 from iris.harness.budget import is_spending_limit
 from iris.harness.tool_turn import Outcome
 from iris.live_conversation import ConversationState, Earlier, Known
+from iris.rag.citations import Found, check, found_segments
+from iris.rag.documents import Indexed
+from iris.rag.index import EmbeddingMismatch
 from iris.runtime.reports import SIMULATED, Report
 from iris.runtime.telemetry import shortened
 from iris.schemas.context import BUDGET_EXCEEDED
@@ -82,6 +86,12 @@ def _detail(tool: str, content: str) -> str | None:
             return None
         titles = [t for r in results if (t := _text(_field(r, "title")))]
         return "\n".join(titles) if titles else texts.NO_RESULTS
+    if tool == "search_docs":
+        found = _field(data, "segments")
+        if not isinstance(found, list):
+            return None
+        names = dict.fromkeys(t for s in found if (t := _text(_field(s, "source"))))
+        return "\n".join(names) or texts.NO_DOCUMENTS
     if tool == "save_note":
         return _text(_field(data, "content"))
     if tool == "set_reminder":
@@ -129,7 +139,7 @@ def _read(turn: int, position: int, outcome: Outcome, exchange: Exchange) -> Ste
     call, status = outcome.call, outcome.status
     arguments = _json(call.arguments)
     query = name = asked_text = None
-    if call.name == "search_web":
+    if call.name in ("search_web", "search_docs"):
         query = _text(_field(arguments, "query"))
     elif call.name == "send_message":
         asked = next((a for a in exchange.asked if (a.turn, a.position) == (turn, position)), None)
@@ -251,7 +261,32 @@ def _message(asked: Asked, step: Step | None) -> dict:
     }
 
 
-def _exchange(exchange: Exchange, limits: Limits) -> dict:
+def _sources(answer: str | None, found: Found) -> list[dict]:
+    """The Citations of an answer; one that does not hold has no origin."""
+    return [
+        {
+            "title": texts.NOT_VERIFIED
+            if one.citation is None
+            else visible_only(texts.source_title(one.citation.source_ref, one.date)),
+            "quoted": visible_only(one.quoted),
+            "holds": one.citation is not None,
+        }
+        for one in check(answer or "", found)
+    ]
+
+
+def _exchanges(state: ConversationState) -> list[dict]:
+    """Each with its Citations checked on what the Conversation had found by then."""
+    shown, found = [], {}
+    for exchange in state.exchanges:
+        if exchange.run is not None:
+            for name, segments in found_segments([exchange.run]).items():
+                found.setdefault(name, set()).update(segments)
+        shown.append(_exchange(exchange, exchange.limits or state.limits, found))
+    return shown
+
+
+def _exchange(exchange: Exchange, limits: Limits, found: Found) -> dict:
     steps = read_steps(exchange)
     by_key = {s.key: s for s in steps if s.tool == "send_message"}
     stopped = answer = details = None
@@ -269,6 +304,7 @@ def _exchange(exchange: Exchange, limits: Limits) -> dict:
         "messages": [_message(a, by_key.get((a.turn, a.position))) for a in exchange.asked],
         "stopped": stopped,
         "answer": _clean(answer),
+        "sources": _sources(answer if exchange.run is not None else None, found),
         "details": _clean(details),
         "ended": exchange.ended,
     }
@@ -343,6 +379,20 @@ def _memory(known: Known | None) -> dict:
             ],
         }
     return {"readable": known is None or profile is not None, **lists}
+
+
+def _knowledge(indexed: Indexed) -> dict:
+    match indexed.problem:
+        case None:
+            problem = None
+        case EmbeddingMismatch():
+            problem = texts.INDEX_OF_ANOTHER_MODEL
+        case ConfigError():
+            problem = texts.INDEX_WITHOUT_KEY
+        case _:
+            problem = texts.INDEX_UNREADABLE
+    listed = [_still(d.source_ref, texts.document_text(d.date, d.segments)) for d in indexed.documents]
+    return {"documents": listed, "problem": problem}
 
 
 def _saved(state: ConversationState, known: Known | None) -> list[dict] | None:
@@ -476,12 +526,13 @@ def page(state: ConversationState, known: Known | None = None) -> dict:
         "working": state.working,
         "unsaved": state.unsaved,
         "kept": state.kept,
-        "exchanges": [_exchange(e, e.limits or state.limits) for e in state.exchanges],
+        "exchanges": _exchanges(state),
         "saved": _saved(state, known),
         "pending": pending,
         "waiting": waiting,
         "records": {**views["records"], "earlier": earlier["records"]},
         "outbox": {**views["outbox"], "earlier": earlier["outbox"]},
         "memory": _memory(known),
+        "knowledge": _knowledge(Indexed() if known is None else known.indexed),
         "runs": _runs(known),
     }

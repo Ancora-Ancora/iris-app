@@ -177,7 +177,7 @@ def test_menu_has_the_entries_of_the_reference_in_order():
 def test_entries_not_yet_available_say_so_and_cannot_be_chosen():
     document = (STATIC / "index.html").read_text(encoding="utf-8")
     off = re.findall(r'<span class="([^"]*\boff\b[^"]*)" title="([^"]*)">(.*?)</span></span>', document)
-    assert len(off) == 11  # ten of the menu, and `Allega`
+    assert len(off) == 10  # nine of the menu, and `Allega`
     assert {title for _, title, _ in off} == {"Non ancora disponibile"}
     for _, _, inside in off:
         assert '<span class="sr">Non ancora disponibile' in inside
@@ -187,7 +187,7 @@ def test_entries_not_yet_available_say_so_and_cannot_be_chosen():
 def test_every_entry_that_leads_to_a_view_has_one(start):
     views = [attrs["data-view"] for _, attrs in start.tags if "data-view" in attrs]
     entries = [(attrs["data-entry"], attrs["href"]) for _, attrs in start.tags if "data-entry" in attrs]
-    assert views == ["", "attesa", "archivio", "posta", "memoria", "esecuzioni", "valutazioni"]
+    assert views == ["", "attesa", "archivio", "posta", "memoria", "conoscenza", "esecuzioni", "valutazioni"]
     assert sorted(name for name, _ in entries) == sorted(views)
     assert all(href == f"#{name}" for name, href in entries)
     assert all(attrs.get("data-title") for _, attrs in start.tags if "data-view" in attrs)
@@ -391,4 +391,4 @@ def test_every_colour_is_named_in_the_themes():
 
 def test_views_say_nothing_before_the_state_is_known(start):
     words = [attrs for _, attrs in start.tags if attrs.get("class") == "nothing"]
-    assert len(words) == 6 and all("hidden" in attrs for attrs in words)
+    assert len(words) == 7 and all("hidden" in attrs for attrs in words)
