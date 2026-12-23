@@ -3,7 +3,7 @@
 
 const PAUSE = 1000; // ms between the end of an update and the next one
 const PATIENCE = 5000; // ms after which the server is taken as not answering
-const NOTICING = 1000; // ms before a message just shown can be answered: longer than the slowest double click
+const NOTICING = 1000; // ms before a message just shown or uncovered can be answered: longer than the slowest double click
 const SILENT = "silent"; // the refusal of a server that does not answer
 
 const byId = (id) => document.getElementById(id);
@@ -195,8 +195,10 @@ function drawColumn({ summary, waiting, ...piles }) {
 
 /** Open or close the column where it is a sheet; on a wide screen nothing changes. */
 function setSheet(open) {
+  const closing = !open && bar.getAttribute("aria-expanded") === "true";
   document.querySelector("main").classList.toggle("sheet", open);
   bar.setAttribute("aria-expanded", open);
+  if (closing) holdAnswers();
 }
 
 /** Mark the request an item of the column came from, and bring the person there. */
@@ -288,13 +290,16 @@ function drawPending(waiting) {
   drawLeaving();
 }
 
-/** A message can appear under the pointer of a double click on the one before: nobody has read it yet. */
+/** Hold the answers for a while: a message that appears, or that the sheet or the confirmation stops covering, can be
+ * under the pointer of a double click made on something else.
+ */
 function holdAnswers() {
   clearTimeout(noticing);
   noticing = setTimeout(() => {
     noticing = null;
     drawControls();
   }, NOTICING);
+  drawControls();
 }
 
 /** The confirmation of a new Conversation says that the message waiting in the one it ends will not be sent. */
@@ -502,6 +507,7 @@ restartButton.addEventListener("click", () => {
 });
 // The browser gives the focus back to the button that opened the dialog, unless it is disabled.
 dialog.addEventListener("close", () => {
+  holdAnswers();
   const focused = document.activeElement;
   if (focused === document.body || !holds(focused)) thread.focus({ preventScroll: true });
 });

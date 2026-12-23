@@ -262,3 +262,14 @@ def test_a_message_just_shown_can_be_answered_after_a_while():
     assert "clearTimeout(noticing);" in hold  # a message shown meanwhile gets its whole time
     ended = re.search(r"noticing = setTimeout\(\(\) => \{(.*?)\n  \}, NOTICING\);", hold, re.DOTALL).group(1)
     assert [line.strip() for line in ended.strip().splitlines()] == ["noticing = null;", "drawControls();"]
+
+
+def test_a_message_uncovered_cannot_be_answered_yet():
+    """The second tap on what covered it, the sheet or the confirmation, falls where its answers now are."""
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    hold = re.search(r"function holdAnswers\(\) \{(.*?)\n\}", script, re.DOTALL).group(1)
+    assert re.search(r"NOTICING\);\s+drawControls\(\);$", hold)  # disabled at once, not at the next update
+    sheet = re.search(r"function setSheet\(open\) \{(.*?)\n\}", script, re.DOTALL).group(1)
+    assert "if (closing) holdAnswers();" in sheet
+    closed = re.search(r'dialog\.addEventListener\("close", \(\) => \{(.*?)\n\}\);', script, re.DOTALL).group(1)
+    assert "holdAnswers();" in closed
