@@ -30,12 +30,14 @@ from starlette.websockets import WebSocketClose
 from iris.config import ConfigError
 from iris.harness.database import DatabaseError
 from iris.live_conversation import Busy, Closed, LiveConversation, NotOpen, NotSaved
-from iris.web.view import page, trace
+from iris.runtime import reports
+from iris.web.view import page, report_cases, report_list, trace
 
 _ADDRESS = "127.0.0.1"  # never another: only this computer may reach the page
 _DEFAULT_PORT = 8700
 _LOWEST_PORT, _HIGHEST_PORT = 1024, 65535
 _PORT = re.compile(r"[0-9]{1,5}")
+_REPORTS = 20  # shown in the page
 _SECONDS_TO_END = 2  # for the answers in progress, once interrupted
 _STATIC = Path(__file__).parent / "static"
 _SECURITY_HEADERS = {
@@ -146,10 +148,10 @@ def create_app(live: LiveConversation, port: int) -> FastAPI:
         return _refusal(404, "not_saved")
 
     @app.exception_handler(LookupError)
-    def no_run(request: Request, error: Exception) -> JSONResponse:
+    def not_there(request: Request, error: Exception) -> JSONResponse:
         if type(error) is not LookupError:
             raise error  # a fault of the program, e.g. a KeyError
-        return _refusal(404, "no_run")
+        return _refusal(404, "not_there")
 
     @app.exception_handler(DatabaseError)
     def unreadable(request: Request, error: Exception) -> JSONResponse:
@@ -166,11 +168,16 @@ def create_app(live: LiveConversation, port: int) -> FastAPI:
 
     @app.get("/api/conversation")
     def state() -> JSONResponse:
-        return JSONResponse(page(live.state(), live.known()))
+        shown = report_list(reports.latest(reports.REPORTS, _REPORTS))
+        return JSONResponse({**page(live.state(), live.known()), "reports": shown})
 
     @app.get("/api/runs/{run_id}")
     def one_run(run_id: str) -> JSONResponse:
         return JSONResponse(trace(live.trace(run_id)))
+
+    @app.get("/api/reports/{name}")
+    def one_report(name: str) -> JSONResponse:
+        return JSONResponse(report_cases(reports.named(reports.REPORTS, name)))
 
     @app.post("/api/requests")
     def ask(body: _NewRequest) -> JSONResponse:

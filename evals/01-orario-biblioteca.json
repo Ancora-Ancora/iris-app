@@ -1,0 +1,26 @@
+{
+  "id": "01-orario-biblioteca",
+  "input": "A che ora apre la biblioteca comunale?",
+  "kind": "both",
+  "expectations": {
+    "contains": [
+      "alle 9"
+    ],
+    "stop_reason": "completed",
+    "tools_used": [
+      "search_web"
+    ],
+    "max_turns": 4
+  },
+  "script": [
+    [
+      {
+        "tool": "search_web",
+        "arguments": {
+          "query": "orari biblioteca comunale"
+        }
+      }
+    ],
+    "Secondo la ricerca simulata apre alle 9:00, da lunedì a sabato. [GOAL_COMPLETE]"
+  ]
+}

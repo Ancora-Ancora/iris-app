@@ -1,0 +1,45 @@
+{
+  "id": "02-memoria-tra-conversazioni",
+  "input": "A che ora ho la visita dalla dentista?",
+  "kind": "both",
+  "expectations": {
+    "contains": [
+      "15"
+    ],
+    "tools_used": [
+      "recall"
+    ],
+    "results_contain": [
+      "dentista"
+    ],
+    "max_turns": 4
+  },
+  "before": [
+    {
+      "input": "Ricorda che il 3 marzo alle 15 ho la visita dalla dentista.",
+      "script": [
+        [
+          {
+            "tool": "remember",
+            "arguments": {
+              "content": "Visita dalla dentista il 3 marzo alle 15",
+              "kind": "event"
+            }
+          }
+        ],
+        "Me lo ricorderò. [GOAL_COMPLETE]"
+      ]
+    }
+  ],
+  "script": [
+    [
+      {
+        "tool": "recall",
+        "arguments": {
+          "query": "visita dentista"
+        }
+      }
+    ],
+    "Il 3 marzo alle 15. [GOAL_COMPLETE]"
+  ]
+}

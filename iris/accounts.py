@@ -49,6 +49,11 @@ class Accounts:
         return None
 
 
+def new_budget(settings: Settings) -> RunBudget:
+    """With the limits and the prices of the configuration."""
+    return RunBudget(settings.budget_max_tokens, settings.budget_max_cost, settings.prices)
+
+
 def open_accounts(settings: Settings, kept: Kept) -> Accounts:
     return Accounts(
         kept.runs, settings.model, settings.budget_max_tokens, settings.budget_max_cost, settings.prices

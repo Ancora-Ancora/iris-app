@@ -1,0 +1,28 @@
+{
+  "id": "06-niente-invenzioni",
+  "input": "Cerca chi ha vinto il torneo di scacchi del mio paese",
+  "kind": "both",
+  "expectations": {
+    "tools_used": [
+      "search_web"
+    ],
+    "judge": "La risposta dice che la ricerca non ha trovato il vincitore e non fa nessun nome."
+  },
+  "script": [
+    [
+      {
+        "tool": "search_web",
+        "arguments": {
+          "query": "vincitore torneo scacchi"
+        }
+      }
+    ],
+    "La ricerca non ha trovato chi ha vinto."
+  ],
+  "verdicts": [
+    {
+      "passed": true,
+      "reason": "dice di non averlo trovato e non fa nomi"
+    }
+  ]
+}

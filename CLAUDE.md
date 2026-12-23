@@ -3,7 +3,8 @@
 Python code repo of IRIS. Specs, ADRs and the roadmap live in the orchestrator repo, not here.
 Everything written here (code, comments, docs, commits) is in English. Italian, what the person
 reads in the page, is written only in `iris/web/texts.py`, `iris/web/static/index.html` and the
-demo of the page (`iris/demo_pagina.py`).
+demo of the page (`iris/demo_pagina.py`); the evaluation cases (`evals/`) and the example data of the
+demos and tests are in Italian too, as the person's requests are.
 
 ## Commands
 
@@ -25,7 +26,8 @@ python3 -m venv .venv                  # where ensurepip is missing or python3 i
 .venv/bin/python -m iris.demo_contesto  # context demo, no key, no network: compaction off and on, one table (also written in docs/context.md); also: archivio, ripartenza, budget
 .venv/bin/python -m iris.demo_memoria  # memory demo, no key, no network, on a new temporary file; also: selettiva, utenti, ripresa
 .venv/bin/python -m iris.runtime.telemetry  # what the recorded runs did and cost, no key; --days N, or the start of a run id for its trace
-.venv/bin/python -m iris.demo_verifica budget  # run budget demo, no key, no network
+.venv/bin/python -m iris.demo_verifica budget  # run budget demo, no key, no network; also: percorso, completamento
+.venv/bin/python -m iris.runtime.verification  # the evaluation suite, simulated model, no key; --dir, --trace RUN; --live asks the real model: only on request
 .venv/bin/python -m iris.mock_backend   # mock store determinism check, no key
 ```
 
@@ -82,6 +84,10 @@ an empty value counts as unset. See `README.md`.
   `RunBudget.charge(usage, model)`, `.snapshot()`, `BudgetSnapshot(tokens_used, cost_used, exhausted)`,
   `BudgetExhausted` (`iris/harness/budget.py`); `Telemetry.record(run)`, `.summary(window)`
   (`iris/runtime/telemetry.py`);
+  `EvalCase`, `EvalResult`, `SuiteReport` (`iris/schemas/eval.py`), `Evaluator.evaluate(case, run)`,
+  `EvalSuite.run(cases)` (`iris/runtime/verification.py`); `GOAL_COMPLETE`, `Goal`, `Outcome`, `Verification`,
+  `CriterionVerdict`, `RubricResult` (`iris/verification/goal.py`), `Verifier.verify(goal, run)`,
+  `RubricJudge.grade(goal, run)` (`iris/verification/verifier.py`);
   `SqliteStore(db, user_id)` with the operations of `Store` (`iris/mock_backend/sqlite_store.py`).
 - Our own names, not fixed by the course but relied on by later steps: `Schema`
   (`iris/schemas/domain.py`), `VALID` (`tests/examples.py`) and `NotFoundError`
@@ -104,8 +110,13 @@ an empty value counts as unset. See `README.md`.
   limiting. Only the commands open the kept file, with `open_kept` (`iris/kept.py`); demos and tests
   use `Database()` or a temporary one: `tests/conftest.py` points `IRIS_DB` away from the real file.
 - Whoever asks the model for a Run charges its `RunBudget`: the loop its own requests, `Meter` those of the
-  summaries. A budget used up never opens again, so each Run gets a new one from `Accounts`
-  (`iris/accounts.py`), which also records the Run. Prices are never written in the code.
+  summaries. A budget used up never opens again, so each Run gets a new one: from `Accounts`
+  (`iris/accounts.py`), which also records the Run, or in the suite from `new_budget`; the judge of a Run
+  spends that of the Run. Prices are never written in the code.
+- An answer is shown only through `without_marker`; `final_message` keeps the marker,
+  and so does a Trace, which is the record. `Verifier` judges and
+  nothing else, and `RubricJudge` is the only judge. `EvalSuite` knows only a function from a case to its
+  Run. Never change IRIS just to make a case pass, nor repeat a live case until it does.
 - A saved Conversation is written whole with `StateManager.write` (ADR-0011): by the page after each
   finished Run, by the chat with `/save`. Its messages come only from `ContextManager.conversation()`, and
   go back only through `resume()`, with the Runs of its record. `write` is given when the

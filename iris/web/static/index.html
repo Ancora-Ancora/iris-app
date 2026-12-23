@@ -34,7 +34,7 @@
   <ul aria-labelledby="menu-controllo">
     <li><a class="entry" href="#esecuzioni" data-entry="esecuzioni"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h10"/></svg><span>Esecuzioni</span></a></li>
     <li><span class="entry off" title="Non ancora disponibile"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l5 2v4c0 3-2 5-5 6-3-1-5-3-5-6V4z"/></svg><span>Sicurezza</span> <span class="sr">Non ancora disponibile</span></span></li>
-    <li><span class="entry off" title="Non ancora disponibile"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8l3 4 7-8"/></svg><span>Valutazioni</span> <span class="sr">Non ancora disponibile</span></span></li>
+    <li><a class="entry" href="#valutazioni" data-entry="valutazioni"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8l3 4 7-8"/></svg><span>Valutazioni</span></a></li>
     <li><span class="entry off" title="Non ancora disponibile"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2h4M7 2v4l-4 7h10L9 6V2"/></svg><span>Laboratorio</span> <span class="sr">Non ancora disponibile</span></span></li>
   </ul>
   <h2 id="menu-conversazioni">Conversazioni</h2>
@@ -145,6 +145,13 @@
       <p class="nothing" hidden>Qui troverai quello che IRIS ha fatto per ogni richiesta, con tempi e costi.</p>
       </div></div>
     </section>
+    <section class="view" data-view="valutazioni" data-title="Valutazioni" hidden>
+      <div class="scroll" tabindex="0" role="region" aria-label="Valutazioni"><div class="column">
+      <p class="simulated">Le prove che misurano IRIS si avviano dal terminale: <code>python -m iris.runtime.verification</code></p>
+      <section class="pile" id="reports" hidden><h2>Prove</h2><ul></ul></section>
+      <p class="nothing" hidden>Qui troverai i risultati delle prove di IRIS.</p>
+      </div></div>
+    </section>
   </main>
 </div>
 
@@ -197,6 +204,14 @@
 
 <template id="run">
   <li class="thing"><details><summary><b class="title"></b><span class="when"></span><span class="more"></span></summary><ol class="turns"></ol><p class="details stop"></p><p class="alert" role="status" hidden>Non riesco a leggere questa esecuzione. Chiudila e riaprila per riprovare.</p></details></li>
+</template>
+
+<template id="report">
+  <li class="thing"><details><summary><b class="title"></b><span class="when"></span><span class="more"></span></summary><ol class="turns"></ol><p class="alert" role="status" hidden>Non riesco a leggere questa prova. Chiudila e riaprila per riprovare.</p></details></li>
+</template>
+
+<template id="case">
+  <li><b class="title"></b><p class="status"></p><ul class="notes"></ul></li>
 </template>
 
 <template id="turn">
