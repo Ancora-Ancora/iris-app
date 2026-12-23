@@ -3,6 +3,7 @@
 
 const PAUSE = 1000; // ms between the end of an update and the next one
 const PATIENCE = 5000; // ms after which the server is taken as not answering
+const NOTICING = 1000; // ms before a message just shown can be answered: longer than the slowest double click
 const SILENT = "silent"; // the refusal of a server that does not answer
 
 const byId = (id) => document.getElementById(id);
@@ -31,7 +32,8 @@ let conversation = null; // its id
 let drawn = []; // the text of each of its exchanges
 let working = false; // a Run is in progress
 let pending = null; // the message waiting for the person, as the state gives it
-let told = null; // the last one told to a screen reader: its Conversation and number
+let told = null; // the last one held and told to a screen reader: its Conversation and number
+let noticing = null; // the timer of NOTICING: while it runs, no message can be answered
 let online = false; // the last answer of the server came
 let sending = false; // an action is waiting for its answer
 let sent = 0; // the number of the last request to the server
@@ -112,7 +114,7 @@ function drawMessage({ number, outcome, title, why, name, channel, address, text
     box.querySelector(".yes").textContent = pending.button;
     for (const button of decide.children) {
       button.dataset.number = number;
-      button.disabled = !canDecide(); // as drawControls would, from the first draw
+      button.disabled = !canDecide(); // drawControls, after each draw, has the last word
     }
   }
   return box;
@@ -271,15 +273,28 @@ function show(state, text) {
   }
 }
 
-/** Tell that IRIS waits for the person: in the title, and once for each message to a screen reader. */
+/** Tell that IRIS waits for the person: in the title, and once for each message to a screen reader.
+ *
+ * A message just shown is also held: it cannot be answered at once.
+ */
 function drawPending(waiting) {
   document.title = pending ? document.body.dataset.waitingTitle : pageTitle;
   const key = pending && `${conversation} ${pending.number}`; // each server numbers from 1 again
   if (key && key !== told) {
     told = key;
+    holdAnswers();
     announce(`${waiting.text}: ${document.body.dataset.waitingNews}`);
   }
   drawLeaving();
+}
+
+/** A message can appear under the pointer of a double click on the one before: nobody has read it yet. */
+function holdAnswers() {
+  clearTimeout(noticing);
+  noticing = setTimeout(() => {
+    noticing = null;
+    drawControls();
+  }, NOTICING);
 }
 
 /** The confirmation of a new Conversation says that the message waiting in the one it ends will not be sent. */
@@ -288,7 +303,7 @@ function drawLeaving() {
   leavingLine.querySelector(".name").textContent = pending?.name ?? "";
 }
 
-const canDecide = () => online && !sending;
+const canDecide = () => online && !sending && noticing === null;
 
 function drawControls() {
   const ready = online && !working && !sending;
@@ -403,7 +418,7 @@ async function send(text, { fromBox }) {
  * The state of another Conversation does not hold the message: then a notice tells it.
  */
 async function decide(number, approve) {
-  if (!online || sending) return;
+  if (!canDecide()) return;
   const code = await act("/api/decisions", { conversation, number, approve });
   if (code === null) return;
   if (code === "closed") drawRefusal("decide-closed");

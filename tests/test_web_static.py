@@ -242,3 +242,23 @@ def test_a_message_waiting_is_told_by_conversation_and_number():
     body = re.search(r"function drawPending\(waiting\) \{(.*?)\n\}", script, re.DOTALL).group(1)
     assert "`${conversation} ${pending.number}`" in body
     assert "told = pending.number" not in body
+
+
+def test_a_message_just_shown_cannot_be_answered_yet():
+    """It may appear under the pointer of a double click on the one before: one yes approves only the call shown."""
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert int(re.search(r"const NOTICING = (\d+);", script).group(1)) >= 900  # the slowest double click
+    assert "const canDecide = () => online && !sending && noticing === null;" in script
+    pending = re.search(r"function drawPending\(waiting\) \{(.*?)\n\}", script, re.DOTALL).group(1)
+    new = re.search(r"if \(key && key !== told\) \{(.*?)\n  \}", pending, re.DOTALL).group(1)
+    assert "holdAnswers();" in new
+    decide = re.search(r"async function decide\(.*?\n}", script, re.DOTALL).group(0)
+    assert "if (!canDecide()) return;" in decide
+
+
+def test_a_message_just_shown_can_be_answered_after_a_while():
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    hold = re.search(r"function holdAnswers\(\) \{(.*?)\n\}", script, re.DOTALL).group(1)
+    assert "clearTimeout(noticing);" in hold  # a message shown meanwhile gets its whole time
+    ended = re.search(r"noticing = setTimeout\(\(\) => \{(.*?)\n  \}, NOTICING\);", hold, re.DOTALL).group(1)
+    assert [line.strip() for line in ended.strip().splitlines()] == ["noticing = null;", "drawControls();"]
