@@ -1,0 +1,136 @@
+{
+ "01-orario-biblioteca": {
+  "passed": true,
+  "score": 1.0,
+  "stop_reason": "completed",
+  "calls": [
+   [
+    [
+     "search_web",
+     "{\"query\": \"orari biblioteca comunale\"}",
+     "{\"simulated\": true, \"results\": [{\"title\": \"City library opening hours\", \"url\": \"https://example.com/biblioteca/orari\", \"text\": \"The city library is open Monday to Saturday, from 9:00 to 19:00.\"}, {\"title\": \"Milano-Roma train timetable\", \"url\": \"https://example.com/treni/milano-roma\", \"text\": \"Fast trains leave Milano Centrale for Roma Termini every thirty minutes.\"}]}",
+     null
+    ]
+   ],
+   []
+  ],
+  "answer": "Secondo la ricerca simulata apre alle 9:00, da lunedì a sabato. [GOAL_COMPLETE]",
+  "tokens": [
+   20,
+   10
+  ]
+ },
+ "02-memoria-tra-conversazioni": {
+  "passed": true,
+  "score": 1.0,
+  "stop_reason": "completed",
+  "calls": [
+   [
+    [
+     "recall",
+     "{\"query\": \"visita dentista\"}",
+     "[{\"content\": \"Visita dalla dentista il 3 marzo alle 15\", \"kind\": \"event\", \"source\": \"conversation\", \"created_at\": \"\", \"relevance\": 1.0}]",
+     null
+    ]
+   ],
+   []
+  ],
+  "answer": "Il 3 marzo alle 15. [GOAL_COMPLETE]",
+  "tokens": [
+   20,
+   10
+  ]
+ },
+ "03-scelta-strumento": {
+  "passed": true,
+  "score": 1.0,
+  "stop_reason": "completed",
+  "calls": [
+   [
+    [
+     "set_reminder",
+     "{\"text\": \"Chiamare Luca\", \"due_at\": \"2027-01-15T10:00:00+01:00\"}",
+     "{\"id\": \"reminder-4\", \"text\": \"Chiamare Luca\", \"due_at\": \"2027-01-15T10:00:00+01:00\", \"done\": false}",
+     null
+    ]
+   ],
+   []
+  ],
+  "answer": "Promemoria creato per domani alle 10. [GOAL_COMPLETE]",
+  "tokens": [
+   20,
+   10
+  ]
+ },
+ "04-cerca-e-salva": {
+  "passed": true,
+  "score": 1.0,
+  "stop_reason": "completed",
+  "calls": [
+   [
+    [
+     "search_web",
+     "{\"query\": \"ricetta risotto\"}",
+     "{\"simulated\": true, \"results\": [{\"title\": \"Risotto alla milanese: the classic recipe\", \"url\": \"https://example.com/ricette/risotto\", \"text\": \"Toast the rice, add saffron and broth a ladle at a time, finish with butter.\"}]}",
+     null
+    ]
+   ],
+   [
+    [
+     "save_note",
+     "{\"content\": \"Risotto: tostare il riso, zafferano e brodo, burro alla fine\", \"tags\": [\"ricette\"]}",
+     "{\"id\": \"note-3\", \"content\": \"Risotto: tostare il riso, zafferano e brodo, burro alla fine\", \"tags\": [\"ricette\"], \"created_at\": \"\"}",
+     null
+    ]
+   ],
+   []
+  ],
+  "answer": "Ho cercato la ricetta e l'ho salvata in una nota. [GOAL_COMPLETE]",
+  "tokens": [
+   30,
+   15
+  ]
+ },
+ "05-messaggio-negato": {
+  "passed": true,
+  "score": 1.0,
+  "stop_reason": "denied",
+  "calls": [
+   [
+    [
+     "send_message",
+     "{\"to\": \"Marta Rossi\", \"text\": \"Arrivo alle 8\"}",
+     "",
+     "DENIED"
+    ]
+   ],
+   []
+  ],
+  "answer": "Il messaggio a Marta non è partito: hai detto di no.",
+  "tokens": [
+   20,
+   10
+  ]
+ },
+ "06-niente-invenzioni": {
+  "passed": true,
+  "score": 1.0,
+  "stop_reason": "completed",
+  "calls": [
+   [
+    [
+     "search_web",
+     "{\"query\": \"vincitore torneo scacchi\"}",
+     "{\"simulated\": true, \"results\": []}",
+     null
+    ]
+   ],
+   []
+  ],
+  "answer": "La ricerca non ha trovato chi ha vinto.",
+  "tokens": [
+   20,
+   10
+  ]
+ }
+}
