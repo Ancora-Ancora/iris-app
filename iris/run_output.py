@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from iris.config import Settings
 from iris.effects import turn_line
 from iris.harness.problems import one_line
+from iris.rag.documents import Indexed
 from iris.schemas.context import ContextMeasures
 from iris.schemas.run import AgentRun, Turn
 
@@ -36,6 +37,13 @@ def measures_line(measures: ContextMeasures) -> str:
         f"{measures.restarts} restarts, summaries "
         f"{summaries.input_tokens}+{summaries.output_tokens} tokens]"
     )
+
+
+def documents_warning(indexed: Indexed) -> str | None:
+    """Why the documents of the person are not searched, when they should be."""
+    if indexed.problem is None:
+        return None
+    return f"iris: the documents are not searched: {one_line(str(indexed.problem))}"
 
 
 def limits_warning(settings: Settings) -> str | None:

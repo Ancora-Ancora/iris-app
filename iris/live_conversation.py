@@ -34,6 +34,7 @@ from iris.harness.turn_controller import Stop, TurnController
 from iris.kept import Kept, checkpoint
 from iris.mock_backend.sqlite_store import SqliteStore
 from iris.mock_backend.store import Store
+from iris.rag.documents import Documents, Indexed
 from iris.runtime.telemetry import RecordedRun
 from iris.schemas.context import ContextMeasures, ContextPolicy
 from iris.schemas.domain import Message, Note, Reminder
@@ -92,6 +93,7 @@ class Known:
     runs: tuple[RecordedRun, ...] = ()  # of every command, the last ended first
     week: dict | None = None  # `Telemetry.summary` of the last seven days
     runs_readable: bool = True
+    indexed: Indexed = Indexed()  # the documents IRIS may search
 
 
 @dataclass(frozen=True)
@@ -249,6 +251,7 @@ class _Conversation:
         model: str,
         found: Checkpoint | None = None,
         exchanges: tuple[Exchange, ...] = (),
+        documents: Documents | None = None,
     ) -> None:
         controller = self.controller = _PausingController(shared)
         memory = None if kept is None else kept.memory
@@ -262,7 +265,7 @@ class _Conversation:
         self.title = None if found is None else found.title
         self.saved_at = None if found is None else found.state.updated_at
         registry = _Watched(
-            build_registry(self.store, archive, memory),
+            build_registry(self.store, archive, memory, None if documents is None else documents.now().retriever),
             lambda outcome: on_step(self, outcome),
             lambda: self.provider.abandoned,
         )
@@ -340,6 +343,7 @@ class LiveConversation:
         controller: TurnController,
         kept: Kept | None = None,
         accounts: Accounts | None = None,
+        documents: Documents | None = None,
         on_run: Callable[[AgentRun, ContextMeasures], None] | None = None,
         spawn: Callable[[Callable[[], None]], None] = _start_thread,
     ) -> None:
@@ -351,6 +355,7 @@ class LiveConversation:
         self._numbers = itertools.count(1)  # of the Pending calls, taken with the lock held
         self._kept = kept
         self._accounts = accounts
+        self._documents = documents
         self._max_read_tokens = policy.max_tool_result_tokens
         self._new = lambda found=None, exchanges=(): _Conversation(
             provider,
@@ -364,6 +369,7 @@ class LiveConversation:
             "" if accounts is None else accounts.model,
             found,
             exchanges,
+            documents,
         )
         self._open = self._new()
         self._at_start = None if kept is None else self._open.at_start  # what is kept outlives each one
@@ -375,6 +381,11 @@ class LiveConversation:
             return self._open.state
 
     def known(self) -> Known:
+        """What IRIS knows of the person and their documents, read now."""
+        known = self._remembered()
+        return known if self._documents is None else replace(known, indexed=self._documents.now())
+
+    def _remembered(self) -> Known:
         """What IRIS knows of the person, read now: another program may have changed it."""
         if self._memory is None:
             return Known(UserProfile(user_id="nobody"))

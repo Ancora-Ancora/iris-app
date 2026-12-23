@@ -24,7 +24,8 @@ from iris.harness.turn_controller import TurnController
 from iris.kept import open_kept
 from iris.live_conversation import LiveConversation
 from iris.mock_backend.store import Store
-from iris.run_output import context_log, limits_warning, measures_line, stop_line
+from iris.rag.documents import Documents
+from iris.run_output import context_log, documents_warning, limits_warning, measures_line, stop_line
 from iris.schemas.context import BUDGET_EXCEEDED, ContextMeasures
 from iris.schemas.run import AgentRun, StopReason
 from iris.web.server import open_socket, parse_port, serve
@@ -142,6 +143,8 @@ def _run(args: argparse.Namespace) -> int:
         identity = load_system_prompt(str(settings.identity_path))
         port = parse_port(args.port)
         kept = open_kept(settings)
+        documents = Documents(settings)
+        indexed = documents.now()
         live = LiveConversation(
             provider,
             identity,
@@ -151,6 +154,7 @@ def _run(args: argparse.Namespace) -> int:
             ),
             kept=kept,
             accounts=open_accounts(settings, kept),
+            documents=documents,
             on_run=report.run_ended if args.verbose else None,
         )
         listener = open_socket(port)
@@ -172,9 +176,9 @@ def _run(args: argparse.Namespace) -> int:
                         f"identity={settings.identity_label}]",
                         file=sys.stderr,
                     )
-                warning = limits_warning(settings)
-                if warning:
-                    print(warning, file=sys.stderr)
+                for warning in (limits_warning(settings), documents_warning(indexed)):
+                    if warning:
+                        print(warning, file=sys.stderr)
                 serve(live, listener, port)
             finally:
                 _ignore_interruptions()

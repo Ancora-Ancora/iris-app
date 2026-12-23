@@ -8,7 +8,7 @@ from iris.rag.index import DocumentIndex
 from iris.rag.ingest import ingest
 from iris.rag.retriever import EmbeddingMismatch, Retriever, document_recall, document_reciprocal_rank
 from iris.schemas.knowledge import Chunk
-from tests.fakes import WordEmbeddings
+from iris.rag.scripted import WordEmbeddings
 
 
 @pytest.fixture

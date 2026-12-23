@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -35,6 +37,15 @@ class IndexedDocument:
     segments: int
 
 
+def stamp(folder: Path) -> tuple:
+    """It changes whenever the index does."""
+    found = []
+    for path in sorted(folder.glob(_FILE + "*")):  # with its journal, which comes and goes
+        with suppress(FileNotFoundError):
+            found.append((path.name, path.stat().st_mtime_ns, path.stat().st_size))
+    return tuple(found)
+
+
 def is_there(folder: Path) -> bool:
     """Whether something was ever indexed; it does not import Chroma."""
     return (folder / _FILE).is_file()
@@ -52,7 +63,7 @@ class DocumentIndex:
         try:
             folder.mkdir(parents=True, exist_ok=True, mode=0o700)
             # Chroma would otherwise send statistics of use to its makers.
-            client = chromadb.PersistentClient(str(folder), Settings(anonymized_telemetry=False))
+            client = self._client = chromadb.PersistentClient(str(folder), Settings(anonymized_telemetry=False))
             self._segments = self._open(client, model)
             built_with = self._segments.metadata["model"]
             if built_with != model:
@@ -72,8 +83,12 @@ class DocumentIndex:
             configuration={"hnsw": {"space": "cosine"}},
         )
 
+    def close(self) -> None:
+        self._client.close()
+
     def __len__(self) -> int:
-        return self._segments.count()
+        with _told():
+            return self._segments.count()
 
     def replace(self, source_ref: str, chunks: list[Chunk], vectors: list[list[float]], digest: str = "") -> None:
         """Make these the Segments of the document."""
@@ -107,15 +122,26 @@ class DocumentIndex:
         """The `k` Segments most similar to the vector, the most similar first."""
         if k < 1 or not len(self):
             return []
-        found = self._segments.query(
-            query_embeddings=[vector], n_results=k,
-            where=None if after is None else {"date": {"$gte": _number(after)}},
-        )
+        with _told():
+            found = self._segments.query(
+                query_embeddings=[vector], n_results=k,
+                where=None if after is None else {"date": {"$gte": _number(after)}},
+            )
         rows = zip(found["ids"][0], found["documents"][0], found["metadatas"][0], found["distances"][0], strict=True)
         return [Chunk(i, text, m["source"], m["position"], 1 - d, _date(m.get("date"))) for i, text, m, d in rows]
 
     def _metadatas(self) -> list[dict]:
-        return self._segments.get(include=["metadatas"])["metadatas"]
+        with _told():
+            return self._segments.get(include=["metadatas"])["metadatas"]
+
+
+@contextmanager
+def _told() -> Iterator[None]:
+    """An error of Chroma, e.g. on an index made again meanwhile with another model, as one of ours."""
+    try:
+        yield
+    except Exception as exc:
+        raise IndexUnusable(f"the index of the documents cannot be read: {type(exc).__name__}") from exc
 
 
 def _number(day: date) -> int:

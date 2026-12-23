@@ -1,9 +1,18 @@
 """Records of the documents IRIS may search."""
 
+import re
 from dataclasses import dataclass, field
 from datetime import date as Date
 
 STRATEGIES = ("recursive", "fixed")
+_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def day(text: str) -> Date:
+    """A date written as 2025-03-10; `ValueError` for any other form."""
+    if not _DAY.fullmatch(text):
+        raise ValueError("not a date like 2025-03-10")
+    return Date.fromisoformat(text)
 
 
 @dataclass(frozen=True)

@@ -11,7 +11,7 @@ from iris.rag.embeddings import EmbeddingError
 from iris.rag.index import DocumentIndex, EmbeddingMismatch, IndexUnusable
 from iris.rag.ingest import chunk, ingest, main
 from iris.schemas.knowledge import ChunkPolicy, IngestReport
-from tests.fakes import WordEmbeddings
+from iris.rag.scripted import WordEmbeddings
 
 LONG = "\n\n".join(f"Paragrafo {i}. " + "Una frase qualunque del testo. " * 8 for i in range(12))
 

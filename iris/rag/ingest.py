@@ -18,14 +18,13 @@ from iris.config import ConfigError, Settings, load_settings
 from iris.harness.problems import one_line
 from iris.rag.embeddings import EmbeddingError, Embeddings, embedding_name, embeddings_from_config
 from iris.rag.index import DocumentIndex, IndexUnusable
-from iris.schemas.knowledge import Chunk, ChunkPolicy, IngestReport
+from iris.schemas.knowledge import Chunk, ChunkPolicy, IngestReport, day
 from iris.schemas.text import is_blank, visible_only
 
 SUFFIXES = (".md", ".txt")
 _LARGEST = 5_000_000  # bytes
 _HEADER = re.compile(r"\A---[ \t]*\n(.*?)^---[ \t]*(?:\n|\Z)", re.DOTALL | re.MULTILINE)
 _DATE = re.compile(r"^date[ \t]*:(.*)$", re.MULTILINE)
-_DAY = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
 _CUTS = ("\n\n", "\n", ". ", " ")  # where to cut, the best first
 
 
@@ -91,9 +90,7 @@ def _declared(header: str) -> date | None:
         return None
     value = found[1].strip().strip("'\"")
     try:
-        if not _DAY.fullmatch(value):
-            raise ValueError
-        return date.fromisoformat(value)
+        return day(value)
     except ValueError:
         raise _BadFile("its date is not valid: write it as 2025-03-10") from None
 
@@ -135,17 +132,17 @@ def ingest(
                 errors[given] = "another document given has the same name"
             continue
         try:
-            text, day = _read(Path(given))
+            text, declared = _read(Path(given))
         except _BadFile as error:
             errors[given] = str(error)
             index.remove(source)
             continue
         seen.add(source)
-        digest = hashlib.sha256(repr((text, day, policy)).encode()).hexdigest()
+        digest = hashlib.sha256(repr((text, declared, policy)).encode()).hexdigest()
         if known.get(source, ("", 0))[0] == digest:
             segments += known[source][1]
         else:
-            cut = [replace(c, id=f"{source}#{c.position}", source_ref=source, date=day) for c in chunk(text, policy)]
+            cut = [replace(c, id=f"{source}#{c.position}", source_ref=source, date=declared) for c in chunk(text, policy)]
             index.replace(source, cut, embeddings.embed_documents([c.content for c in cut]), digest)
             segments += len(cut)
         files += 1
