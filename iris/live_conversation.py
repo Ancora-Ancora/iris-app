@@ -276,7 +276,7 @@ class _Conversation:
         """Called with the lock held: nothing more of this Conversation reaches its state."""
         self.provider.abandoned = True
         if self.pending is not None:
-            # Overwrites a yes already given, on purpose: the waking path checks `abandoned` first.
+            # Overwrites a yes already given, on purpose: the waking path refuses it anyway, for `abandoned`.
             self.pending.answer = Answer.NO
             self.pending.decided.set()
 

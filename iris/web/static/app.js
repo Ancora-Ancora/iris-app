@@ -193,7 +193,7 @@ function drawColumn({ summary, waiting, ...piles }) {
   bar.hidden = false;
 }
 
-/** Open or close the column where it is a sheet; on a wide screen nothing changes. */
+/** Open or close the column where it is a sheet; on a wide screen it looks the same. Closing it holds the answers. */
 function setSheet(open) {
   const closing = !open && bar.getAttribute("aria-expanded") === "true";
   document.querySelector("main").classList.toggle("sheet", open);
