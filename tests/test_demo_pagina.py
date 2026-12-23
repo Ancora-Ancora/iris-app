@@ -29,7 +29,7 @@ def free_port() -> int:
         return probe.getsockname()[1]
 
 
-def denying_live(approve: bool = False):
+def answering_live(approve: bool = False):
     """The demo's Conversation; each request is pursued before `ask` returns, each message
     answered with `approve`."""
     spawn = Answering(approve=approve, timeout=10)
@@ -39,7 +39,7 @@ def denying_live(approve: bool = False):
 
 @pytest.fixture
 def client():
-    return TestClient(create_app(denying_live(), 8700), base_url=HERE, headers={"origin": HERE})
+    return TestClient(create_app(answering_live(), 8700), base_url=HERE, headers={"origin": HERE})
 
 
 def send(client, text: str) -> dict:
@@ -74,7 +74,7 @@ def test_a_message_denied_and_said_not_sent(client):
 
 
 def test_a_message_approved_and_said_sent():
-    client = TestClient(create_app(denying_live(approve=True), 8700), base_url=HERE, headers={"origin": HERE})
+    client = TestClient(create_app(answering_live(approve=True), 8700), base_url=HERE, headers={"origin": HERE})
     exchange = send(client, MESSAGE)
     assert [step["status"] for step in exchange["steps"]] == ["done"]
     assert exchange["messages"][0]["title"] == "Messaggio inviato"
@@ -87,7 +87,7 @@ def test_a_message_approved_that_fails_is_said_not_sent_in_iris_voice(monkeypatc
         raise RuntimeError("telegram is down")
 
     monkeypatch.setattr(send_message._SendMessage, "__call__", down)
-    client = TestClient(create_app(denying_live(approve=True), 8700), base_url=HERE, headers={"origin": HERE})
+    client = TestClient(create_app(answering_live(approve=True), 8700), base_url=HERE, headers={"origin": HERE})
     exchange = send(client, MESSAGE)
     assert [step["status"] for step in exchange["steps"]] == ["failed"]
     assert exchange["answer"] == "Non sono riuscita a inviare il messaggio a Marta."
@@ -119,7 +119,7 @@ def test_a_note_and_a_message_in_the_same_turn_the_message_waits():
 
 
 def test_the_seventh_request_denied_keeps_the_note():
-    client = TestClient(create_app(denying_live(), 8700), base_url=HERE, headers={"origin": HERE})
+    client = TestClient(create_app(answering_live(), 8700), base_url=HERE, headers={"origin": HERE})
     exchange = send(client, RECIPE_AND_MESSAGE)
     assert [s["status"] for s in exchange["steps"]] == ["done", "denied"]
     assert exchange["answer"] == "Non ho inviato il messaggio a Marta: hai scelto di non inviarlo."
@@ -192,7 +192,7 @@ def test_eleven_requests_compact_the_context_without_a_budget_error(client):
 
 @pytest.mark.parametrize("order", [demo.REQUESTS, demo.REQUESTS[::-1], (STORY, *demo.REQUESTS[:5])])
 def test_the_suggested_requests_sent_once_show_a_summary(order):
-    client = TestClient(create_app(denying_live(), 8700), base_url=HERE, headers={"origin": HERE})
+    client = TestClient(create_app(answering_live(), 8700), base_url=HERE, headers={"origin": HERE})
     exchanges = [send(client, text) for text in order]
     state = client.get("/api/conversation").json()
     assert any(e["notice"] for e in state["exchanges"])

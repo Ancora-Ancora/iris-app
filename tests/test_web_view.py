@@ -55,7 +55,7 @@ def live(provider, *, policy=ContextPolicy(), controller=None) -> LiveConversati
     return spawn.live
 
 
-def not_sent(turn, position, name, channel, address, text, *, number=1, answer=Answer.NO):
+def message_asked(turn, position, name, channel, address, text, *, number=1, answer=Answer.NO):
     """A message put to the person, by default denied."""
     return Asked(number, turn, position, name, channel, address, text, answer)
 
@@ -250,7 +250,7 @@ def test_a_message_not_sent_names_its_recipient_and_goes_in_messages():
 
 
 def test_a_message_sent_or_failed_in_a_hand_made_record():
-    unsent = not_sent(1, 1, "Marta", "email", "m@x", "Ciao")
+    unsent = message_asked(1, 1, "Marta", "email", "m@x", "Ciao")
     steps = by_hand(
         ok(call("save_note")),
         ok(call("send_message", id="c2"), "{}"),
@@ -268,7 +268,7 @@ def test_the_name_in_a_denied_message_is_matched_by_turn_and_position():
         Turn(1, [call("save_note"), call("send_message", id="a")], [ToolResult("c1", "{}"), ToolResult("a", "", DENIED)], None),
         Turn(2, [call("send_message", id="b")], [ToolResult("b", "", DENIED)], None),
     ]
-    asked = (not_sent(1, 1, "Uno", "email", "u", "t"), not_sent(2, 0, "Due", "email", "d", "t", number=2))
+    asked = (message_asked(1, 1, "Uno", "email", "u", "t"), message_asked(2, 0, "Due", "email", "d", "t", number=2))
     exchange = Exchange("r", turns=tuple(turns), asked=asked)
     shown_ = page(ConversationState("i", True, Limits(8, None, None), (exchange,)))["exchanges"][0]
     assert texts(shown_)[1:] == ["Messaggio a Uno non inviato", "Messaggio a Due non inviato"]
@@ -550,7 +550,7 @@ def test_a_failed_note_and_reminder_carry_the_error_as_detail():
 
 @pytest.mark.parametrize("answer", [Answer.WAITING, Answer.YES])
 def test_a_message_not_denied_is_not_shown_as_denied(answer):
-    asked = not_sent(1, 0, "Marta Rossi", "telegram", "@marta_rossi", "Ciao", answer=answer)
+    asked = message_asked(1, 0, "Marta Rossi", "telegram", "@marta_rossi", "Ciao", answer=answer)
     (message,) = by_hand(ok(call("send_message")), asked=[asked])["messages"]
     assert message["outcome"] != "denied"
 
@@ -622,7 +622,7 @@ def test_a_later_done_in_another_request_does_not_put_a_failure_right():
 
 
 def test_a_denied_message_is_missed_with_its_text():
-    unsent = not_sent(1, 0, "Marta Rossi", "telegram", "@marta_rossi", "Arrivo alle 8")
+    unsent = message_asked(1, 0, "Marta Rossi", "telegram", "@marta_rossi", "Arrivo alle 8")
     column = column_of(ended(bad(call("send_message"), DENIED), asked=[unsent]))
     assert column["missed"] == [{"title": "Messaggio a Marta Rossi", "text": "Arrivo alle 8", "exchange": 0}]
     assert column["messages"] == [] and column["summary"] == "Ancora niente di fatto"
@@ -638,8 +638,8 @@ def test_a_message_approved_and_failed_is_missed_though_a_later_one_is_sent():
     marta = call("send_message", {"to": "marta", "text": "Arrivo alle 8"}, "c1")
     luca = call("send_message", {"to": "luca", "text": "Ciao"}, "c2")
     asked = [
-        not_sent(1, 0, "Marta Rossi", "telegram", "@marta_rossi", "Arrivo alle 8", number=1, answer=Answer.YES),
-        not_sent(1, 1, "Luca Bianchi", "email", "luca@example.com", "Ciao", number=2, answer=Answer.YES),
+        message_asked(1, 0, "Marta Rossi", "telegram", "@marta_rossi", "Arrivo alle 8", number=1, answer=Answer.YES),
+        message_asked(1, 1, "Luca Bianchi", "email", "luca@example.com", "Ciao", number=2, answer=Answer.YES),
     ]
     column = column_of(ended(bad(marta), ok(luca), asked=asked))
     assert [m["title"] for m in column["messages"]] == ["Luca Bianchi"]
@@ -649,7 +649,7 @@ def test_a_message_approved_and_failed_is_missed_though_a_later_one_is_sent():
 def test_a_message_never_put_to_the_person_and_then_sent_is_not_missed():
     unknown = call("send_message", {"to": "Mrta", "text": "Arrivo alle 8"}, "c1")
     marta = call("send_message", {"to": "Marta", "text": "Arrivo alle 8"}, "c2")
-    asked = [not_sent(1, 1, "Marta Rossi", "telegram", "@marta_rossi", "Arrivo alle 8", answer=Answer.YES)]
+    asked = [message_asked(1, 1, "Marta Rossi", "telegram", "@marta_rossi", "Arrivo alle 8", answer=Answer.YES)]
     column = column_of(ended(bad(unknown), ok(marta), asked=asked))
     assert column["missed"] == [] and len(column["messages"]) == 1
 
@@ -677,7 +677,7 @@ def test_the_column_is_json_and_clean():
 # the Pending call and the outcome of a message
 
 def with_asked(*steps, answer=Answer.WAITING, name="Marta Rossi"):
-    asked = not_sent(1, 0, name, "telegram", "@marta_rossi", "Arrivo alle 8", answer=answer)
+    asked = message_asked(1, 0, name, "telegram", "@marta_rossi", "Arrivo alle 8", answer=answer)
     turns = (Turn(1, [c for c, _ in steps], [r for _, r in steps], None),) if steps else ()
     exchange = Exchange("Scrivi a Marta", turns=turns, asked=(asked,))
     return page(ConversationState("id", True, Limits(8, None, None), (exchange,)))
@@ -750,7 +750,7 @@ def test_the_steps_of_the_turn_in_progress_follow_those_of_the_turns():
 def test_a_message_in_the_turn_in_progress_is_matched_by_its_future_turn_index():
     done = Turn(1, [call("save_note")], [ToolResult("c1", "{}")], None)
     now = (Outcome(call("send_message", id="s"), ToolResult("s", "")),)
-    asked = not_sent(2, 0, "Marta Rossi", "telegram", "@m", "Ciao", answer=Answer.YES)
+    asked = message_asked(2, 0, "Marta Rossi", "telegram", "@m", "Ciao", answer=Answer.YES)
     exchange = Exchange("r", turns=(done,), current=now, asked=(asked,))
     view = page(ConversationState("id", True, Limits(8, None, None), (exchange,)))
     assert view["exchanges"][0]["messages"][0]["outcome"] == "sent"

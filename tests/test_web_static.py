@@ -172,7 +172,7 @@ def test_sheet_starts_closed(start):
 
 
 def test_page_holds_the_words_of_a_message_waiting_for_the_person(start):
-    """The words of the question are the page's; names, addresses and the button come from the state."""
+    """The words around the message are the page's; names, addresses and the button come from the state."""
     words = " ".join(start.texts) + " " + " ".join(
         value for _, attrs in start.tags for name, value in attrs.items() if name.startswith("data-") and value
     )
@@ -211,13 +211,13 @@ def test_a_message_box_can_hold_the_focus_its_buttons_leave():
     assert 'tabindex="-1"' in message
 
 
-def test_steps_of_a_turn_in_progress_come_before_its_question():
+def test_steps_of_a_turn_in_progress_come_before_its_pending_call():
     """What the Turn already did is shown above the message waiting for the person (Rest of the request)."""
     document = (STATIC / "index.html").read_text(encoding="utf-8")
     exchange = re.search(r'<template id="exchange">(.*?)</template>', document, re.DOTALL).group(1)
     assert exchange.index('class="steps"') < exchange.index('class="asked"')
     script = (STATIC / "app.js").read_text(encoding="utf-8")
-    assert "folded.after(steps)" not in script  # a Turn in progress puts its steps back above the question
+    assert "folded.after(steps)" not in script  # a Turn in progress puts its steps back above the Pending call
 
 
 def test_an_answer_to_a_conversation_already_ended_is_told():
