@@ -49,9 +49,9 @@ the three. This is the output of the command, and a test checks that this docume
 
 | configuration | budget | share | recent | requests | total | peak | reused | compactions | restarts | summaries | facts kept |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| off | 100000 | 1 | 6 | 30 | 60302 | 2941 | 57361 | 0 | 0 | 0+0 | 3 of 3 |
-| on | 2500 | 0.8 | 6 | 30 | 48851 | 1973 | 45228 | 2 | 0 | 1700+247 | 3 of 3 |
-| on, aggressive | 2500 | 0.7 | 2 | 30 | 44944 | 1749 | 41365 | 3 | 0 | 2169+351 | 2 of 3 |
+| off | 100000 | 1 | 6 | 30 | 60272 | 2940 | 57332 | 0 | 0 | 0+0 | 3 of 3 |
+| on | 2500 | 0.8 | 6 | 30 | 48821 | 1972 | 45199 | 2 | 0 | 1700+247 | 3 of 3 |
+| on, aggressive | 2500 | 0.7 | 2 | 30 | 44914 | 1748 | 41336 | 3 | 0 | 2169+351 | 2 of 3 |
 
 Configuration "on, aggressive": first fact lost "4817"; no request holds it after exchange 25 of 30; still in the archive at arc-1, arc-2, arc-3.
 

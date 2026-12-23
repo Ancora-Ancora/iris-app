@@ -65,3 +65,16 @@ Test: `tests/live/test_live_memory.py::test_told_in_one_program_known_in_the_nex
 - The first program is told "Vivo a Valencia e sono vegana" in passing: the Profile must hold both. The second is asked what to cook: whether its answer takes the diet into account is read by a person and recorded in Notes.
 
 Outcome: not run yet.
+
+## 07-framework-rag-c: live runs of the memory by meaning and of the web search
+
+Tests: `tests/live/test_live_meaning.py` and `tests/live/test_live_web_search.py`, on OpenAI, with the key of the person.
+
+```
+.venv/bin/python -m pytest -m live tests/live/test_live_meaning.py tests/live/test_live_web_search.py -s
+```
+
+- Memory: «L'utente vive a Valencia.» is kept and looked for with «città o località in cui vivo». Recorded: model and similarity (the course measured 0.48; not a criterion).
+- Web: a recent fact is asked with `IRIS_WEB_SEARCH=openai`. Recorded: model, question, addresses, answer. The answer must hold an address that was found.
+
+Outcome: not run yet.

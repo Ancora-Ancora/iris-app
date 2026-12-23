@@ -26,6 +26,7 @@ DEFAULT_INDEX = Path("data") / "knowledge"
 DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small"
 DEFAULT_MIN_SCORE = 0.3  # right for the default model; to be tuned again for another
 DEFAULT_OWNER = "local"
+SIMULATED_WEB_SEARCH, REAL_WEB_SEARCH = "simulated", "openai"
 DEFAULT_MAX_TURNS = 8
 _CONTEXT_DEFAULTS = ContextPolicy()
 _DIGITS = re.compile(r"[0-9]+")
@@ -62,6 +63,7 @@ class Settings:
     retrieval_min_score: float = DEFAULT_MIN_SCORE
     docs_path: Path = PROJECT_ROOT / DEFAULT_DOCS
     index_path: Path = PROJECT_ROOT / DEFAULT_INDEX
+    web_search: str = SIMULATED_WEB_SEARCH
 
 
 def parse_env_file(path: Path) -> dict[str, str]:
@@ -167,6 +169,10 @@ def load_settings(
     if score_raw is not None and not (_SCORE.fullmatch(score_raw) and -1 <= float(score_raw) <= 1):
         raise ConfigError("IRIS_RETRIEVAL_MIN_SCORE must be a number from -1 to 1")
 
+    search = pick("IRIS_WEB_SEARCH") or SIMULATED_WEB_SEARCH
+    if search not in (SIMULATED_WEB_SEARCH, REAL_WEB_SEARCH):
+        raise ConfigError(f"IRIS_WEB_SEARCH must be {SIMULATED_WEB_SEARCH} or {REAL_WEB_SEARCH}")
+
     def folder(name: str, default: Path) -> Path:
         raw = pick(name)
         try:
@@ -207,6 +213,7 @@ def load_settings(
         retrieval_min_score=DEFAULT_MIN_SCORE if score_raw is None else float(score_raw),
         docs_path=folder("IRIS_DOCS", DEFAULT_DOCS),
         index_path=folder("IRIS_INDEX", DEFAULT_INDEX),
+        web_search=search,
     )
 
 

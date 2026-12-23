@@ -3,25 +3,34 @@
 from __future__ import annotations
 
 import json
+import logging
+import math
 import re
 import sqlite3
+import sys
 import unicodedata
+from array import array
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from typing import Any
 
 from iris.config import DEFAULT_OWNER
 from iris.harness.database import Database
 from iris.harness.problems import one_line
+from iris.rag.embeddings import EmbeddingError, Embeddings, embedding_name
 from iris.schemas.context import PROFILE_MARK
 from iris.schemas.memory import MemoryEntry, UserProfile
 from iris.schemas.text import is_blank, text_problem
 
 MAX_ENTRIES = 60  # of the Profile: it is in every request and is never compacted
 MAX_LENGTH = 200  # of each of its texts
+MIN_SIMILARITY = 0.3  # of a Memory found by meaning; right for the default model
 
 _PAIRS = ("preferences", "known_people")
 _FACTS = "stable_facts"
 _SHORT = 3
+
+_log = logging.getLogger(__name__)
 
 
 def _words(text: str) -> set[str]:
@@ -34,6 +43,31 @@ def _asked_words(query: str) -> set[str]:
         raise ValueError("the query is blank")
     words = _words(query)
     return {w for w in words if len(w) >= _SHORT} or words
+
+
+def _unit(vector: Sequence[float]) -> list[float] | None:
+    """The vector with length 1; None when it has no direction to compare."""
+    try:
+        length = math.hypot(*vector)
+        return [x / length for x in vector] if 0 < length < math.inf else None
+    except TypeError:
+        return None
+
+
+def _packed(vector: list[float]) -> bytes:
+    """32-bit numbers, the least significant byte first on every computer."""
+    numbers = array("f", vector)
+    if sys.byteorder == "big":
+        numbers.byteswap()
+    return numbers.tobytes()
+
+
+def _unpacked(data: bytes) -> array:
+    numbers = array("f")
+    numbers.frombytes(data)
+    if sys.byteorder == "big":
+        numbers.byteswap()
+    return numbers
 
 
 def _checked(text: Any) -> str:
@@ -89,13 +123,20 @@ def _entry(row: tuple) -> MemoryEntry:
 
 
 class MemoryStore:
-    """What is kept of one Owner. Failures of the file are `DatabaseError`, never silent."""
+    """What is kept of one Owner. Failures of the file are `DatabaseError`, never silent.
 
-    def __init__(self, db: Database, user_id: str = DEFAULT_OWNER) -> None:
+    With `embeddings` a Memory is found by its meaning, else by its words. A failure of theirs
+    never loses a Memory: that one is found by words.
+    """
+
+    def __init__(
+        self, db: Database, user_id: str = DEFAULT_OWNER, embeddings: Embeddings | None = None
+    ) -> None:
         if not isinstance(user_id, str) or is_blank(user_id):
             raise ValueError("the owner of a memory needs a name")
         self._db = db
         self._user_id = user_id
+        self._embeddings = embeddings
 
     @property
     def user_id(self) -> str:
@@ -103,11 +144,12 @@ class MemoryStore:
 
     def for_user(self, user_id: str) -> MemoryStore:
         """Another view on the same file; this one keeps its Owner. For the code that starts IRIS."""
-        return MemoryStore(self._db, user_id)
+        return MemoryStore(self._db, user_id, self._embeddings)
 
     # Memories
 
     def remember(self, entry: MemoryEntry) -> str:
+        vector = self._vector(entry.content)  # before the transaction: the service may be slow
         with self._db.transaction() as run:
             run.execute(
                 "INSERT INTO memories (id, user_id, kind, content, source, created_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -116,20 +158,65 @@ class MemoryStore:
                     entry.created_at.astimezone(timezone.utc).isoformat(),
                 ),
             )  # fmt: skip
+            if vector is not None:
+                run.execute(
+                    "INSERT INTO memory_vectors (memory_id, user_id, model, vector) VALUES (?, ?, ?, ?)",
+                    (entry.id, self._user_id, embedding_name(self._embeddings), _packed(vector)),
+                )
         return entry.id
 
     def recall(self, query: str, k: int = 5) -> list[MemoryEntry]:
-        """At most `k` Memories sharing words with the query, the most relevant and recent first."""
+        """At most `k` Memories that answer the query, the most relevant and recent first.
+
+        One with a vector of the model in use is as relevant as its meaning is similar, and is left
+        out below `MIN_SIMILARITY`; any other as the share of the words of the query it has.
+        """
         if k < 1:
             raise ValueError("at least one memory must be asked")
         asked = _asked_words(query)
+        if not asked:
+            return []
+        vectors = self._vectors()
+        wanted = self._vector(query, asking=True) if vectors else None
         found = []
         for entry in self.all():
-            shared = len(asked & _words(entry.content))
-            if shared:
-                found.append(entry.model_copy(update={"relevance": shared / len(asked)}))
+            vector = vectors.get(entry.id)
+            alike = math.nan
+            if wanted is not None and vector is not None and len(vector) == len(wanted):
+                alike = math.sumprod(wanted, vector)
+            if math.isfinite(alike):  # a damaged vector is as none
+                relevance = min(alike, 1.0)
+                enough = relevance >= MIN_SIMILARITY
+            else:
+                relevance = len(asked & _words(entry.content)) / len(asked) if asked else 0.0
+                enough = relevance > 0
+            if enough:
+                found.append(entry.model_copy(update={"relevance": relevance}))
         found.sort(key=lambda e: (e.relevance, e.created_at), reverse=True)
         return found[:k]
+
+    def _vector(self, text: str, asking: bool = False) -> list[float] | None:
+        """The vector of a text, or None when it cannot be had."""
+        if self._embeddings is None:
+            return None
+        try:
+            found = self._embeddings.embed_query(text) if asking else self._embeddings.embed_documents([text])[0]
+        except EmbeddingError as error:
+            _log.info("found by words: %s", error)
+            return None
+        return _unit(found)
+
+    def _vectors(self) -> dict[str, array]:
+        """Those of the model in use, by Memory."""
+        if self._embeddings is None:
+            return {}
+        with self._db.reading() as run:
+            rows = run.execute(
+                "SELECT memory_id, vector FROM memory_vectors WHERE user_id = ? AND model = ?",
+                (self._user_id, embedding_name(self._embeddings)),
+            ).fetchall()
+        with self._db.decoding():
+            return {ref: _unpacked(data) for ref, data in rows}
 
     def latest(self, limit: int) -> list[MemoryEntry]:
         return sorted(self.all(), key=lambda e: e.created_at, reverse=True)[:limit]

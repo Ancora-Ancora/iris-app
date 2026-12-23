@@ -25,6 +25,7 @@ from iris.kept import open_kept
 from iris.live_conversation import LiveConversation
 from iris.mock_backend.store import Store
 from iris.rag.documents import Documents
+from iris.real.web_search import web_search
 from iris.run_output import context_log, documents_warning, limits_warning, measures_line, stop_line
 from iris.schemas.context import BUDGET_EXCEEDED, ContextMeasures
 from iris.schemas.run import AgentRun, StopReason
@@ -155,6 +156,7 @@ def _run(args: argparse.Namespace) -> int:
             kept=kept,
             accounts=open_accounts(settings, kept),
             documents=documents,
+            web=web_search(settings),
             on_run=report.run_ended if args.verbose else None,
         )
         listener = open_socket(port)

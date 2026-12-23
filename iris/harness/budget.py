@@ -55,6 +55,10 @@ class RunBudget:
 
     def charge(self, usage: Usage, model: str) -> None:
         """Count one request to the model; `BudgetExhausted`, counting nothing, when already used up."""
+        self.spend(usage, model, Decimal(0))
+
+    def spend(self, usage: Usage, model: str, fee: Decimal) -> None:
+        """As `charge`, with a fee in dollars beside the tokens; `BudgetExhausted`, counting nothing, when already used up."""
         with self._lock:
             if self._reason is not None:
                 raise BudgetExhausted(self._reason)
@@ -64,7 +68,7 @@ class RunBudget:
                 self._miss(model)
             elif self._cost is not None:
                 spent = usage.input_tokens * price.input + usage.output_tokens * price.output
-                self._cost += spent / _MILLION
+                self._cost += spent / _MILLION + fee
             if self._reason is not None:
                 return
             if self._max_tokens is not None and self._tokens >= self._max_tokens:

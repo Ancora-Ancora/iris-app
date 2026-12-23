@@ -35,6 +35,7 @@ from iris.kept import Kept, checkpoint
 from iris.mock_backend.sqlite_store import SqliteStore
 from iris.mock_backend.store import Store
 from iris.rag.documents import Documents, Indexed
+from iris.real.web_search import Tool
 from iris.runtime.telemetry import RecordedRun
 from iris.schemas.context import ContextMeasures, ContextPolicy
 from iris.schemas.domain import Message, Note, Reminder
@@ -252,6 +253,7 @@ class _Conversation:
         found: Checkpoint | None = None,
         exchanges: tuple[Exchange, ...] = (),
         documents: Documents | None = None,
+        web: Callable[[Meter], Tool] | None = None,
     ) -> None:
         controller = self.controller = _PausingController(shared)
         memory = None if kept is None else kept.memory
@@ -265,7 +267,13 @@ class _Conversation:
         self.title = None if found is None else found.title
         self.saved_at = None if found is None else found.state.updated_at
         registry = _Watched(
-            build_registry(self.store, archive, memory, None if documents is None else documents.now().retriever),
+            build_registry(
+                self.store,
+                archive,
+                memory,
+                None if documents is None else documents.now().retriever,
+                web and web(self.meter),
+            ),
             lambda outcome: on_step(self, outcome),
             lambda: self.provider.abandoned,
         )
@@ -344,6 +352,7 @@ class LiveConversation:
         kept: Kept | None = None,
         accounts: Accounts | None = None,
         documents: Documents | None = None,
+        web: Callable[[Meter], Tool] | None = None,
         on_run: Callable[[AgentRun, ContextMeasures], None] | None = None,
         spawn: Callable[[Callable[[], None]], None] = _start_thread,
     ) -> None:
@@ -370,6 +379,7 @@ class LiveConversation:
             found,
             exchanges,
             documents,
+            web,
         )
         self._open = self._new()
         self._at_start = None if kept is None else self._open.at_start  # what is kept outlives each one

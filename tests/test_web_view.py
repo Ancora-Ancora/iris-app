@@ -513,7 +513,7 @@ def test_the_page_is_json():
     assert set(view) == {"id", "working", "exchanges", "pending", "waiting", "records", "outbox", "memory", "unsaved", "kept", "saved", "runs", "knowledge"}
     assert set(view["exchanges"][0]) == {
         "request", "kept", "notice", "steps", "steps_title", "messages", "stopped", "answer",
-        "details", "ended", "sources",
+        "details", "ended", "sources", "pages",
     }
     assert set(view["exchanges"][0]["steps"][0]) >= {"status", "text", "detail"}
 

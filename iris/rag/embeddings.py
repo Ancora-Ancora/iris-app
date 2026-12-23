@@ -26,3 +26,10 @@ def embeddings_from_config(config: Settings) -> Embeddings:
     from iris.providers.openai_embeddings import OpenAIEmbeddings  # the SDK is slow to import
 
     return OpenAIEmbeddings(config)
+
+
+def hurried_embeddings(config: Settings) -> Embeddings:
+    """The same, with a short wait and no second attempt: for who can do without them."""
+    from iris.providers.openai_embeddings import OpenAIEmbeddings
+
+    return OpenAIEmbeddings(config, hurry=True)
