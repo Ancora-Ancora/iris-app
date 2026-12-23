@@ -38,6 +38,12 @@ an empty value counts as unset. See `README.md`.
 
 ## Rules
 
+- The page has no build: `iris/web/static/` holds `index.html` (every word of the page), `style.css`
+  (every colour, once for each theme), `theme.js` (runs first; the only one that uses
+  `localStorage`), `shell.js` (menu, address and title of the views) and `app.js` (the state of the
+  Conversation). To make an entry of the menu available: turn its `<span class="entry off">` into
+  `<a class="entry" href="#name" data-entry="name">`, add `<section data-view="name"
+  data-title="...">` with a `.scroll` inside, and draw it in `app.js`; `shell.js` finds both.
 - Tests never hit the network. Use `tests/fakes.py` (`FakeProvider`) or an injected fake client.
 - Live runs only on request. Record every run in `docs/live-runs.md`, failures included; never
   retry a failed run until it passes (a new attempt is a new row).

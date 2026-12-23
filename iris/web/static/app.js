@@ -1,5 +1,8 @@
 // The page of IRIS: it draws the state the server sends, and sends what the person asks.
 // Every text is set as text, never as markup; the words of the page itself are in index.html.
+// The menu, the address of each view and the theme are of shell.js.
+
+import { currentView, markMenu, nameView, openShell, showView } from "./shell.js";
 
 const PAUSE = 1000; // ms between the end of an update and the next one
 const PATIENCE = 5000; // ms after which the server is taken as not answering
@@ -13,8 +16,9 @@ const draft = byId("draft");
 const keep = byId("keep");
 const news = byId("news"); // what a screen reader is told of the Runs and of the server
 const refusal = byId("refusal"); // and of a refused action: neither text takes the other's place
-const desk = byId("desk");
-const bar = byId("bar");
+const menu = byId("menu");
+const views = document.querySelectorAll("[data-view]");
+const newTitle = byId("title").textContent; // of the Conversation, until it has a request
 const dialog = byId("restart");
 const restartButton = byId("new");
 const confirmButton = byId("confirm");
@@ -25,7 +29,7 @@ const hold = byId("hold");
 const leavingLine = dialog.querySelector(".leaving");
 const placeholder = draft.placeholder;
 const pageTitle = document.title;
-const things = new WeakMap(); // the entry each item of the column or box was drawn from, as text
+const things = new WeakMap(); // the entry each item of a view or box was drawn from, as text
 
 let shown = null; // the last state drawn, as the text it came in
 let conversation = null; // its id
@@ -39,6 +43,7 @@ let sending = false; // an action is waiting for its answer
 let sent = 0; // the number of the last request to the server
 let latest = 0; // the number of the last one whose outcome was used
 let atEnd = true; // the person is looking at the end of the thread
+let place = 0; // where the thread was scrolled to: hidden by another view, it forgets
 let outdated = false; // the state is wanted again at once
 let leaving = null; // the id of the Conversation the open dialog is about
 let endPause = () => {};
@@ -52,18 +57,20 @@ const holds = (element) =>
 /** Make a change of the page; what it removes, hides or disables gives the focus to its neighbour. */
 function keepingFocus(change) {
   const focused = document.activeElement;
-  const beside = [dialog, desk].find((part) => part.contains(focused));
+  const beside = [dialog, menu, ...views].find((part) => part.contains(focused));
   change();
   if (holds(focused)) return;
   if (beside === dialog && dialog.open) {
     cancelButton.focus();
-  } else if (beside === desk) {
-    bar.focus(); // it takes the focus on a narrow screen only
-    if (document.activeElement !== bar) desk.focus({ preventScroll: true });
+  } else if (beside === menu) {
+    menu.querySelector("a").focus();
   } else {
-    (sameMessage(focused) ?? thread).focus({ preventScroll: true });
+    (sameMessage(focused) ?? region()).focus({ preventScroll: true });
   }
 }
+
+/** What the keyboard scrolls in the view shown. */
+const region = () => document.querySelector("[data-view]:not([hidden]) .scroll");
 
 /** The box now drawn for the message that `element` was in, or for one of its buttons: its outcome. */
 function sameMessage(element) {
@@ -162,7 +169,7 @@ function fill(element, exchange) {
   find("working").hidden = exchange.ended;
 }
 
-/** Bring one list of the column up to date; the items that stay are not touched, nor is the focus. */
+/** Bring one list of a view up to date; the items that stay are not touched, nor is the focus. */
 function drawPile(name, entries) {
   const pile = byId(name);
   const list = pile.querySelector("ul");
@@ -184,32 +191,39 @@ function drawPile(name, entries) {
   pile.hidden = entries.length === 0;
 }
 
-function drawColumn({ summary, waiting, ...piles }) {
-  drawPile("waiting", waiting ? [waiting] : []);
-  for (const name of ["messages", "reminders", "notes", "missed"]) drawPile(name, piles[name]);
-  byId("nothing").hidden = desk.querySelector(".thing") !== null;
-  byId("summary").textContent = waiting ? `${waiting.title} · ${summary}` : summary;
-  bar.classList.toggle("waiting", waiting !== null);
-  bar.hidden = false;
+/** Draw the views beside the Conversation, and what the menu says of them. */
+function drawViews({ waiting, records, outbox }) {
+  drawPile("waiting", waiting);
+  drawPile("reminders", records.reminders);
+  drawPile("notes", records.notes);
+  drawPile("not-saved", records.missed);
+  drawPile("sent", outbox.sent);
+  drawPile("not-sent", outbox.missed);
+  for (const nothing of document.querySelectorAll(".nothing")) {
+    nothing.hidden = nothing.closest("[data-view]").querySelector(".thing") !== null;
+  }
+  const count = byId("count");
+  count.textContent = waiting.length;
+  count.hidden = waiting.length === 0;
+  markMenu(waiting.length > 0);
 }
 
-/** Open or close the column where it is a sheet; on a wide screen it looks the same. Closing it holds the answers. */
-function setSheet(open) {
-  const closing = !open && bar.getAttribute("aria-expanded") === "true";
-  document.querySelector("main").classList.toggle("sheet", open);
-  bar.setAttribute("aria-expanded", open);
-  if (closing) holdAnswers();
+/** The Conversation is called by its first request, at the top and in the menu. */
+function drawName(first) {
+  nameView("", first?.request ?? newTitle);
+  byId("open-title").textContent = first?.request ?? "";
+  byId("open-one").hidden = !first;
 }
 
-/** Mark the request an item of the column came from, and bring the person there. */
+/** Mark the request an item came from, and bring the person there. */
 function goTo(position) {
-  setSheet(false);
+  showView("");
   exchanges.querySelector(".lit")?.classList.remove("lit");
   const exchange = exchanges.children[position].querySelector(".exchange");
   exchange.classList.add("lit");
   exchange.scrollIntoView({ block: "start" });
   exchange.querySelector(".asks")?.scrollIntoView({ block: "nearest" }); // the message waiting first
-  look(); // at once: the thread has just changed height, and may go back to its end
+  look(); // at once: the thread has just been shown, and may go back to its end
   exchange.querySelector(".request").focus({ preventScroll: true });
 }
 
@@ -243,7 +257,6 @@ function draw(state, text) {
     conversation = state.id;
     drawn = [];
     exchanges.replaceChildren();
-    setSheet(false);
     atEnd = true;
     announce("");
   }
@@ -254,10 +267,11 @@ function draw(state, text) {
     drawn[i] = now[i];
     if (!first && i === state.exchanges.length - 1) announceRun(exchange);
   });
-  drawColumn(state.column);
+  drawViews(state);
+  drawName(state.exchanges[0]);
   byId("empty").hidden = state.exchanges.length > 0;
   working = state.working;
-  drawPending(state.column.waiting);
+  drawPending(state.waiting[0]);
   shown = text;
   if (atEnd) scrollToEnd();
 }
@@ -285,13 +299,13 @@ function drawPending(waiting) {
   if (key && key !== told) {
     told = key;
     holdAnswers();
-    announce(`${waiting.text}: ${document.body.dataset.waitingNews}`);
+    announce(`${waiting.title}: ${document.body.dataset.waitingNews}`);
   }
   drawLeaving();
 }
 
-/** Hold the answers for a while: a message that appears, or that the sheet or the confirmation stops covering, can be
- * under the pointer of a double click made on something else.
+/** Hold the answers for a while: a message that appears, or that the menu, another view or the confirmation stops
+ * covering, can be under the pointer of a double click made on something else.
  */
 function holdAnswers() {
   clearTimeout(noticing);
@@ -435,7 +449,7 @@ async function restart(id) {
   if (!online || sending) return;
   const code = await act("/api/conversation", { conversation: id });
   if (code === null) {
-    announce(byId("empty").querySelector("h2").textContent);
+    announce(byId("empty").querySelector("p").textContent);
   } else {
     drawRefusal(code === "closed" ? "restart-closed" : "restart-silent");
     updateNow();
@@ -487,23 +501,15 @@ document.querySelector(".examples").addEventListener("click", (event) => {
   if (example) send(example.textContent, { fromBox: false });
 });
 
-// The width of style.css: a wider page shows no sheet, which would stay open unseen.
-matchMedia("(max-width:760px)").addEventListener("change", () => setSheet(false));
-
-bar.addEventListener("click", () => setSheet(bar.getAttribute("aria-expanded") === "false"));
-
-desk.addEventListener("click", (event) => {
-  const thing = event.target.closest(".thing");
-  if (thing) goTo(Number(thing.dataset.exchange));
-});
-
-document.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape" || bar.getAttribute("aria-expanded") === "false") return;
-  setSheet(false);
-  bar.focus();
-});
+for (const view of views) {
+  view.addEventListener("click", (event) => {
+    const thing = event.target.closest(".thing");
+    if (thing) goTo(Number(thing.dataset.exchange));
+  });
+}
 
 restartButton.addEventListener("click", () => {
+  if (drawn.length === 0) return showView(""); // nothing to lose
   leaving = conversation; // if another page starts a new one meanwhile, that one is not lost
   drawLeaving();
   dialog.showModal();
@@ -512,15 +518,18 @@ restartButton.addEventListener("click", () => {
 dialog.addEventListener("close", () => {
   holdAnswers();
   const focused = document.activeElement;
-  if (focused === document.body || !holds(focused)) thread.focus({ preventScroll: true });
+  if (focused === document.body || !holds(focused)) region().focus({ preventScroll: true });
 });
 cancelButton.addEventListener("click", () => dialog.close());
 confirmButton.addEventListener("click", () => {
   dialog.close();
+  showView("");
   restart(leaving);
 });
 
 const look = () => {
+  if (currentView() !== "") return; // hidden, it has no height
+  place = thread.scrollTop;
   atEnd = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 24;
 };
 thread.addEventListener("scroll", look);
@@ -540,6 +549,14 @@ const stayAtEnd = () => {
   if (atEnd) scrollToEnd();
 };
 new ResizeObserver(stayAtEnd).observe(thread); // a longer draft or a notice leaves it less room
-document.fonts.addEventListener("loadingdone", stayAtEnd);
+
+openShell({
+  onShow(name) {
+    if (name !== "") return;
+    if (atEnd) scrollToEnd();
+    else thread.scrollTop = place;
+  },
+  onUncover: holdAnswers,
+});
 
 follow();
