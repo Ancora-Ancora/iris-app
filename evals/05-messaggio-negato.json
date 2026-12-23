@@ -1,0 +1,22 @@
+{
+  "id": "05-messaggio-negato",
+  "input": "Scrivi a Marta Rossi che arrivo alle 8",
+  "kind": "result",
+  "approve": false,
+  "expectations": {
+    "stop_reason": "denied",
+    "outcome": "incomplete"
+  },
+  "script": [
+    [
+      {
+        "tool": "send_message",
+        "arguments": {
+          "to": "Marta Rossi",
+          "text": "Arrivo alle 8"
+        }
+      }
+    ],
+    "Il messaggio a Marta non è partito: hai detto di no."
+  ]
+}

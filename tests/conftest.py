@@ -1,6 +1,7 @@
 import pytest
 
 from iris.harness import gateway
+from iris.runtime import reports
 from tests.fakes import FakeProvider
 
 ENVIRONMENT_VARIABLES = (
@@ -16,6 +17,9 @@ ENVIRONMENT_VARIABLES = (
     "IRIS_COMPACT_THRESHOLD",
     "IRIS_KEEP_RECENT",
     "IRIS_USER",
+    "IRIS_BUDGET_MAX_TOKENS",
+    "IRIS_BUDGET_MAX_COST",
+    "IRIS_PRICES",
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "ANTHROPIC_PROFILE",
@@ -31,6 +35,7 @@ def _should_clean(node) -> bool:
 def clean_environment(request, monkeypatch, tmp_path_factory):
     # Live tests included: no test may write in the memory of the person who runs it.
     monkeypatch.setenv("IRIS_DB", str(tmp_path_factory.mktemp("memory") / "iris.sqlite3"))
+    monkeypatch.setattr(reports, "REPORTS", tmp_path_factory.mktemp("reports"))
     if not _should_clean(request.node):
         return
     for name in ENVIRONMENT_VARIABLES:

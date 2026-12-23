@@ -1,0 +1,38 @@
+{
+  "id": "04-cerca-e-salva",
+  "input": "Cerca la ricetta del risotto e salvala in una nota",
+  "kind": "both",
+  "expectations": {
+    "outcome": "completed",
+    "tools_order": [
+      "search_web",
+      "save_note"
+    ],
+    "results_contain": [
+      "saffron"
+    ],
+    "max_turns": 5
+  },
+  "script": [
+    [
+      {
+        "tool": "search_web",
+        "arguments": {
+          "query": "ricetta risotto"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "save_note",
+        "arguments": {
+          "content": "Risotto: tostare il riso, zafferano e brodo, burro alla fine",
+          "tags": [
+            "ricette"
+          ]
+        }
+      }
+    ],
+    "Ho cercato la ricetta e l'ho salvata in una nota. [GOAL_COMPLETE]"
+  ]
+}

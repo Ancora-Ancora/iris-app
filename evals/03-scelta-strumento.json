@@ -1,0 +1,27 @@
+{
+  "id": "03-scelta-strumento",
+  "input": "Ricordami di chiamare Luca domani alle 10",
+  "kind": "both",
+  "expectations": {
+    "outcome": "completed",
+    "tools_used": [
+      "set_reminder"
+    ],
+    "tools_not_used": [
+      "save_note",
+      "send_message"
+    ]
+  },
+  "script": [
+    [
+      {
+        "tool": "set_reminder",
+        "arguments": {
+          "text": "Chiamare Luca",
+          "due_at": "2027-01-15T10:00:00+01:00"
+        }
+      }
+    ],
+    "Promemoria creato per domani alle 10. [GOAL_COMPLETE]"
+  ]
+}

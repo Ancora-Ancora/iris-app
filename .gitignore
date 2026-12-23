@@ -224,3 +224,6 @@ __marimo__/
 
 # IRIS: the memory of the person who uses it
 /data/
+
+# IRIS: the reports of the evaluation suite
+/reports/
