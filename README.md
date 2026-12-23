@@ -268,10 +268,11 @@ provider and its key, as the chat does.
   opening a second one changes nothing.
 - Nothing is kept: when the command ends, or a new conversation is started from the page, its
   messages, notes and reminders are gone. The actions are simulated, on a mock store.
-- Critical calls are denied for now, without asking: the page cannot ask for an approval yet, so
-  `send_message` sends nothing and the page shows the message that was not sent. The calls before
-  the message, and the others of the same Turn, are carried out; after the denial IRIS answers
-  without doing anything else.
+- Critical calls are asked in the page: before `send_message` the page shows the recipient and the
+  whole text, and IRIS waits, with no limit of time, for `Invia a <name>` or `Non inviare`. Each
+  answer holds for that message only. A new conversation or Ctrl-C while a message waits is a no;
+  closing or reloading the page is not an answer. The other calls of the same Turn are carried out;
+  after a denial IRIS answers without doing anything else.
 - Who can use the page: any program and any user of this computer, with no password. No other
   device can: the command listens only on `127.0.0.1`, no option changes that, and requests that
   come from the pages of other sites are refused.
@@ -281,8 +282,8 @@ provider and its key, as the chat does.
   each call and, after each Run, `stop: ...` and the measures of the Context.
 - Standard output holds only the address. Without `--verbose` standard error shows the warnings on
   the Context, as in the chat, and unexpected faults. Requests, answers and the text of a provider's
-  error are never printed; the one exception is the effects at the end, which hold the text of the
-  notes and reminders.
+  error are never printed; the one exception is the effects at the end, which hold the
+  text of the notes, reminders and messages sent.
 - Ctrl-C ends the command within a few seconds, also while IRIS is working, with the effects of the
   open conversation and exit status 0; so does a standard output closed before the address is
   printed (e.g. `| true`). A configuration or identity error, an invalid port or one

@@ -237,6 +237,17 @@ def test_options(capsys):
     }
 
 
+def test_help_and_readme_say_the_page_asks_before_a_message(capsys):
+    with pytest.raises(SystemExit):
+        command.main(["--help"])
+    told = " ".join(capsys.readouterr().out.split())
+    assert "A message is sent, simulated, only after a yes in the page." in told
+    readme = " ".join((PROJECT_ROOT / "README.md").read_text(encoding="utf-8").split())
+    for words in (told, readme):
+        assert "cannot ask for an approval" not in words
+    assert "text of the notes, reminders and messages sent" in readme
+
+
 # What standard error gets from several threads
 
 
