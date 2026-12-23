@@ -16,6 +16,8 @@ _TABLES = (
     "CREATE TABLE IF NOT EXISTS memories (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, kind TEXT NOT NULL, "
     "content TEXT NOT NULL, source TEXT NOT NULL, created_at TEXT NOT NULL)",
     "CREATE INDEX IF NOT EXISTS memories_of ON memories (user_id)",
+    "CREATE TABLE IF NOT EXISTS memory_vectors (memory_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, "
+    "model TEXT NOT NULL, vector BLOB NOT NULL)",
     "CREATE TABLE IF NOT EXISTS profiles (user_id TEXT PRIMARY KEY, preferences TEXT NOT NULL, "
     "known_people TEXT NOT NULL, stable_facts TEXT NOT NULL, updated_at TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS store_items (user_id TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, "

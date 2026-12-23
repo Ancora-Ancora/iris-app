@@ -22,7 +22,8 @@ def embedding_name(embeddings: Embeddings) -> str:
     return getattr(embeddings, "name", None) or type(embeddings).__name__
 
 
-def embeddings_from_config(config: Settings) -> Embeddings:
+def embeddings_from_config(config: Settings, *, hurry: bool = False) -> Embeddings:
+    """The real ones. In a `hurry` a failure comes soon: for who can do without."""
     from iris.providers.openai_embeddings import OpenAIEmbeddings  # the SDK is slow to import
 
-    return OpenAIEmbeddings(config)
+    return OpenAIEmbeddings(config, hurry=hurry)
