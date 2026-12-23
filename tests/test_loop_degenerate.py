@@ -72,8 +72,18 @@ def test_model_alternating_two_calls_stops_at_max_turns():
     assert_stopped_at_four_turns(run)
 
 
-def test_loop_reads_user_message_only_once():
-    path = pathlib.Path(__file__).parent.parent / "iris" / "harness" / "loop.py"
-    tree = ast.parse(path.read_text())
-    uses = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "user_message"]
-    assert len(uses) == 1
+def _read(function, name):
+    return [n for n in ast.walk(function) if isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, ast.Load)]
+
+
+def test_the_request_is_only_passed_on():
+    """No rule on what the person asked: its text goes to the Context and to the framework, and nowhere else."""
+    harness = pathlib.Path(__file__).parent.parent / "iris" / "harness"
+    [run] = [n for n in ast.walk(ast.parse((harness / "loop.py").read_text())) if isinstance(n, ast.FunctionDef) and n.name == "run"]
+    assert len(_read(run, "user_message")) == 1
+    classes = {n.name: n for n in ast.parse((harness / "agent.py").read_text()).body if isinstance(n, ast.ClassDef)}
+    methods = {(c, m.name): m for c, node in classes.items() for m in node.body if isinstance(m, ast.FunctionDef)}
+    assert len(_read(methods["_RunInProgress", "__init__"], "request")) == 1
+    assert len(_read(methods["Agent", "invoke"], "text")) == 2
+    source = ast.unparse(methods["Agent", "invoke"])
+    assert source.count(".content") == 1  # the one that gives `text`

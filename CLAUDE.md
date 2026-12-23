@@ -54,8 +54,14 @@ an empty value counts as unset. See `README.md`.
   retry a failed run until it passes (a new attempt is a new row).
 - Runtime dependencies are limited to `openai`, `anthropic` (ADR-0003), `pydantic` v2 (ADR-0004:
   domain schemas and output validation), `jsonschema` (ADR-0005: tool arguments), `fastapi` and
-  `uvicorn` (ADR-0009: the page of `iris.web`); development ones to `pytest` and `httpx2`, which the
-  test client of the server needs. No dotenv or agent framework.
+  `uvicorn` (ADR-0009: the page of `iris.web`), `langchain` and `langgraph` (ADR-0014: the loop) at exact
+  versions; development ones to `pytest` and `httpx2`, which the
+  test client of the server needs. No dotenv, no other agent framework.
+- Only `iris/harness/agent.py` imports the framework, and `AgentLoop.run` is the only way in. The model is
+  reached through `LLMProvider`, so every Provider works in the loop; calls are handled in `after_model`, in
+  the thread of the caller, never in `wrap_tool_call`, which the framework runs in several threads. Its
+  tracing stays off in the code. An upgrade is a change of its own, proven by `tests/test_loop.py` and
+  `tests/test_equivalence.py`, whose recorded outcomes are never rewritten to make it pass.
 - Fixed course contracts, never rename or change signatures: `LLMProvider.complete(messages,
   tools=None) -> LLMResponse` (`iris/harness/gateway.py`); `LLMResponse`, `ToolCall`, `Usage`
   (`iris/schemas/llm.py`); `load_system_prompt(identity_path: str) -> str`
@@ -68,7 +74,8 @@ an empty value counts as unset. See `README.md`.
   CRITICAL` (`iris/schemas/tools.py`); `ToolRegistry.register(spec, fn)`, `.specs()`,
   `.execute(call)` (`iris/tools/registry.py`); `ApprovalGate.requires_approval(call)`,
   `.request(call)` (`iris/gates/approval.py`); `AgentLoop.run(user_message) -> AgentRun`
-  (`iris/harness/loop.py`); `TurnController.should_continue` (`iris/harness/turn_controller.py`);
+  (`iris/harness/loop.py`); `build_agent(tools, system_prompt, checkpointer)`, `Agent.invoke(messages) -> AgentRun`
+  (`iris/harness/agent.py`); `TurnController.should_continue` (`iris/harness/turn_controller.py`);
   `StopReason`, `Turn`, `AgentRun` (`iris/schemas/run.py`); `ContextManager.build(run, extra=None)
   -> list[Message]`, `.compact(messages) -> list[Message]`, `.should_compact(messages) -> bool`,
   `.restart(goal, run) -> list[Message]` (`iris/harness/context_manager.py`); `ContextArchive.save(content, kind) -> str`
@@ -132,7 +139,7 @@ an empty value counts as unset. See `README.md`.
 - Only the `ContextManager` builds the Context of a Run: the loop and the commands never assemble
   the messages of a request themselves.
 - Only `handle_calls` (`iris/harness/tool_turn.py`) calls `execute` on the registry it is given;
-  `run_turn` and `AgentLoop` reach tools only through it. The order of its checks keeps a critical
+  `run_turn` and `iris/harness/agent.py` reach tools only through it. The order of its checks keeps a critical
   call from running without approval. The registry it is given may be a wrapper that passes the call
   on, as `_Watched` (`iris/live_conversation.py`) does to record each outcome at once. A critical
   tool must have a `preview` (what it would really do); the registry refuses to register one

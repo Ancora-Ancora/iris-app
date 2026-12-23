@@ -255,6 +255,7 @@ def serve(live: LiveConversation, listener: socket.socket, port: int) -> None:
             access_log=False,
             log_config=None,
             lifespan="off",
+            ws="none",  # or it depends on which packages are installed
             timeout_graceful_shutdown=_SECONDS_TO_END,
         )
     )

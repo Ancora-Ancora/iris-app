@@ -252,7 +252,7 @@ def test_blank_answer_without_calls_says_no_action():
 
 
 def test_loop_reaches_tools_only_through_handle_calls():
-    source = pathlib.Path(__import__("iris.harness.loop", fromlist=["x"]).__file__).read_text()
+    source = pathlib.Path(__import__("iris.harness.agent", fromlist=["x"]).__file__).read_text()
     assert ".execute(" not in source
     names = {n.attr for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Attribute)}
     assert "execute" not in names
@@ -620,7 +620,7 @@ def test_result_under_the_threshold_stays_whole_until_it_is_over():
 
 
 def test_loop_builds_no_message_dictionary():
-    source = pathlib.Path(__import__("iris.harness.loop", fromlist=["x"]).__file__).read_text()
+    source = pathlib.Path(__import__("iris.harness.agent", fromlist=["x"]).__file__).read_text()
     assert '"role"' not in source
 
 
