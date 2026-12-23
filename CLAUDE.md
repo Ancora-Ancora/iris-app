@@ -16,13 +16,14 @@ python3 -m venv .venv                  # where ensurepip is missing or python3 i
 .venv/bin/python -m iris.structured_hello "Ricordami di chiamare Marta"   # validated JSON answer (same credentials); --verbose, --model, --identity, --max-attempts
 .venv/bin/python -m iris.tools_hello "Scrivi a Marta che arrivo alle 8"   # one Turn with tools and approval (same credentials); --verbose, --model, --identity, --nega; asks on the terminal before a critical call
 .venv/bin/python -m iris.agent_hello "Cerca notizie su Python e salvale in una nota"   # one Run of the agent loop (same credentials); progress, stop reason and effects on stderr; --verbose, --model, --identity, --nega, --max-turns, --max-seconds, --max-tokens, --trace; exit 1 only when the Run stops as error
-.venv/bin/python -m iris.chat            # a Conversation at the terminal, one Run per line (same credentials); answers on stdout, the rest on stderr; !text protects a message, /context, /exit; --verbose, --model, --identity, --nega, --max-turns, --max-seconds, --max-tokens, --budget; Ctrl-C ends it with exit 0, but only denies at the approval question
+.venv/bin/python -m iris.chat            # a Conversation at the terminal, one Run per line (same credentials); answers on stdout, the rest on stderr; !text protects a message, /context, /memory, /exit; --verbose, --model, --identity, --nega, --max-turns, --max-seconds, --max-tokens, --budget; Ctrl-C ends it with exit 0, but only denies at the approval question
 .venv/bin/python -m iris.web             # the same Conversation in a local page, http://localhost:8700 (same credentials); only the address on stdout; critical calls asked in the page; --port, --verbose, --model, --identity, --max-turns, --max-seconds, --max-tokens, --budget; Ctrl-C ends it with the effects and exit 0
 .venv/bin/python -m iris.demo_pagina    # the page with a simulated model, no key, no network, http://localhost:8700; --port; Ctrl-C ends it with exit 0
 .venv/bin/python -m iris.demo_recupero  # correction loop demo, no key, no network; also: esempi, esaurito
 .venv/bin/python -m iris.demo_strumenti  # tools turn demo, no key, no network; also: approva, lettura, errore, segnaposto, chiedi
 .venv/bin/python -m iris.demo_ciclo  # agent loop demo, no key, no network; also: limite, diniego, errore, tempo, costo, chiedi
 .venv/bin/python -m iris.demo_contesto  # context demo, no key, no network: compaction off and on, one table (also written in docs/context.md); also: archivio, ripartenza, budget
+.venv/bin/python -m iris.demo_memoria  # memory demo, no key, no network, on a new temporary file; also: selettiva, utenti
 .venv/bin/python -m iris.mock_backend   # mock store determinism check, no key
 ```
 
@@ -33,7 +34,7 @@ Configuration: `OPENAI_API_KEY` (or `ANTHROPIC_API_KEY`, or an `ant auth login` 
 limits of an agent run (whole numbers above 0, else `ConfigError`); `IRIS_CONTEXT_MAX_TOKENS` (default 100000, the budget of one request) and
 `IRIS_MAX_TOOL_RESULT_TOKENS` (default 2000, at least 500, the size above which a Tool result is archived); `IRIS_COMPACT_THRESHOLD` (default 0.8, a number from 0 to 1: the share of the budget above which the older conversation is to be summarised; 1 = off) and
 `IRIS_KEEP_RECENT` (default 6, a whole number 0 or more: the latest messages kept as they are); `load_settings` takes the override key `context_max_tokens`, and
-`context_policy(settings)` builds the `ContextPolicy`; precedence CLI > environment > `.env` > default;
+`context_policy(settings)` builds the `ContextPolicy`; `IRIS_DB` (default `data/iris.sqlite3` in the project) and `IRIS_USER` (default `local`): the file and the Owner of what is kept; precedence CLI > environment > `.env` > default;
 an empty value counts as unset. See `README.md`.
 
 ## Rules
@@ -71,7 +72,10 @@ an empty value counts as unset. See `README.md`.
   (`role, content, tool_call_id, pinned, tool_calls`), `ContextPolicy` (`max_tokens,
   compact_threshold, always_include, keep_recent, max_tool_result_tokens`) and
   `ContextBudgetExceeded`, `Handoff(goal, done, pending, artifacts, archive_ref)`
-  (`iris/schemas/context.py`).
+  (`iris/schemas/context.py`); `MemoryEntry`, `UserProfile` (`iris/schemas/memory.py`);
+  `MemoryStore.for_user(user_id)`, `.remember(entry) -> str`, `.recall(query, k=5)`,
+  `.get_profile(user_id)`, `.update_profile(user_id, patch)` (`iris/harness/memory.py`);
+  `SqliteStore(db, user_id)` with the operations of `Store` (`iris/mock_backend/sqlite_store.py`).
 - Our own names, not fixed by the course but relied on by later steps: `Schema`
   (`iris/schemas/domain.py`), `VALID` (`tests/examples.py`) and `NotFoundError`
   (`iris/mock_backend/store.py`); `ToolRegistry.check`, `.preview`, `.risk`
@@ -88,6 +92,12 @@ an empty value counts as unset. See `README.md`.
   (`iris/live_conversation.py`), on which any channel that approves a Pending call builds;
   `find_recipient` and `effect` (`iris/tools/send_message.py`); `page` and its `pending` key
   (`iris/web/view.py`).
+- What is kept (ADR-0010): only `iris/harness/database.py` opens the file, and every statement runs in
+  its `transaction()`, or `reading()` when it only reads; every table has `user_id`, and a query filters by it before ordering and
+  limiting. Only the commands open the kept file, with `open_kept` (`iris/kept.py`); demos and tests
+  use `Database()` or a temporary one: `tests/conftest.py` points `IRIS_DB` away from the real file.
+- The Profile and the Memories are text written by the model from what the person said: they enter a
+  request as data, never as a system message.
 - Text rules, kept in one place each: invisible characters are refused and a text with no visible
   character is blank (`iris/schemas/text.py`); a duplicate key in tool arguments is an error, and an
   error text has at most 10 problems of 200 characters, never repeating the received value

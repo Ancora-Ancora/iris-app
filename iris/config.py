@@ -18,6 +18,8 @@ DEFAULT_MODELS: dict[str, str] = {"openai": "gpt-6-luna", "anthropic": "claude-o
 API_KEY_VARIABLES: dict[str, str] = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
 DEFAULT_IDENTITY = "SOUL.md"
 DEFAULT_PROVIDER = "openai"
+DEFAULT_DB = Path("data") / "iris.sqlite3"  # in the project; git-ignored
+DEFAULT_OWNER = "local"
 DEFAULT_MAX_TURNS = 8
 _CONTEXT_DEFAULTS = ContextPolicy()
 _DIGITS = re.compile(r"[0-9]+")
@@ -42,6 +44,8 @@ class Settings:
     max_tool_result_tokens: int = _CONTEXT_DEFAULTS.max_tool_result_tokens
     compact_threshold: float = _CONTEXT_DEFAULTS.compact_threshold
     keep_recent: int = _CONTEXT_DEFAULTS.keep_recent
+    db_path: Path = PROJECT_ROOT / DEFAULT_DB
+    user: str = DEFAULT_OWNER
 
 
 def parse_env_file(path: Path) -> dict[str, str]:
@@ -127,6 +131,12 @@ def load_settings(
             raise ConfigError("IRIS_KEEP_RECENT must be a whole number, 0 or more")
         keep_recent = int(keep_raw)
 
+    db = pick("IRIS_DB")
+    try:
+        db_path = PROJECT_ROOT / DEFAULT_DB if db is None else Path(db).expanduser()
+    except RuntimeError:
+        raise ConfigError("IRIS_DB names the home of a user that does not exist") from None
+
     return Settings(
         api_key=pick(API_KEY_VARIABLES.get(provider, "OPENAI_API_KEY")),
         model=pick("IRIS_MODEL", "model") or DEFAULT_MODELS.get(provider, DEFAULT_MODEL),
@@ -144,6 +154,8 @@ def load_settings(
         ),
         compact_threshold=compact_threshold,
         keep_recent=keep_recent,
+        db_path=db_path,
+        user=pick("IRIS_USER") or DEFAULT_OWNER,
     )
 
 

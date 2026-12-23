@@ -1,4 +1,4 @@
-"""Entry point: one request, one Run of the agent loop on a new Mock store."""
+"""Entry point: one request, one Run of the agent loop on what the Owner keeps."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ import json
 import sys
 
 from iris.config import ConfigError, context_policy, load_settings
-from iris.effects import print_effects
 from iris.gates.approval import ApprovalGate, ask_on_terminal, deny_all
+from iris.harness.database import DatabaseError
 from iris.harness.gateway import ProviderError, create_provider
 from iris.harness.loop import AgentLoop
 from iris.harness.context_archive import ContextArchive
@@ -16,7 +16,7 @@ from iris.harness.context_manager import ContextManager
 from iris.harness.problems import one_line
 from iris.harness.prompt_loader import load_system_prompt
 from iris.harness.turn_controller import TurnController
-from iris.mock_backend.store import Store
+from iris.kept import open_kept, print_kept_effects
 from iris.run_output import context_log, limits_warning, measures_line, print_turn, stop_line
 from iris.schemas.context import measures_as_dict
 from iris.schemas.run import StopReason, run_as_dict
@@ -27,7 +27,7 @@ from iris.tools import build_registry
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="iris.agent_hello",
-        description="Ask IRIS to pursue a request over several Turns (simulated, not kept).",
+        description="Ask IRIS to pursue a request over several Turns (simulated, kept on this computer).",
     )
     parser.add_argument(
         "--verbose",
@@ -66,9 +66,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         provider = create_provider(settings)
         identity = load_system_prompt(str(settings.identity_path))
-        store = Store()
+        kept = open_kept(settings)
+        before = kept.snapshot()
         archive = ContextArchive(settings.max_tool_result_tokens)
-        registry = build_registry(store, archive)
+        registry = build_registry(kept.store, archive, kept.memory)
         gate = ApprovalGate(registry, deny_all if args.nega else ask_on_terminal)
         context = ContextManager(
             identity,
@@ -76,9 +77,10 @@ def main(argv: list[str] | None = None) -> int:
             archive,
             complete=provider.complete,
             risk=registry.risk,
+            profile=kept.memory.profile_text,
         )
         controller = TurnController(settings.max_turns, settings.max_seconds, settings.max_tokens)
-    except (ConfigError, FileNotFoundError, ValueError, ProviderError) as error:
+    except (ConfigError, FileNotFoundError, ValueError, ProviderError, DatabaseError) as error:
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
         return 1
     loop = AgentLoop(provider, registry, gate, context, controller=controller, on_turn=print_turn)
@@ -91,7 +93,6 @@ def main(argv: list[str] | None = None) -> int:
     warning = limits_warning(settings)
     if warning:
         print(warning, file=sys.stderr)
-    before = store.snapshot()
     try:
         try:
             with context_log(args.verbose):
@@ -107,7 +108,7 @@ def main(argv: list[str] | None = None) -> int:
             data = {**run_as_dict(run), "context": measures_as_dict(context.measures)}
             print(json.dumps(data, indent=2), file=sys.stderr)
     finally:
-        print_effects(before, store.snapshot())
+        print_kept_effects(kept, before)
     print(visible_only(run.final_message or ""))
     return 1 if run.stop_reason is StopReason.ERROR else 0
 

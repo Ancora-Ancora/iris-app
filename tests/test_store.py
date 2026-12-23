@@ -4,10 +4,26 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from iris.mock_backend.store import NotFoundError, Store
+from iris.harness.database import Database
+from iris.mock_backend import store as in_memory
+from iris.mock_backend.sqlite_store import SqliteStore
+from iris.mock_backend.store import NotFoundError
 
 UTC = timezone.utc
 CET = timezone(timedelta(hours=1))
+
+
+@pytest.fixture(params=["memory", "kept"], autouse=True)
+def Store(request, monkeypatch):
+    """Both stores follow the same rules; the kept one here with the clock of the other."""
+    if request.param == "memory":
+        kind = in_memory.Store
+    else:
+        def kind():
+            return SqliteStore(Database(), "local", now=None)
+
+    monkeypatch.setitem(globals(), "Store", kind)
+    return kind
 
 
 def test_initial_content():

@@ -93,7 +93,7 @@ def test_page_and_its_files(live):
 def test_state_is_the_one_of_the_page(asked):
     response = browser(asked, origin=None).get(STATE)
     assert response.status_code == 200
-    assert response.json() == page(asked.state())
+    assert response.json() == page(asked.state(), asked.known())
     assert response.json()["exchanges"][0]["request"] == SECRET
 
 
@@ -103,7 +103,7 @@ def test_state_is_the_one_of_the_page(asked):
 def test_request_is_pursued_and_answered_with_the_state(live):
     response = browser(live).post(REQUESTS, json=request_body(live, "Ciao\nIRIS 👋"))
     assert response.status_code == 200
-    assert response.json() == page(live.state())
+    assert response.json() == page(live.state(), live.known())
     [exchange] = response.json()["exchanges"]
     assert (exchange["request"], exchange["answer"]) == ("Ciao\nIRIS 👋", "Fatto")
     assert exchange["kept"] is False
@@ -167,7 +167,7 @@ def test_new_conversation(asked):
     old = asked.state().id
     response = browser(asked).post(RESTART, json={"conversation": old})
     assert response.status_code == 200
-    assert response.json() == page(asked.state())
+    assert response.json() == page(asked.state(), asked.known())
     assert response.json()["id"] != old
     assert response.json()["exchanges"] == []
 

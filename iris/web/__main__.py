@@ -15,10 +15,12 @@ from dataclasses import replace
 
 from iris.config import ConfigError, context_policy, load_settings
 from iris.effects import print_effects
+from iris.harness.database import DatabaseError
 from iris.harness.gateway import ProviderError, create_provider
 from iris.harness.problems import one_line
 from iris.harness.prompt_loader import load_system_prompt
 from iris.harness.turn_controller import TurnController
+from iris.kept import open_kept
 from iris.live_conversation import LiveConversation
 from iris.mock_backend.store import Store
 from iris.run_output import context_log, limits_warning, measures_line, stop_line
@@ -30,7 +32,7 @@ from iris.web.server import open_socket, parse_port, serve
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="iris.web",
-        description="Talk with IRIS in a page of this computer (actions are simulated, nothing is kept).",
+        description="Talk with IRIS in a page of this computer (actions are simulated; notes, reminders and memory are kept on this computer).",
         epilog="A message is sent, simulated, only after a yes in the page. Ctrl-C ends.",
     )
     parser.add_argument("--port", help="port of the page, from 1024 to 65535 (default 8700)")
@@ -103,7 +105,7 @@ class _Report:
             self._ended = True
             text = io.StringIO()
             with redirect_stderr(text):
-                print_effects(before, after)
+                print_effects(before, after, kept=True)
             # The first line break is for the terminal, which leaves the cursor after `^C`.
             print(f"\n{text.getvalue()}", end="", file=sys.stderr)
 
@@ -145,10 +147,11 @@ def _run(args: argparse.Namespace) -> int:
             controller=TurnController(
                 settings.max_turns, settings.max_seconds, settings.max_tokens
             ),
+            kept=open_kept(settings),
             on_run=report.run_ended if args.verbose else None,
         )
         listener = open_socket(port)
-    except (ConfigError, FileNotFoundError, ValueError, ProviderError) as error:
+    except (ConfigError, FileNotFoundError, ValueError, ProviderError, DatabaseError) as error:
         _ignore_interruptions()
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
         return 1
@@ -177,7 +180,10 @@ def _run(args: argparse.Namespace) -> int:
         except BrokenPipeError:  # nobody can read the address, e.g. `| true`
             _discard_output()
         finally:
-            report.end(*live.close())
+            try:
+                report.end(*live.close())
+            except DatabaseError as error:
+                print(f"\niris: the effects are not known: {one_line(str(error))}", file=sys.stderr)
     return 0
 
 

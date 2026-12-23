@@ -4,7 +4,7 @@
     python -m iris.demo_strumenti approva     # a message the person approves
     python -m iris.demo_strumenti lettura     # a search: read-only, nobody is asked
     python -m iris.demo_strumenti errore      # a reminder due "domani": the tool reports an error
-    python -m iris.demo_strumenti segnaposto  # recall, the placeholder: an empty result
+    python -m iris.demo_strumenti segnaposto  # recall with nothing to find: an empty result
     python -m iris.demo_strumenti chiedi      # a message: you are really asked, on the terminal
 """
 

@@ -65,8 +65,8 @@ main { flex:1; min-height:0; }
 .pile { margin-bottom:24px; }
 .pile h2 { margin-bottom:8px; font-size:13px; font-weight:500; color:var(--soft); }
 .thing { display:block; width:100%; margin-bottom:8px; padding:12px 14px; text-align:left; background:var(--sheet); border:1px solid var(--line); border-radius:10px; }
-.thing:hover { border-color:var(--iris); }
-.thing b { display:block; font-weight:600; }
+button.thing:hover { border-color:var(--iris); }
+.thing b { display:block; font-weight:600; overflow-wrap:anywhere; }
 .thing span { display:block; color:var(--soft); white-space:pre-line; }
 .missed .thing { background:none; border:1px dashed var(--edge); }
 .waits .thing { background:var(--wait-pale); border-color:var(--wait); }

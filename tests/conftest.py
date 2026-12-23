@@ -15,6 +15,7 @@ ENVIRONMENT_VARIABLES = (
     "IRIS_MAX_TOOL_RESULT_TOKENS",
     "IRIS_COMPACT_THRESHOLD",
     "IRIS_KEEP_RECENT",
+    "IRIS_USER",
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "ANTHROPIC_PROFILE",
@@ -27,7 +28,9 @@ def _should_clean(node) -> bool:
 
 
 @pytest.fixture(autouse=True)
-def clean_environment(request, monkeypatch):
+def clean_environment(request, monkeypatch, tmp_path_factory):
+    # Live tests included: no test may write in the memory of the person who runs it.
+    monkeypatch.setenv("IRIS_DB", str(tmp_path_factory.mktemp("memory") / "iris.sqlite3"))
     if not _should_clean(request.node):
         return
     for name in ENVIRONMENT_VARIABLES:

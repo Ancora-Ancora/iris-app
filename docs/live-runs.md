@@ -53,3 +53,15 @@ Test: `tests/live/test_live_long_context.py::test_long_conversation_with_a_tight
 Record each Provider's run as a row in the table above (Change `04-context-b`), with peak, total, facts kept and cached tokens in Notes. Failures are recorded too; a failed run is never retried until it passes.
 
 Outcome: passed on OpenAI on 2026-12-23, see the table. Claude: pending credentials.
+
+## 05-memory-a: live run across programs
+
+Test: `tests/live/test_live_memory.py::test_told_in_one_program_known_in_the_next`, run for each Provider with credentials.
+
+```
+.venv/bin/python -m pytest -m live tests/live/test_live_memory.py -s
+```
+
+- The first program is told "Vivo a Valencia e sono vegana" in passing: the Profile must hold both. The second is asked what to cook: whether its answer takes the diet into account is read by a person and recorded in Notes.
+
+Outcome: not run yet.

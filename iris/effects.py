@@ -1,4 +1,4 @@
-"""Effects on the Mock store, as the demo commands print them."""
+"""Effects on the store and on the memory, as the commands print them."""
 
 import sys
 
@@ -8,8 +8,8 @@ from iris.schemas.run import Turn
 
 
 def effect_lines(before: dict, after: dict) -> list[str]:
-    def added(kind: str) -> list[dict]:
-        return [item for item in after[kind] if item not in before[kind]]
+    def added(kind: str) -> list:
+        return [item for item in after.get(kind, []) if item not in before.get(kind, [])]
 
     lines = [f"note {n['id']}: {n['content']}" for n in added("notes")]
     lines += [f"reminder {r['id']}: {r['text']}, due {r['due_at']}" for r in added("reminders")]
@@ -17,15 +17,18 @@ def effect_lines(before: dict, after: dict) -> list[str]:
         f"message {m['id']} to {m['name']}, {m['channel']}, {m['address']}: {m['text']}"
         for m in added("messages")
     ]
+    lines += [f"memory ({m['kind']}): {m['content']}" for m in added("memories")]
+    lines += [f"profile, {line}" for line in added("profile")]
     return [one_line(line) for line in lines]
 
 
-def print_effects(before: dict, after: dict) -> None:
+def print_effects(before: dict, after: dict, *, kept: bool = False) -> None:
     lines = effect_lines(before, after)
     if not lines:
         print("[no effects]", file=sys.stderr)
         return
-    print("[effects, simulated and not kept]", file=sys.stderr)
+    where = "kept on this computer" if kept else "not kept"
+    print(f"[effects, simulated and {where}]", file=sys.stderr)
     for line in lines:
         print(f"  {line}", file=sys.stderr)
 

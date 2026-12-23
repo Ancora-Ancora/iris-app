@@ -49,9 +49,9 @@ the three. This is the output of the command, and a test checks that this docume
 
 | configuration | budget | share | recent | requests | total | peak | reused | compactions | restarts | summaries | facts kept |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| off | 100000 | 1 | 6 | 30 | 57752 | 2856 | 54896 | 0 | 0 | 0+0 | 3 of 3 |
-| on | 2400 | 0.8 | 6 | 30 | 46301 | 1888 | 42763 | 2 | 0 | 1700+247 | 3 of 3 |
-| on, aggressive | 2400 | 0.7 | 2 | 30 | 42464 | 1667 | 38953 | 3 | 0 | 2187+368 | 2 of 3 |
+| off | 100000 | 1 | 6 | 30 | 60302 | 2941 | 57361 | 0 | 0 | 0+0 | 3 of 3 |
+| on | 2500 | 0.8 | 6 | 30 | 48851 | 1973 | 45228 | 2 | 0 | 1700+247 | 3 of 3 |
+| on, aggressive | 2500 | 0.7 | 2 | 30 | 44944 | 1749 | 41365 | 3 | 0 | 2169+351 | 2 of 3 |
 
 Configuration "on, aggressive": first fact lost "4817"; no request holds it after exchange 25 of 30; still in the archive at arc-1, arc-2, arc-3.
 
@@ -65,7 +65,7 @@ the sentences marked as facts, newest first, up to a fixed length, so what is cu
 when a configuration compacts, and is the same at every run. A real model summarises differently:
 a Live run, kept apart from the tests (see `docs/live-runs.md`), holds the same Conversation with a
 real model and the "on" policy at a budget of 4000 tokens, since the real identity and the Tool
-declarations alone take about 1,490 estimated tokens; the table above stays at 2400. The measures are
+declarations alone take about 1,820 estimated tokens; the table above stays at 2500. The measures are
 printed also when an exchange fails. In every case the lost fact is not
 gone: it is in the Archive at the reference named above, and the model can read it back.
 

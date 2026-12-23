@@ -23,14 +23,19 @@ from iris.config import ConfigError
 from iris.gates.approval import ApprovalGate
 from iris.harness.context_archive import ContextArchive
 from iris.harness.context_manager import ContextManager
+from iris.harness.database import DatabaseError
 from iris.harness.gateway import LLMProvider
 from iris.harness.loop import AgentLoop
 from iris.harness.problems import one_line
 from iris.harness.tool_turn import DENIED, Outcome
 from iris.harness.turn_controller import Stop, TurnController
+from iris.kept import Kept
+from iris.mock_backend.sqlite_store import SqliteStore
 from iris.mock_backend.store import Store
 from iris.schemas.context import ContextMeasures, ContextPolicy
+from iris.schemas.domain import Message, Note, Reminder
 from iris.schemas.llm import LLMResponse, ToolCall
+from iris.schemas.memory import MemoryEntry, UserProfile
 from iris.schemas.run import AgentRun, Turn
 from iris.schemas.text import is_blank
 from iris.schemas.tools import RiskLevel, ToolResult, ToolSpec
@@ -38,6 +43,7 @@ from iris.tools import build_registry, send_message
 from iris.tools.registry import ToolRegistry
 
 _SURROGATES = re.compile("[\ud800-\udfff]")
+_LATEST = 50  # Memories shown
 _log = logging.getLogger(__name__)
 
 
@@ -122,11 +128,29 @@ class Exchange:
 
 
 @dataclass(frozen=True)
+class Earlier:
+    """What was already kept when the Conversation started, the initial content of the store left out."""
+
+    notes: tuple[Note, ...] = ()
+    reminders: tuple[Reminder, ...] = ()
+    messages: tuple[Message, ...] = ()
+
+
+@dataclass(frozen=True)
+class Known:
+    """What IRIS knows of the person now; None when it cannot be read."""
+
+    profile: UserProfile | None
+    memories: tuple[MemoryEntry, ...] = ()
+
+
+@dataclass(frozen=True)
 class ConversationState:
     id: str
     working: bool
     limits: Limits
     exchanges: tuple[Exchange, ...]
+    earlier: Earlier = Earlier()
 
     @property
     def pending(self) -> Asked | None:
@@ -232,6 +256,15 @@ class _PageGate(ApprovalGate):
         return self._ask_and_wait(call)
 
 
+def _earlier(store: SqliteStore) -> Earlier:
+    initial = {item["id"] for items in Store().snapshot().values() for item in items}
+
+    def added(items: list) -> tuple:
+        return tuple(item for item in items if item.id not in initial)
+
+    return Earlier(added(store.list_notes()), added(store.list_reminders()), added(store.list_messages()))
+
+
 class _Conversation:
     """Everything that belongs to one Conversation, so that it can be replaced whole."""
 
@@ -244,19 +277,27 @@ class _Conversation:
         on_turn: Callable[[_Conversation, Turn], None],
         on_step: Callable[[_Conversation, Outcome], None],
         ask_and_wait: Callable[[_Conversation, ToolCall], bool],
+        kept: Kept | None,
     ) -> None:
         controller = self.controller = _PausingController(shared)
-        self.store = Store()
-        self.at_start = self.store.snapshot()
+        memory = None if kept is None else kept.memory
+        self.store = Store() if kept is None else kept.store
+        self.snapshot = self.store.snapshot if kept is None else kept.snapshot
+        self.at_start = self.snapshot()
         self.provider = _AbandonableProvider(provider)
         archive = ContextArchive(policy.max_tool_result_tokens)
         registry = _Watched(
-            build_registry(self.store, archive),
+            build_registry(self.store, archive, memory),
             lambda outcome: on_step(self, outcome),
             lambda: self.provider.abandoned,
         )
         self.context = ContextManager(
-            identity, policy, archive, complete=self.provider.complete, risk=registry.risk
+            identity,
+            policy,
+            archive,
+            complete=self.provider.complete,
+            risk=registry.risk,
+            profile=None if memory is None else memory.profile_text,
         )
         self.loop = AgentLoop(
             self.provider,
@@ -267,9 +308,10 @@ class _Conversation:
             on_turn=lambda turn: on_turn(self, turn),
         )
         # The measures at the last Run kept: those of a Run not kept are dropped by the next one.
-        self.kept = self.context.measures
+        self.last_measures = self.context.measures
         limits = Limits(controller.max_turns, controller.max_seconds, controller.max_tokens)
-        self.state = ConversationState(str(uuid.uuid4()), False, limits, ())
+        earlier = Earlier() if kept is None else _earlier(kept.store)
+        self.state = ConversationState(str(uuid.uuid4()), False, limits, (), earlier)
         self.pending: _Pending | None = None  # the open one, while its Run waits for it
 
     def abandon(self) -> None:
@@ -300,6 +342,8 @@ class LiveConversation:
     At most one Run of it is in progress. After `restart` or `close` nothing the Run left behind
     does reaches the state, and it sends no further request.
 
+    Each Conversation has its own Mock store, or shares what is `kept` with the others.
+
     Each critical call of a Run waits, as the state's `pending`, for `decide`; `restart` and
     `close` wake it with a denial.
 
@@ -315,12 +359,14 @@ class LiveConversation:
         *,
         policy: ContextPolicy,
         controller: TurnController,
+        kept: Kept | None = None,
         on_run: Callable[[AgentRun, ContextMeasures], None] | None = None,
         spawn: Callable[[Callable[[], None]], None] = _start_thread,
     ) -> None:
         self._on_run = on_run
         self._spawn = spawn
         self._lock = threading.Lock()  # held to read or replace a state, never during a Run
+        self._restarting = threading.Lock()  # one new Conversation at a time; taken before `_lock`
         self._numbers = itertools.count(1)  # of the Pending calls, taken with the lock held
         self._new = lambda: _Conversation(
             provider,
@@ -330,13 +376,27 @@ class LiveConversation:
             self._add_turn,
             self._add_step,
             self._ask_and_wait,
+            kept,
         )
         self._open = self._new()
+        self._at_start = None if kept is None else self._open.at_start  # what is kept outlives each one
         self._effects: tuple[dict, dict] | None = None  # set once closed
+        self._memory = None if kept is None else kept.memory
 
     def state(self) -> ConversationState:
         with self._lock:
             return self._open.state
+
+    def known(self) -> Known:
+        """What IRIS knows of the person, read now: another program may have changed it."""
+        if self._memory is None:
+            return Known(UserProfile(user_id="nobody"))
+        try:
+            profile = self._memory.get_profile(self._memory.user_id)
+            return Known(profile, tuple(self._memory.latest(_LATEST)))
+        except DatabaseError as error:
+            _log.debug("the memory could not be read: %s", type(error).__name__)
+            return Known(None)
 
     def ask(self, conversation: str, text: str, *, protected: bool = False) -> None:
         """Open an exchange for the request and return at once; its Run goes on by itself.
@@ -361,21 +421,25 @@ class LiveConversation:
 
     def restart(self, conversation: str) -> None:
         """Open a new Conversation, abandoning the Run in progress; `Closed` for another id."""
-        with self._lock:
-            self._check_open(conversation)
-            new = self._new()
-            self._open.abandon()
-            self._open = new
+        with self._restarting:
+            with self._lock:
+                self._check_open(conversation)
+            new = self._new()  # it may read a file: not with the lock of the state held
+            with self._lock:
+                self._check_open(conversation)
+                self._open.abandon()
+                self._open = new
 
     def close(self) -> tuple[dict, dict]:
         """Abandon the Run in progress and refuse any later action.
 
-        Returns the Mock store of the open Conversation at its start and now; again, the same.
+        Returns the store of the open Conversation at its start and now; what is kept, at the start
+        of the first one and now. Again, the same.
         """
         with self._lock:
             if self._effects is None:
                 self._open.abandon()
-                self._effects = (self._open.at_start, self._open.store.snapshot())
+                self._effects = (self._at_start or self._open.at_start, self._open.snapshot())
             return self._effects
 
     def decide(self, conversation: str, number: int, *, approve: bool) -> None:
@@ -418,7 +482,7 @@ class LiveConversation:
         # Read before the exchange ends: from then on another Run may be changing them.
         measures = conversation.context.measures
         reduced = self._reduced(conversation)
-        conversation.kept = measures
+        conversation.last_measures = measures
         ended = {"turns": tuple(run.turns), "run": run, **reduced}
         if not self._update(conversation, working=False, **ended) or self._on_run is None:
             return
@@ -502,7 +566,7 @@ class LiveConversation:
     @staticmethod
     def _reduced(conversation: _Conversation) -> dict[str, bool]:
         """Whether the Context was compacted or restarted since the request was opened."""
-        now, before = conversation.context.measures, conversation.kept
+        now, before = conversation.context.measures, conversation.last_measures
         return {
             "compacted": now.compactions > before.compactions,
             "restarted": now.restarts > before.restarts,

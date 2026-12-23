@@ -33,17 +33,26 @@ class Store:
         self.reset()
 
     def reset(self) -> None:
-        self._notes = [n.model_copy(deep=True) for n in seed.NOTES]
-        self._reminders = [r.model_copy(deep=True) for r in seed.REMINDERS]
-        self._contacts = [c.model_copy(deep=True) for c in seed.CONTACTS]
-        self._messages: list[Message] = []
+        self._fill(seed.NOTES, seed.REMINDERS, seed.CONTACTS, [])
+
+    def _fill(
+        self,
+        notes: list[Note],
+        reminders: list[Reminder],
+        contacts: list[Contact],
+        messages: list[Message],
+    ) -> None:
+        self._notes = [n.model_copy(deep=True) for n in notes]
+        self._reminders = [r.model_copy(deep=True) for r in reminders]
+        self._contacts = [c.model_copy(deep=True) for c in contacts]
+        self._messages = [m.model_copy(deep=True) for m in messages]
         self._next = {
             "note": _next_number(self._notes),
             "reminder": _next_number(self._reminders),
             "contact": _next_number(self._contacts),
-            "message": 1,
+            "message": _next_number(self._messages),
         }
-        self._clock = seed.CLOCK_START
+        self._clock = max([seed.CLOCK_START, *(n.created_at for n in notes)])
 
     def _tick(self) -> datetime:
         return self._clock + timedelta(minutes=1)

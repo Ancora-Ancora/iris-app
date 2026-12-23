@@ -16,16 +16,16 @@ except ImportError:  # e.g. Windows, whose terminal edits the line itself
     pass
 
 from iris.config import ConfigError, Settings, context_policy, load_settings
-from iris.effects import print_effects
 from iris.gates.approval import ApprovalGate, ask_on_terminal, deny_all
 from iris.harness.context_archive import ContextArchive
 from iris.harness.context_manager import ContextManager
+from iris.harness.database import DatabaseError
 from iris.harness.gateway import ProviderError, create_provider
 from iris.harness.loop import AgentLoop
 from iris.harness.problems import one_line
 from iris.harness.prompt_loader import load_system_prompt
 from iris.harness.turn_controller import TurnController
-from iris.mock_backend.store import Store
+from iris.kept import Kept, memory_lines, open_kept, print_kept_effects
 from iris.run_output import context_log, limits_warning, measures_line, print_turn, stop_line
 from iris.schemas.context import BUDGET_EXCEEDED
 from iris.schemas.run import AgentRun, StopReason
@@ -36,6 +36,7 @@ _PROMPT = "you> "
 _PROTECT = "!"
 _EXIT = "/exit"
 _MEASURES = "/context"
+_MEMORY = "/memory"
 _COMMAND = re.compile(r"/[^\s/]*")  # `/etc/hosts what is it?` is a message
 _SURROGATES = re.compile("[\ud800-\udfff]")
 _CONTEXT_FULL = "[the context is full: write a shorter message or open a new chat]"
@@ -44,9 +45,9 @@ _CONTEXT_FULL = "[the context is full: write a shorter message or open a new cha
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="iris.chat",
-        description="Talk with IRIS, one message per line (actions are simulated, nothing is kept).",
+        description="Talk with IRIS, one message per line (actions are simulated; notes, reminders and memory are kept on this computer).",
         epilog=f"{_PROTECT}text keeps a message in the context for the whole chat; "
-        f"{_MEASURES} shows the measures of the context; {_EXIT} or Ctrl-C ends.",
+        f"{_MEASURES} shows the measures of the context, {_MEMORY} what IRIS remembers; {_EXIT} or Ctrl-C ends.",
     )
     parser.add_argument("--model", help="model name (overrides IRIS_MODEL)")
     parser.add_argument("--identity", help="identity file (overrides IRIS_IDENTITY)")
@@ -71,7 +72,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _open(args: argparse.Namespace, store: Store) -> tuple[Settings, ContextManager, AgentLoop]:
+def _open(args: argparse.Namespace) -> tuple[Settings, Kept, ContextManager, AgentLoop]:
     """What the whole chat shares, from the options and the environment."""
     settings = load_settings(
         {
@@ -85,8 +86,9 @@ def _open(args: argparse.Namespace, store: Store) -> tuple[Settings, ContextMana
     )
     provider = create_provider(settings)
     identity = load_system_prompt(str(settings.identity_path))
+    kept = open_kept(settings)
     archive = ContextArchive(settings.max_tool_result_tokens)
-    registry = build_registry(store, archive)
+    registry = build_registry(kept.store, archive, kept.memory)
     gate = ApprovalGate(registry, deny_all if args.nega else ask_on_terminal)
     context = ContextManager(
         identity,
@@ -94,10 +96,11 @@ def _open(args: argparse.Namespace, store: Store) -> tuple[Settings, ContextMana
         archive,
         complete=provider.complete,
         risk=registry.risk,
+        profile=kept.memory.profile_text,
     )
     controller = TurnController(settings.max_turns, settings.max_seconds, settings.max_tokens)
     loop = AgentLoop(provider, registry, gate, context, controller=controller, on_turn=print_turn)
-    return settings, context, loop
+    return settings, kept, context, loop
 
 
 def _ask_line() -> str:
@@ -135,7 +138,7 @@ def _show(run: AgentRun, context: ContextManager, verbose: bool) -> None:
         print(_CONTEXT_FULL, file=sys.stderr)
 
 
-def _converse(context: ContextManager, loop: AgentLoop, verbose: bool) -> None:
+def _converse(kept: Kept, context: ContextManager, loop: AgentLoop, verbose: bool) -> None:
     """Pursue each line as a request of one Conversation, until `/exit` or the end of the input."""
     while (line := _next_line()) is not None:
         if line == _EXIT:
@@ -143,9 +146,14 @@ def _converse(context: ContextManager, loop: AgentLoop, verbose: bool) -> None:
         if line == _MEASURES:
             print(measures_line(context.measures), file=sys.stderr)
             continue
+        if line == _MEMORY:
+            for shown in memory_lines(kept.memory):
+                print(shown, file=sys.stderr)
+            continue
         if _COMMAND.fullmatch(line):
             print(
-                f"unknown command {one_line(line)}: use {_MEASURES} or {_EXIT}", file=sys.stderr
+                f"unknown command {one_line(line)}: use {_MEASURES}, {_MEMORY} or {_EXIT}",
+                file=sys.stderr,
             )
             continue
         protected = line.startswith(_PROTECT)
@@ -173,16 +181,15 @@ def _discard_output() -> None:
 
 
 def _chat(args: argparse.Namespace) -> int:
-    store = Store()
-    before = store.snapshot()
     try:
-        settings, context, loop = _open(args, store)
-    except (ConfigError, FileNotFoundError, ValueError, ProviderError) as error:
+        settings, kept, context, loop = _open(args)
+        before = kept.snapshot()
+    except (ConfigError, FileNotFoundError, ValueError, ProviderError, DatabaseError) as error:
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         _ignore_interruptions()
-        print_effects(before, store.snapshot())
+        print("[no effects]", file=sys.stderr)  # no message was sent yet
         return 0
     for stream in (sys.stdin, sys.stdout):
         if isinstance(stream, io.TextIOWrapper):
@@ -199,7 +206,7 @@ def _chat(args: argparse.Namespace) -> int:
             if warning:
                 print(warning, file=sys.stderr)
             with context_log(args.verbose):
-                _converse(context, loop, args.verbose)
+                _converse(kept, context, loop, args.verbose)
         finally:
             _ignore_interruptions()
     except KeyboardInterrupt:
@@ -210,7 +217,7 @@ def _chat(args: argparse.Namespace) -> int:
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
         return 1
     finally:
-        print_effects(before, store.snapshot())
+        print_kept_effects(kept, before)
     return 0
 
 
