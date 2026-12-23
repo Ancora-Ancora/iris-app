@@ -79,7 +79,7 @@ def _after_message(outcome: str) -> LLMResponse:
         sent = False
     if sent:
         return _text("Ho inviato il messaggio a Marta.")
-    return _text("Non sono riuscito a inviare il messaggio a Marta.")
+    return _text("Non sono riuscita a inviare il messaggio a Marta.")
 
 
 def _text(text: str) -> LLMResponse:

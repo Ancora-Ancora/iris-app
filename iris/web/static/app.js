@@ -204,7 +204,7 @@ function goTo(position) {
   const exchange = exchanges.children[position].querySelector(".exchange");
   exchange.classList.add("lit");
   exchange.scrollIntoView({ block: "start" });
-  exchange.querySelector(".asks")?.scrollIntoView({ block: "nearest" }); // the question first
+  exchange.querySelector(".asks")?.scrollIntoView({ block: "nearest" }); // the message waiting first
   look(); // at once: the thread has just changed height, and may go back to its end
   exchange.querySelector(".request").focus({ preventScroll: true });
 }
@@ -274,9 +274,9 @@ function show(state, text) {
 /** Tell that IRIS waits for the person: in the title, and once for each message to a screen reader. */
 function drawPending(waiting) {
   document.title = pending ? document.body.dataset.waitingTitle : pageTitle;
-  const question = pending && `${conversation} ${pending.number}`; // each server numbers from 1 again
-  if (question && question !== told) {
-    told = question;
+  const key = pending && `${conversation} ${pending.number}`; // each server numbers from 1 again
+  if (key && key !== told) {
+    told = key;
     announce(`${waiting.text}: ${document.body.dataset.waitingNews}`);
   }
   drawLeaving();

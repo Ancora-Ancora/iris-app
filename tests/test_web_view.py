@@ -676,23 +676,22 @@ def test_the_column_is_json_and_clean():
 
 # the Pending call and the outcome of a message
 
-def with_asked(*steps, answer=Answer.WAITING, name="Marta Rossi", current=(), turns=None, ended_=False):
+def with_asked(*steps, answer=Answer.WAITING, name="Marta Rossi"):
     asked = not_sent(1, 0, name, "telegram", "@marta_rossi", "Arrivo alle 8", answer=answer)
-    if turns is None:
-        turns = (Turn(1, [c for c, _ in steps], [r for _, r in steps], None),) if steps else ()
-    exchange = Exchange("Scrivi a Marta", turns=turns, asked=(asked,), current=tuple(current))
+    turns = (Turn(1, [c for c, _ in steps], [r for _, r in steps], None),) if steps else ()
+    exchange = Exchange("Scrivi a Marta", turns=turns, asked=(asked,))
     return page(ConversationState("id", True, Limits(8, None, None), (exchange,)))
 
 
 def test_a_waiting_call_is_pending_in_the_page_and_the_column():
-    view = page_waiting = with_asked()
+    view = with_asked()
     assert view["pending"] == {"number": 1, "exchange": 0, "name": "Marta Rossi", "button": "Invia a Marta"}
     (message,) = view["exchanges"][0]["messages"]
     assert message["outcome"] == "waiting" and message["name"] == "Marta Rossi"
     assert message["title"] is None
     assert view["column"]["waiting"] == {"title": "Aspetta te", "text": "Messaggio a Marta Rossi", "exchange": 0}
     assert view["column"]["messages"] == [] and view["column"]["missed"] == []
-    assert page_waiting["exchanges"][0]["steps"] == []
+    assert view["exchanges"][0]["steps"] == []
 
 
 def test_nothing_is_pending_once_decided():

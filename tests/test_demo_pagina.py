@@ -14,6 +14,7 @@ import iris.demo_pagina as demo
 from iris.config import PROJECT_ROOT
 from iris.harness.compaction import SUMMARY_INSTRUCTIONS
 from iris.harness.gateway import ProviderError
+from iris.tools import send_message
 from iris.web.server import create_app
 from iris.web.view import page
 from tests.fakes import Answering
@@ -78,6 +79,18 @@ def test_a_message_approved_and_said_sent():
     assert [step["status"] for step in exchange["steps"]] == ["done"]
     assert exchange["messages"][0]["title"] == "Messaggio inviato"
     assert exchange["answer"] == "Ho inviato il messaggio a Marta."
+
+
+def test_a_message_approved_that_fails_is_said_not_sent_in_iris_voice(monkeypatch):
+    """IRIS speaks of herself in the feminine, as in the texts of the page."""
+    def down(self, to, text, channel=None):
+        raise RuntimeError("telegram is down")
+
+    monkeypatch.setattr(send_message._SendMessage, "__call__", down)
+    client = TestClient(create_app(denying_live(approve=True), 8700), base_url=HERE, headers={"origin": HERE})
+    exchange = send(client, MESSAGE)
+    assert [step["status"] for step in exchange["steps"]] == ["failed"]
+    assert exchange["answer"] == "Non sono riuscita a inviare il messaggio a Marta."
 
 
 def test_a_note_and_a_message_in_the_same_turn_the_message_waits():
