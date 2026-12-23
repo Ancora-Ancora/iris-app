@@ -308,7 +308,7 @@ class _Conversation:
             on_turn=lambda turn: on_turn(self, turn),
         )
         # The measures at the last Run kept: those of a Run not kept are dropped by the next one.
-        self.kept = self.context.measures
+        self.last_measures = self.context.measures
         limits = Limits(controller.max_turns, controller.max_seconds, controller.max_tokens)
         earlier = Earlier() if kept is None else _earlier(kept.store)
         self.state = ConversationState(str(uuid.uuid4()), False, limits, (), earlier)
@@ -366,6 +366,7 @@ class LiveConversation:
         self._on_run = on_run
         self._spawn = spawn
         self._lock = threading.Lock()  # held to read or replace a state, never during a Run
+        self._restarting = threading.Lock()  # one new Conversation at a time; taken before `_lock`
         self._numbers = itertools.count(1)  # of the Pending calls, taken with the lock held
         self._new = lambda: _Conversation(
             provider,
@@ -378,6 +379,7 @@ class LiveConversation:
             kept,
         )
         self._open = self._new()
+        self._at_start = None if kept is None else self._open.at_start  # what is kept outlives each one
         self._effects: tuple[dict, dict] | None = None  # set once closed
         self._memory = None if kept is None else kept.memory
 
@@ -419,22 +421,25 @@ class LiveConversation:
 
     def restart(self, conversation: str) -> None:
         """Open a new Conversation, abandoning the Run in progress; `Closed` for another id."""
-        with self._lock:
-            self._check_open(conversation)
-            new = self._new()
-            self._open.abandon()
-            self._open = new
+        with self._restarting:
+            with self._lock:
+                self._check_open(conversation)
+            new = self._new()  # it may read a file: not with the lock of the state held
+            with self._lock:
+                self._check_open(conversation)
+                self._open.abandon()
+                self._open = new
 
     def close(self) -> tuple[dict, dict]:
         """Abandon the Run in progress and refuse any later action.
 
-        Returns the store of the open Conversation, and the memory it was given, at its start and now;
-        again, the same.
+        Returns the store of the open Conversation at its start and now; what is kept, at the start
+        of the first one and now. Again, the same.
         """
         with self._lock:
             if self._effects is None:
                 self._open.abandon()
-                self._effects = (self._open.at_start, self._open.snapshot())
+                self._effects = (self._at_start or self._open.at_start, self._open.snapshot())
             return self._effects
 
     def decide(self, conversation: str, number: int, *, approve: bool) -> None:
@@ -477,7 +482,7 @@ class LiveConversation:
         # Read before the exchange ends: from then on another Run may be changing them.
         measures = conversation.context.measures
         reduced = self._reduced(conversation)
-        conversation.kept = measures
+        conversation.last_measures = measures
         ended = {"turns": tuple(run.turns), "run": run, **reduced}
         if not self._update(conversation, working=False, **ended) or self._on_run is None:
             return
@@ -561,7 +566,7 @@ class LiveConversation:
     @staticmethod
     def _reduced(conversation: _Conversation) -> dict[str, bool]:
         """Whether the Context was compacted or restarted since the request was opened."""
-        now, before = conversation.context.measures, conversation.kept
+        now, before = conversation.context.measures, conversation.last_measures
         return {
             "compacted": now.compactions > before.compactions,
             "restarted": now.restarts > before.restarts,

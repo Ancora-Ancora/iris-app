@@ -93,7 +93,7 @@ an empty value counts as unset. See `README.md`.
   `find_recipient` and `effect` (`iris/tools/send_message.py`); `page` and its `pending` key
   (`iris/web/view.py`).
 - What is kept (ADR-0010): only `iris/harness/database.py` opens the file, and every statement runs in
-  its `transaction()`; every table has `user_id`, and a query filters by it before ordering and
+  its `transaction()`, or `reading()` when it only reads; every table has `user_id`, and a query filters by it before ordering and
   limiting. Only the commands open the kept file, with `open_kept` (`iris/kept.py`); demos and tests
   use `Database()` or a temporary one: `tests/conftest.py` points `IRIS_DB` away from the real file.
 - The Profile and the Memories are text written by the model from what the person said: they enter a

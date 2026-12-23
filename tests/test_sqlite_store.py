@@ -1,9 +1,10 @@
 import sqlite3
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from iris.harness.database import Database
+from iris.harness.database import Database, DatabaseError
 from iris.mock_backend.sqlite_store import SqliteStore
 from iris.mock_backend.store import NotFoundError, Store
 
@@ -62,7 +63,29 @@ def test_refused_operation_leaves_the_file_unchanged(tmp_path):
 def test_records_are_readable_with_a_client(tmp_path):
     fill(SqliteStore(Database(tmp_path / "i.sqlite3"), "local"))
     rows = sqlite3.connect(tmp_path / "i.sqlite3").execute(
-        "SELECT user_id, data FROM records WHERE kind = 'note' AND id = 'note-3'"
+        "SELECT user_id, data FROM store_items WHERE kind = 'note' AND id = 'note-3'"
     )
     [(owner, data)] = rows.fetchall()
     assert owner == "local" and "è una nota" in data
+
+
+def test_a_reader_does_not_wait_for_a_writer_and_writes_nothing(tmp_path):
+    path = tmp_path / "i.sqlite3"
+    store = SqliteStore(Database(path), "local")
+    writer = sqlite3.connect(path, isolation_level=None)
+    writer.execute("BEGIN IMMEDIATE")
+    before = time.monotonic()
+    assert store.snapshot() == Store().snapshot() and len(store.list_notes()) == 2
+    assert time.monotonic() - before < 1
+    assert writer.execute("SELECT count(*) FROM store_items").fetchone() == (0,)
+
+
+def test_an_item_that_cannot_be_read_is_an_error_of_the_file(tmp_path):
+    path = tmp_path / "i.sqlite3"
+    store = SqliteStore(Database(path), "local")
+    store.add_note("a", [])
+    other = sqlite3.connect(path)
+    other.execute("UPDATE store_items SET data = '{}' WHERE kind = 'note'")
+    other.commit()
+    with pytest.raises(DatabaseError):
+        store.list_notes()

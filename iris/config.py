@@ -132,6 +132,10 @@ def load_settings(
         keep_recent = int(keep_raw)
 
     db = pick("IRIS_DB")
+    try:
+        db_path = PROJECT_ROOT / DEFAULT_DB if db is None else Path(db).expanduser()
+    except RuntimeError:
+        raise ConfigError("IRIS_DB names the home of a user that does not exist") from None
 
     return Settings(
         api_key=pick(API_KEY_VARIABLES.get(provider, "OPENAI_API_KEY")),
@@ -150,7 +154,7 @@ def load_settings(
         ),
         compact_threshold=compact_threshold,
         keep_recent=keep_recent,
-        db_path=PROJECT_ROOT / DEFAULT_DB if db is None else Path(db).expanduser(),
+        db_path=db_path,
         user=pick("IRIS_USER") or DEFAULT_OWNER,
     )
 

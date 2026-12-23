@@ -124,6 +124,8 @@ def _selective(path: Path) -> None:
     print(f"recall of dentista, at most 3: about {estimate(limited)} tokens")
     for entry in found:
         print(f"  - {entry.content} (relevance {entry.relevance:.2f})")
+    other = memory.recall("orari della farmacia", 3)
+    print(f"recall of orari della farmacia: {[e.content for e in other] or 'nothing found'}")
 
 
 def _two_owners(path: Path) -> None:

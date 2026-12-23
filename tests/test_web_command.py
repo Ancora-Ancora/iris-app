@@ -245,7 +245,7 @@ def test_help_and_readme_say_the_page_asks_before_a_message(capsys):
     readme = " ".join((PROJECT_ROOT / "README.md").read_text(encoding="utf-8").split())
     for words in (told, readme):
         assert "cannot ask for an approval" not in words
-    assert "text of the notes, reminders and messages sent" in readme
+    assert "text of the notes, reminders, messages sent and what was written in the memory" in readme
 
 
 # What standard error gets from several threads

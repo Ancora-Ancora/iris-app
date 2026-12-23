@@ -1,10 +1,13 @@
 """What is kept, in the page: earlier Records and messages, and the view of the memory."""
 
 import json
+import sqlite3
+import time
 
 import pytest
 from fastapi.testclient import TestClient
 
+from iris.effects import effect_lines
 from iris.harness.database import Database
 from iris.harness.memory import MemoryStore
 from iris.harness.scripted import ScriptedProvider, answer, calls
@@ -142,3 +145,31 @@ def test_without_anything_kept_the_memory_is_empty():
         ScriptedProvider([answer("x")]), "I", policy=ContextPolicy(), controller=TurnController()
     )
     assert seen(live)["memory"]["memories"] == []
+
+
+def test_effects_of_every_conversation_of_the_command(db):
+    live = opened(db, calls(NOTE, PROFILE), answer("Fatto."))
+    ask(live)
+    live.restart(live.state().id)
+    assert len(effect_lines(*live.close())) == 4
+
+
+def test_a_new_conversation_refused_when_the_file_fails(db):
+    live = opened(db)
+    client = TestClient(create_app(live, 8700), base_url=HERE, headers={"origin": HERE})
+    before = live.state().id
+    db.close()
+    response = client.post("/api/conversation", json={"conversation": before})
+    assert (response.status_code, response.json()) == (503, {"error": "memory"})
+    assert live.state().id == before
+
+
+def test_a_file_in_use_does_not_hold_the_page(tmp_path):
+    path = tmp_path / "i.sqlite3"
+    live = opened(Database(path))
+    writer = sqlite3.connect(path, isolation_level=None)
+    writer.execute("BEGIN IMMEDIATE")
+    before = time.monotonic()
+    live.restart(live.state().id)
+    assert seen(live)["memory"]["readable"] is True
+    assert time.monotonic() - before < 1

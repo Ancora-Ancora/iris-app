@@ -6,7 +6,7 @@ import os
 import sqlite3
 import threading
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 
 _APPLICATION_ID = 0x49524953  # "IRIS", written in the file: it tells ours from any other
@@ -18,7 +18,7 @@ _TABLES = (
     "CREATE INDEX IF NOT EXISTS memories_of ON memories (user_id)",
     "CREATE TABLE IF NOT EXISTS profiles (user_id TEXT PRIMARY KEY, preferences TEXT NOT NULL, "
     "known_people TEXT NOT NULL, stable_facts TEXT NOT NULL, updated_at TEXT NOT NULL)",
-    "CREATE TABLE IF NOT EXISTS records (user_id TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, "
+    "CREATE TABLE IF NOT EXISTS store_items (user_id TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, "
     "position INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (user_id, kind, id))",
 )
 
@@ -31,7 +31,7 @@ class Database:
     """An open file, or a database in memory without one; usable from any thread."""
 
     def __init__(self, path: Path | None = None) -> None:
-        self._name = "the memory" if path is None else str(path)
+        self._name = "the memory" if path is None else str(path)  # of the errors at the start only
         self._lock = threading.RLock()
         try:
             if path is not None:
@@ -39,7 +39,7 @@ class Database:
                 # Made here, so that it is never readable by others, not even at first.
                 os.close(os.open(path, os.O_RDWR | os.O_CREAT, 0o600))
             self._connection = sqlite3.connect(
-                ":memory:" if path is None else path,
+                ":memory:" if path is None else path.absolute(),  # not one of SQLite's special names
                 timeout=_WAIT_SECONDS,
                 isolation_level=None,  # transactions are opened by `transaction` only
                 check_same_thread=False,
@@ -49,9 +49,12 @@ class Database:
         try:
             with self.transaction() as run:
                 self._prepare(run)
-        except DatabaseError:
+            if path is not None:
+                path.chmod(0o600)  # only now: a file that is not ours is left alone
+        except (OSError, DatabaseError) as error:
             self.close()
-            raise
+            raise error if isinstance(error, DatabaseError) else self._error(error) from None
+        self._name = "the memory"  # an error in use may reach the model: it does not say where the file is
 
     def _prepare(self, run: sqlite3.Connection) -> None:
         [application] = run.execute("PRAGMA application_id").fetchone()
@@ -62,12 +65,19 @@ class Database:
         for table in _TABLES:
             run.execute(table)
 
-    @contextmanager
-    def transaction(self) -> Iterator[sqlite3.Connection]:
+    def transaction(self) -> AbstractContextManager[sqlite3.Connection]:
         """All or nothing, and alone: no other thread or program writes in between."""
+        return self._run("BEGIN IMMEDIATE")
+
+    def reading(self) -> AbstractContextManager[sqlite3.Connection]:
+        """One state of the file, only to read it: it does not wait for a program that is writing."""
+        return self._run("BEGIN")
+
+    @contextmanager
+    def _run(self, begin: str) -> Iterator[sqlite3.Connection]:
         with self._lock:
             try:
-                self._connection.execute("BEGIN IMMEDIATE")
+                self._connection.execute(begin)
                 try:
                     yield self._connection
                     self._connection.execute("COMMIT")
@@ -77,6 +87,14 @@ class Database:
                     raise
             except sqlite3.Error as error:
                 raise self._error(error) from None
+
+    @contextmanager
+    def decoding(self) -> Iterator[None]:
+        """Turn a value that is not one IRIS wrote into an error of the file."""
+        try:
+            yield
+        except (ValueError, TypeError, AttributeError):
+            raise DatabaseError(f"cannot use {self._name}: a row cannot be read") from None
 
     def close(self) -> None:
         with self._lock:

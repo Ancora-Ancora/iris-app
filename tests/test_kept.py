@@ -9,12 +9,13 @@ from pathlib import Path
 import pytest
 
 from iris import agent_hello, chat
-from iris.config import PROJECT_ROOT, load_settings
+from iris.config import PROJECT_ROOT, ConfigError, load_settings
 from iris.harness.database import Database
 from iris.harness.memory import MemoryStore
 from iris.harness.scripted import ScriptedProvider, answer, calls
 from iris.harness import gateway
 from iris.schemas.memory import MemoryEntry
+from iris.web import __main__ as web
 
 MARK = "[memory: profile of the person"
 KEPT = "[effects, simulated and kept on this computer]"
@@ -143,6 +144,7 @@ def test_demo_of_the_limit():
     out = demo("selettiva").stdout
     whole, limited = (int(line.split("about ")[1].split()[0]) for line in out.splitlines() if "about " in line)
     assert limited * 5 < whole and out.count("  - ") == 3
+    assert "recall of orari della farmacia: nothing found" in out
 
 
 def test_demo_of_two_owners():
@@ -166,3 +168,41 @@ def test_config_error_leaves_no_file(monkeypatch, tmp_path):
     monkeypatch.setenv("IRIS_PROVIDER", "nobody")
     assert agent_hello.main(["a"]) == 1
     assert not Path(os.environ["IRIS_DB"]).exists()
+
+
+CHILD = """
+import sys
+from iris.harness.scripted import ScriptedProvider, answer, calls
+import iris.agent_hello as command
+steps = [calls(("update_profile", {"preferences": {"dieta": "vegana"}})), answer("Fatto.")]
+class Reader(ScriptedProvider):
+    def complete(self, messages, tools=None):
+        return answer("vegana" if any("dieta = vegana" in m["content"] for m in messages) else "non so")
+command.create_provider = lambda settings: Reader([]) if sys.argv[1] == "ask" else ScriptedProvider(steps)
+sys.exit(command.main(["Cosa cucino?"]))
+"""
+
+
+def test_two_real_programs():
+    def program(what):
+        done = subprocess.run([sys.executable, "-c", CHILD, what], capture_output=True, text=True, cwd=PROJECT_ROOT)
+        assert done.returncode == 0, done.stderr
+        return done.stdout
+
+    assert program("ask") == "non so\n"
+    program("tell")
+    assert program("ask") == "vegana\n"
+
+
+def test_home_of_nobody_is_a_configuration_error(tmp_path):
+    with pytest.raises(ConfigError, match="IRIS_DB"):
+        settings(tmp_path, IRIS_DB="~no-such-user/x")
+
+
+def test_web_with_a_file_that_is_not_a_memory(script, monkeypatch, capsys, tmp_path):
+    (tmp_path / "a.txt").write_text("my notes, " * 20)
+    monkeypatch.setenv("IRIS_DB", str(tmp_path / "a.txt"))
+    script(answer("x"))
+    assert web.main(["--port", "8799"]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("iris: ") and err.count("\n") == 1

@@ -183,7 +183,7 @@ Options: `--model`, `--identity`, `--verbose` and `--nega` as for `tools_hello`;
 `IRIS_MAX_SECONDS`, `IRIS_MAX_TOKENS`); `--trace` prints the whole Run as JSON on stderr. Standard
 output holds only the final answer. Standard error shows one `turn N: <tool> <status>, ...` line
 (or `turn N: answer`) as each Turn ends, then `stop: <reason>` (with the detail, if any), then
-the effects on the mock store as for `tools_hello`. The exit status is 1 only when the Run stops
+the effects, among them what was written in the memory, kept on this computer. The exit status is 1 only when the Run stops
 as `error` (or on a configuration, identity or provider error before the Run); a Run stopped by a
 limit or a denial exits 0, and a usage error exits 2.
 
@@ -261,7 +261,8 @@ sqlite3 data/iris.sqlite3 'SELECT * FROM memories'               # any SQLite cl
 - Memories are single events, decisions and details: IRIS writes them with `remember` and reads them
   only when needed with `recall`, which matches words. The messages of a conversation are not kept.
 - `/memory` in the chat shows the Profile and the latest ten Memories. The effects at the end list
-  what was added, under `[effects, simulated and kept on this computer]`.
+  what was added, under `[effects, simulated and kept on this computer]`; what another program of IRIS
+  wrote in the same file meanwhile is among them.
 - The Profile goes to the model's provider with every request, and a Memory when `recall` finds it.
 - The file is not encrypted. To forget everything, stop IRIS and delete it.
 - A file that cannot be opened, or is not one of IRIS, prints one `iris: ...` line and exits 1; the
@@ -318,9 +319,9 @@ provider and its key, as the chat does.
 - Standard output holds only the address. Without `--verbose` standard error shows the warnings on
   the Context, as in the chat, and unexpected faults. Requests, answers and the text of a provider's
   error are never printed; the one exception is the effects at the end, which hold the
-  text of the notes, reminders and messages sent.
-- Ctrl-C ends the command within a few seconds, also while IRIS is working, with the effects of the
-  open conversation and exit status 0; so does a standard output closed before the address is
+  text of the notes, reminders, messages sent and what was written in the memory.
+- Ctrl-C ends the command within a few seconds, also while IRIS is working, with the effects of all
+  its conversations and exit status 0; so does a standard output closed before the address is
   printed (e.g. `| true`). A configuration or identity error, an invalid port or one
   already in use prints one `iris: ...` line and exits 1. A missing sign-in known only at the first
   request is shown in the page, and the command goes on.
@@ -437,7 +438,7 @@ Course spec: `spec-02_tools_approval.md` (change `02-tools-approval`).
 | AC5 | an error while running a tool returns to the model as an outcome and does not stop the Turn | `iris/harness/tool_turn.py`, `iris/tools/registry.py` | `tests/test_tool_turn.py::test_raising_tool_goes_to_the_model`, `tests/test_registry.py::test_failing_function` |
 | AC6 | `recall` is registered, can be called and returns an empty result when there is nothing to find | `iris/tools/recall.py` | `tests/test_tools.py::test_recall_returns_nothing_even_when_a_note_matches` |
 | tools command | `iris.tools_hello` runs one Turn and shows the effects | `iris/tools_hello.py`, `iris/harness/now.py` | `tests/test_tools_hello.py` |
-| tools demo | `iris.demo_strumenti` shows a Turn with a scripted model: denied, approved, read-only, error, placeholder, asked | `iris/demo_strumenti.py` | `tests/test_demo_strumenti.py` |
+| tools demo | `iris.demo_strumenti` shows a Turn with a scripted model: denied, approved, read-only, error, nothing to recall, asked | `iris/demo_strumenti.py` | `tests/test_demo_strumenti.py` |
 
 Course spec: `spec-03_agent_loop.md` (change `03-agent-loop`). Live runs of the loop are written
 and not yet run.

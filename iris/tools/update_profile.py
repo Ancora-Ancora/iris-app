@@ -27,8 +27,8 @@ SPEC = ToolSpec(
     parameters={
         "type": "object",
         "properties": {
-            "preferences": _pairs("Name and value, such as città: Valencia or dieta: vegana."),
-            "known_people": _pairs("Name of the person and who they are, such as Marta: sorella."),
+            "preferences": _pairs("Name and value, such as city and Valencia, in the person's language."),
+            "known_people": _pairs("Name of the person and who they are, in the person's language."),
             "stable_facts": {
                 "type": "array",
                 "items": {"type": "string", "minLength": 1, "maxLength": MAX_LENGTH},

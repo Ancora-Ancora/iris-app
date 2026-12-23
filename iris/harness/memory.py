@@ -26,13 +26,13 @@ _SHORT = 3
 
 def _words(text: str) -> set[str]:
     plain = unicodedata.normalize("NFKD", text.casefold())
-    return set(re.findall(r"\w+", "".join(c for c in plain if not unicodedata.combining(c))))
+    return set(re.findall(r"[^\W_]+", "".join(c for c in plain if not unicodedata.combining(c))))
 
 
 def _asked_words(query: str) -> set[str]:
+    if is_blank(query):
+        raise ValueError("the query is blank")
     words = _words(query)
-    if not words:
-        raise ValueError("the query holds no word")
     return {w for w in words if len(w) >= _SHORT} or words
 
 
@@ -136,18 +136,19 @@ class MemoryStore:
 
     def all(self) -> list[MemoryEntry]:
         """The Owner's, the last written first."""
-        with self._db.transaction() as run:
+        with self._db.reading() as run:
             rows = run.execute(
                 "SELECT id, content, kind, source, created_at FROM memories WHERE user_id = ? ORDER BY rowid DESC",
                 (self._user_id,),
             ).fetchall()
-        return [_entry(row) for row in rows]
+        with self._db.decoding():
+            return [_entry(row) for row in rows]
 
     # the Profile
 
     def get_profile(self, user_id: str) -> UserProfile:
         self._check_owner(user_id)
-        with self._db.transaction() as run:
+        with self._db.reading() as run:
             return self._profile(run)
 
     def update_profile(self, user_id: str, patch: dict) -> UserProfile:
@@ -188,11 +189,12 @@ class MemoryStore:
         ).fetchone()
         if row is None:
             return UserProfile(user_id=self._user_id)
-        preferences, people, facts = map(json.loads, row[:3])
-        return UserProfile(
-            user_id=self._user_id,
-            preferences=preferences,
-            known_people=people,
-            stable_facts=facts,
-            updated_at=datetime.fromisoformat(row[3]),
-        )
+        with self._db.decoding():
+            preferences, people, facts = map(json.loads, row[:3])
+            return UserProfile(
+                user_id=self._user_id,
+                preferences=preferences,
+                known_people=people,
+                stable_facts=facts,
+                updated_at=datetime.fromisoformat(row[3]),
+            )

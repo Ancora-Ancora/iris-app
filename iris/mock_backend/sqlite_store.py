@@ -60,25 +60,31 @@ class SqliteStore:
             result = operation(store)
             changed = [(key, row) for key, row in store.rows().items() if before.pop(key, None) != row]
             run.executemany(
-                "DELETE FROM records WHERE user_id = ? AND kind = ? AND id = ?",
+                "DELETE FROM store_items WHERE user_id = ? AND kind = ? AND id = ?",
                 [(self._user_id, *key) for key in before],
             )
             run.executemany(
-                "INSERT OR REPLACE INTO records (user_id, kind, id, position, data) VALUES (?, ?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO store_items (user_id, kind, id, position, data) VALUES (?, ?, ?, ?, ?)",
                 [(self._user_id, *key, *row) for key, row in changed],
             )
         return result
 
+    def _look(self, operation: Callable[[_Loaded], Any]) -> Any:
+        """An operation that changes nothing: it neither writes nor waits for who writes."""
+        with self._db.reading() as run:
+            return operation(_Loaded(self._read(run), self._now))
+
     def _read(self, run: sqlite3.Connection) -> dict[str, list]:
         """The items by kind, in order of insertion; empty for an Owner with nothing yet."""
         rows = run.execute(
-            "SELECT kind, data FROM records WHERE user_id = ? ORDER BY kind, position", (self._user_id,)
+            "SELECT kind, data FROM store_items WHERE user_id = ? ORDER BY kind, position", (self._user_id,)
         ).fetchall()
         if not rows:
             return {}
         items: dict[str, list] = {kind: [] for kind in _KINDS}
-        for kind, data in rows:
-            items[kind].append(_KINDS[kind].model_validate_json(data))
+        with self._db.decoding():
+            for kind, data in rows:
+                items[kind].append(_KINDS[kind].model_validate_json(data))
         return items
 
     def reset(self) -> None:
@@ -88,16 +94,16 @@ class SqliteStore:
         return self._run(lambda s: s.add_note(content, tags))
 
     def list_notes(self) -> list[Note]:
-        return self._run(lambda s: s.list_notes())
+        return self._look(lambda s: s.list_notes())
 
     def search_notes(self, query: str) -> list[Note]:
-        return self._run(lambda s: s.search_notes(query))
+        return self._look(lambda s: s.search_notes(query))
 
     def add_reminder(self, text: str, due_at: datetime) -> Reminder:
         return self._run(lambda s: s.add_reminder(text, due_at))
 
     def list_reminders(self) -> list[Reminder]:
-        return self._run(lambda s: s.list_reminders())
+        return self._look(lambda s: s.list_reminders())
 
     def complete_reminder(self, reminder_id: str) -> Reminder:
         return self._run(lambda s: s.complete_reminder(reminder_id))
@@ -108,16 +114,16 @@ class SqliteStore:
         return self._run(lambda s: s.add_contact(name, channel, address))
 
     def list_contacts(self) -> list[Contact]:
-        return self._run(lambda s: s.list_contacts())
+        return self._look(lambda s: s.list_contacts())
 
     def find_contacts(self, name: str) -> list[Contact]:
-        return self._run(lambda s: s.find_contacts(name))
+        return self._look(lambda s: s.find_contacts(name))
 
     def add_message(self, contact_id: str, text: str) -> Message:
         return self._run(lambda s: s.add_message(contact_id, text))
 
     def list_messages(self) -> list[Message]:
-        return self._run(lambda s: s.list_messages())
+        return self._look(lambda s: s.list_messages())
 
     def snapshot(self) -> dict:
-        return self._run(lambda s: s.snapshot())
+        return self._look(lambda s: s.snapshot())

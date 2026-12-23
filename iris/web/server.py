@@ -28,6 +28,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from starlette.websockets import WebSocketClose
 
 from iris.config import ConfigError
+from iris.harness.database import DatabaseError
 from iris.live_conversation import Busy, Closed, LiveConversation, NotOpen
 from iris.web.view import page
 
@@ -138,6 +139,10 @@ def create_app(live: LiveConversation, port: int) -> FastAPI:
     @app.exception_handler(NotOpen)
     def not_open(request: Request, error: Exception) -> JSONResponse:
         return _refusal(409, "not_open")
+
+    @app.exception_handler(DatabaseError)
+    def unreadable(request: Request, error: Exception) -> JSONResponse:
+        return _refusal(503, "memory")
 
     @app.exception_handler(400)  # a body that cannot even be decoded
     @app.exception_handler(RequestValidationError)

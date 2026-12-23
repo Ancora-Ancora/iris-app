@@ -1,7 +1,9 @@
 import sqlite3
 import stat
 import threading
+import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
@@ -95,7 +97,7 @@ def test_recall_counts_whole_words(memory):
     assert memory.recall("mar") == []
 
 
-@pytest.mark.parametrize(("query", "k"), [("  ", 5), ("?!", 5), ("a", 0), ("a", -1)])
+@pytest.mark.parametrize(("query", "k"), [("  ", 5), ("a", 0), ("a", -1)])
 def test_recall_refuses_a_blank_query_or_no_results(memory, query, k):
     with pytest.raises(ValueError):
         memory.recall(query, k)
@@ -273,3 +275,54 @@ def test_file_that_is_not_ours_is_refused_and_left_alone(tmp_path, what):
     with pytest.raises(DatabaseError, match="x"):
         Database(path)
     assert before is None or (tmp_path / "x").read_bytes() == before
+
+
+def test_a_reader_does_not_wait_for_a_writer(path):
+    memory = MemoryStore(Database(path))
+    memory.remember(entry("piscina"))
+    writer = sqlite3.connect(path, isolation_level=None)
+    writer.execute("BEGIN IMMEDIATE")
+    before = time.monotonic()
+    assert contents(memory.recall("piscina")) == ["piscina"] and memory.profile_text() is None
+    assert time.monotonic() - before < 1
+
+
+@pytest.mark.parametrize("mode", [0o644, 0o664])
+def test_a_file_already_there_becomes_the_owners_only(path, mode):
+    Database(path).close()
+    path.chmod(mode)
+    Database(path)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_a_file_with_a_special_name_is_a_file(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    MemoryStore(Database(Path(":memory:"))).remember(entry("piscina"))
+    assert contents(MemoryStore(Database(Path(":memory:"))).latest(1)) == ["piscina"]
+
+
+def test_a_row_that_cannot_be_read_is_an_error_of_the_file(path):
+    memory = MemoryStore(Database(path))
+    memory.remember(entry("piscina"))
+    memory.update_profile("local", {"stable_facts": ["a"]})
+    other = sqlite3.connect(path)
+    other.execute("UPDATE memories SET created_at = 'ieri'")
+    other.execute("UPDATE profiles SET stable_facts = '{'")
+    other.commit()
+    for read in (lambda: memory.latest(1), memory.profile_text):
+        with pytest.raises(DatabaseError):
+            read()
+
+
+def test_an_error_in_use_does_not_tell_where_the_file_is(path):
+    memory = MemoryStore(Database(path))
+    memory._db.close()
+    with pytest.raises(DatabaseError) as caught:
+        memory.remember(entry("a"))
+    assert str(path.parent) not in str(caught.value)
+
+
+def test_recall_takes_the_underscore_as_punctuation_and_finds_nothing_for_symbols(memory):
+    memory.remember(entry("tè_verde"))
+    assert contents(memory.recall("verde")) == ["tè_verde"]
+    assert memory.recall("🦷 ?!") == []

@@ -30,7 +30,7 @@ from tests.live.credentials import PROVIDERS, has_credentials
 pytestmark = pytest.mark.live
 
 # The demo's 2500 is too tight with the real identity (SOUL.md and the Tool declarations take about
-# 1,490 estimated tokens): it would compact about 20 times or restart in a loop.
+# 1,820 estimated tokens): it would compact about 20 times or restart in a loop.
 POLICY = dataclasses.replace(dict(SAMPLE_POLICIES)["on"], max_tokens=4000)
 BUDGET = POLICY.max_tokens
 
