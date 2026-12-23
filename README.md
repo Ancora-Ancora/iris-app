@@ -288,9 +288,9 @@ Web search (`07-framework-rag-c`): simulated, over four made up pages, unless yo
 IRIS_WEB_SEARCH=openai .venv/bin/python -m iris.agent_hello "Cerca sul web chi ha vinto l'ultimo Giro d'Italia"
 ```
 
-- The query goes to OpenAI, which searches the web and writes what the pages say. IRIS receives only the statements
-  tied to an address, and is told so when there is none. They are summaries: the address is there to check them.
-- The pages found are printed as `[web: title: address]` on standard error, and are links under the answer in the page.
+- The query goes to OpenAI, which searches the web and writes what the pages say. IRIS receives only the text
+  beside an address, line by line, and is told so when there is none. They are summaries: the address is there to check them.
+- The pages found are printed as `[web: title: address]` on standard error, and are links under the answer in the page; `tools_hello` does not print them.
 - Each search costs a fee ($0.01 on 2026-12-23) and its tokens, both counted in `IRIS_BUDGET_MAX_COST`. With Claude as
   the Provider, that limit also needs the price of `gpt-6-luna`, which makes the search, in `IRIS_PRICES`.
 - Demos and the evaluation suite always use the simulated search.
@@ -358,7 +358,7 @@ duration and cost.
   `IRIS_MAX_TOKENS` it counts also the summaries of the context.
 - A run cut short, by Ctrl-C, by a fault of the program or by `Nuova conversazione` in the page, is not
   finished and is not recorded: what it spent is not in the summary.
-- The tokens of a recorded run leave out those summaries, its cost does not.
+- The tokens of a recorded run leave out those summaries and the searches of the web, its cost does not.
 - The traces hold what was written, also in conversations never saved, on this computer only.
 - In the page `Esecuzioni` shows the last seven days and the latest fifty runs; one that is opened shows its turns.
 

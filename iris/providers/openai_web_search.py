@@ -21,9 +21,11 @@ _INSTRUCTIONS = (
     "question. Write short, complete statements, each followed by the citation of its page. When the "
     "pages do not tell it, say so."
 )
-_OURS = re.compile(r"[?&]utm_source=openai$")  # added by the service to each address
-_LINK = re.compile(r"\[([^\[\]]*)\]\([^()]*\)")
+_OURS = re.compile(r"([?&])utm_source=openai(&|(?=#)|$)")  # added by the service to each address
+_LINK = re.compile(r"\[([^\[\]]*)\]\(.*\)")
 _BULLET = re.compile(r"^\s*(?:[-*•#>]+|\d+[.)])\s+")
+
+_UNREADABLE = (AttributeError, TypeError, ValueError)  # the SDK does not check the form of an answer
 
 
 class OpenAIWebSearch:
@@ -44,17 +46,31 @@ class OpenAIWebSearch:
                 tool_choice="required",
                 store=False,
             )
-        except openai.OpenAIError as exc:
+        except (openai.OpenAIError, *_UNREADABLE) as exc:
             raise WebSearchError(f"the web could not be searched: {type(exc).__name__}") from exc
+        if not isinstance(getattr(response, "output", ()), (list, type(None))):  # not an answer of the service
+            raise WebSearchError("the web could not be searched: the answer is not one of the service")
         output = response.output or []
-        searches = sum(i.type == "web_search_call" and i.action.type == "search" for i in output)
-        used = response.usage
-        return Found(
-            _passages(output),
-            Usage(used.input_tokens, used.output_tokens) if used else Usage(0, 0),
-            FEE * searches,
-            None if response.status == "completed" else "the web could not be searched: the search was cut short",
-        )
+        used = getattr(response, "usage", None)
+        usage, fee = Usage(_count(used, "input_tokens"), _count(used, "output_tokens")), FEE * _searches(output)
+        # From here on the search was paid: whatever is wrong with it, what it spent is told.
+        if getattr(response, "status", None) != "completed":
+            return Found((), usage, fee, "the web could not be searched: the search was cut short")
+        try:
+            return Found(_passages(output), usage, fee)
+        except _UNREADABLE:
+            return Found((), usage, fee, "the web could not be searched: the answer could not be read")
+
+
+def _count(used: Any, name: str) -> int:
+    value = getattr(used, name, None)
+    return value if isinstance(value, int) else 0
+
+
+def _searches(output: list[Any]) -> int:
+    """The searches made, one that does not say what it did included."""
+    calls = [item for item in output if getattr(item, "type", None) == "web_search_call"]
+    return sum(getattr(getattr(call, "action", None), "type", "search") == "search" for call in calls)
 
 
 def _passages(output: list[Any]) -> tuple[Passage, ...]:
@@ -69,7 +85,7 @@ def _passages(output: list[Any]) -> tuple[Passage, ...]:
                 url = web_address(note.url)
                 if url is None or not text:
                     continue
-                url = _OURS.sub("", url)
+                url = _OURS.sub(lambda tag: tag[1] if tag[2] else "", url)
                 titles.setdefault(url, visible_only(note.title or "").strip() or urlsplit(url).netloc)
                 if text not in texts.setdefault(url, []):
                     texts[url].append(text)
@@ -77,21 +93,68 @@ def _passages(output: list[Any]) -> tuple[Passage, ...]:
 
 
 def _statements(text: str, notes: list[Any]) -> list[tuple[Any, str]]:
-    """Each citation with the statement before it; citations in a row share theirs."""
-    found = []
-    statement, end = "", 0
-    for note in sorted((n for n in notes if n.type == "url_citation"), key=lambda n: n.start_index):
-        between = _last_line(text[end : note.start_index])
-        if between:
-            statement = between
-        elif not statement:  # the mark is on the statement itself
-            statement = _last_line(_LINK.sub(r"\1", text[note.start_index : note.end_index]))
+    """Each citation with the text beside it on its line; one alone on a line has the line above."""
+    placed = sorted(
+        (n for n in notes if n.type == "url_citation" and isinstance(n.start_index, int) and isinstance(n.end_index, int)),
+        key=lambda n: n.start_index,
+    )  # fmt: skip
+    found: list[tuple[Any, str]] = []
+    line, statement, end, opened = -1, "", 0, False
+    for position, note in enumerate(placed):
+        start = text.rfind("\n", 0, note.start_index) + 1
+        stop = text.find("\n", note.start_index)
+        stop = len(text) if stop < 0 else stop
+        if start != line:
+            above = "" if line >= 0 and not _has_words(text[end:start]) else _last_line(text[:start])
+            line, statement, end = start, above or statement, start
+            first = True
+        else:
+            first = False
+        if note.start_index < end and not first:  # the same mark again, for another page
+            found.append((note, statement))
+            continue
+        following = placed[position + 1].start_index if position + 1 < len(placed) else stop
+        before = _BULLET.sub("", text[end : note.start_index]) if first else text[end : note.start_index]
+        after = text[note.end_index : max(note.end_index, min(following, stop))]
+        label = _label(text[note.start_index : note.end_index])
+        bracketed = before.count("(") > before.count(")") or label is None
+        if first:
+            opened = not bracketed and not _has_words(before)
+        if opened and not bracketed:  # `[title](address): text`
+            statement = _plain((before if first else "") + label + after)
+        elif first and following >= stop and not bracketed and _goes_on(before, after):  # a link inside a sentence
+            statement = _plain(before + label + after)
+        elif _has_words(before):  # `text (address)`
+            statement = _plain(before)
+        elif first and _has_words(after):  # `[1] text`
+            statement = _plain(after)
         found.append((note, statement))
         end = max(end, note.end_index)
     return found
 
 
+def _label(mark: str) -> str | None:
+    """The words of a mark that is a link or plain text; None for one that is only a reference."""
+    link = _LINK.fullmatch(mark)
+    if link:
+        return link[1]
+    return None if mark[:1] in ("(", "[", "【", "") else mark
+
+
+def _goes_on(before: str, after: str) -> bool:
+    """Whether a sentence begun before a mark goes on after it."""
+    return not before.rstrip().endswith((".", "!", "?")) and _has_words(after) and after.lstrip()[0] not in ".;!?,)"
+
+
+def _has_words(text: str) -> bool:
+    return re.search(r"\w", visible_only(text)) is not None
+
+
+def _plain(text: str) -> str:
+    return " ".join(visible_only(text).split()).strip(" ([")
+
+
 def _last_line(text: str) -> str:
     """The last line with a word in it, without its bullet."""
-    lines = [line for line in visible_only(text).splitlines() if re.search(r"\w", line)]
-    return _BULLET.sub("", lines[-1]).strip(" ([") if lines else ""
+    lines = [line for line in text.splitlines() if _has_words(line)]
+    return _plain(_BULLET.sub("", lines[-1])) if lines else ""

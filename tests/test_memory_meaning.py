@@ -218,3 +218,41 @@ def test_the_documents_keep_their_patience(monkeypatch, service):
     with pytest.raises(EmbeddingError):
         service.error = openai.OpenAIError("down")
         OpenAIEmbeddings(load_settings()).embed_query("x")
+
+
+@pytest.mark.parametrize("query", ["?!", "…"])
+def test_a_query_without_a_word_finds_nothing(words, query):
+    memory = MemoryStore(Database(), embeddings=SimpleNamespace(
+        name="x", embed_documents=lambda texts: [[1.0]], embed_query=lambda text: [1.0]))  # fmt: skip
+    memory.remember(entry("dentista"))
+    assert memory.recall("dentista") and memory.recall(query) == []
+
+
+def test_a_damaged_vector_does_not_hide_its_memory(path):
+    odd = SimpleNamespace(name="x", embed_documents=lambda texts: [[1.0]], embed_query=lambda text: [1.0])
+    memory = MemoryStore(Database(path), embeddings=odd)
+    memory.remember(entry("dentista"))
+    with sqlite3.connect(path) as raw:
+        raw.execute("UPDATE memory_vectors SET vector = ?", (b"\x00\x00\xc0\x7f",))  # not a number
+    assert contents(memory.recall("dentista")) == ["dentista"]
+
+
+@pytest.mark.parametrize(
+    "answer", ["<html>", SimpleNamespace(data=None), SimpleNamespace(), None, ValueError("secret"), UnicodeEncodeError("ascii", "x", 0, 1, "secret"),
+               SimpleNamespace(data=[SimpleNamespace(index=None, embedding=None)])],
+)  # fmt: skip
+def test_an_answer_that_is_not_a_vector_does_not_lose_the_memory(monkeypatch, answer):
+    def create(**_):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    client = SimpleNamespace(embeddings=SimpleNamespace(create=create))
+    embeddings = OpenAIEmbeddings(load_settings(), client)
+    if not isinstance(answer, SimpleNamespace) or not getattr(answer, "data", None):
+        with pytest.raises(EmbeddingError) as error:
+            embeddings.embed_query("x")
+        assert "secret" not in str(error.value)
+    memory = MemoryStore(Database(), embeddings=embeddings)
+    memory.remember(entry("dentista"))
+    assert contents(memory.recall("dentista")) == ["dentista"]

@@ -1,5 +1,6 @@
 """The real web search on an injected transport: no network."""
 
+import io
 import json
 from decimal import Decimal
 from types import SimpleNamespace
@@ -7,7 +8,7 @@ from types import SimpleNamespace
 import openai
 import pytest
 
-from iris import agent_hello, tools_hello
+from iris import agent_hello, chat, demo_strumenti, tools_hello
 from iris.config import ConfigError, load_settings
 from iris.gates.approval import ApprovalGate, deny_all
 from iris.harness.budget import Meter, RunBudget
@@ -18,10 +19,12 @@ from iris.harness.scripted import ScriptedProvider, answer, calls
 from iris.mock_backend.store import Store
 from iris.providers.openai_web_search import FEE, OpenAIWebSearch
 from iris.real.web_search import Found, Passage, WebSearchError, make, web_search
+from iris.runtime import verification
 from iris.schemas.context import ContextPolicy
 from iris.schemas.llm import LLMResponse, Price, ToolCall, Usage
 from iris.schemas.run import StopReason
 from iris.tools import build_registry, search_web
+from iris.web import __main__ as web_command
 from tests.fakes import FakeProvider
 
 A = Passage("Orari", "https://comune.example.it/orari", "La biblioteca apre alle 9.")
@@ -270,3 +273,120 @@ def test_the_commands_offer_the_one_of_the_configuration(monkeypatch, fake_provi
     assert "simulated" in described()
     monkeypatch.setenv("IRIS_WEB_SEARCH", "openai")
     assert "simulated" not in described()
+
+
+# where the service puts its addresses
+
+
+def read(monkeypatch, text, *marks):
+    result, _ = searched(monkeypatch, cited(text, *marks))
+    return {p.url.removeprefix("https://").removesuffix(".it"): p.text for p in result.passages}
+
+
+def marked(*names):
+    """Marks written `[name](url)`, each of its own address."""
+    return [(f"[{label}](https://{to}.it)", label, f"https://{to}.it") for label, to in names]
+
+
+@pytest.mark.parametrize(
+    "text,names,expected",
+    [
+        ("Apre alle 9. ([a](https://a.it))\n- [Chiude alle 19](https://b.it)", [("a", "a"), ("Chiude alle 19", "b")],
+         {"a": "Apre alle 9.", "b": "Chiude alle 19"}),
+        ("[Apre alle 9](https://a.it)\n[Chiude alle 19](https://b.it)", [("Apre alle 9", "a"), ("Chiude alle 19", "b")],
+         {"a": "Apre alle 9", "b": "Chiude alle 19"}),
+        ("- [Comune](https://a.it): apre alle 9\n- **[News](https://b.it)**: chiude alle 19", [("Comune", "a"), ("News", "b")],
+         {"a": "Comune: apre alle 9", "b": "**News**: chiude alle 19"}),
+        ("[Uno](https://a.it) e poi\n[Due](https://b.it)\n[Tre](https://c.it)", [("Uno", "a"), ("Due", "b"), ("Tre", "c")],
+         {"a": "Uno e poi", "b": "Due", "c": "Tre"}),
+        ("Apre alle 9. [Comune](https://a.it) Chiude alle 19. [News](https://b.it)", [("Comune", "a"), ("News", "b")],
+         {"a": "Apre alle 9.", "b": "Chiude alle 19."}),
+        ("Secondo [Comune](https://a.it) apre alle 9.", [("Comune", "a")], {"a": "Secondo Comune apre alle 9."}),
+        ("Apre alle 9.\n([a](https://a.it))\nForse piove.", [("a", "a")], {"a": "Apre alle 9."}),
+        ("[Comune](https://a.it) dice che apre alle 9 ([b](https://b.it)).", [("Comune", "a"), ("b", "b")],
+         {"a": "Comune dice che apre alle 9", "b": "dice che apre alle 9"}),
+    ],
+)  # fmt: skip
+def test_each_address_has_the_text_beside_it(monkeypatch, text, names, expected):
+    assert read(monkeypatch, text, *marked(*names)) == expected
+
+
+def test_an_address_with_parentheses(monkeypatch):
+    url = "https://it.wikipedia.org/wiki/Rust_(l)"
+    result, _ = searched(monkeypatch, cited(f"[Rust]({url})", (f"[Rust]({url})", "Rust", url)))
+    assert result.passages == (Passage("Rust", url, "Rust"),)
+
+
+@pytest.mark.parametrize("url", ["?utm_source=openai#x", "?utm_source=openai&y=1", "?y=1&utm_source=openai", "?utm_source=openai"])
+def test_the_tag_of_the_service_is_taken_away(monkeypatch, url):
+    result, _ = searched(monkeypatch, cited("Uno. [1]", ("[1]", "T", f"https://a.it/{url}")))
+    assert result.passages[0].url == {"#x": "https://a.it/#x", "=1": "https://a.it/?y=1"}.get(url[-2:], "https://a.it/" + ("?y=1" if "y=1" in url else ""))
+
+
+def test_a_paid_answer_of_an_unknown_form_is_charged(monkeypatch):
+    broken = cited("Uno. [1] Due. [2]", ("[1]", "T", A.url), ("[2]", "T", B.url))
+    broken.output[-1].content[0].annotations[0].start_index = None
+    result, _ = searched(monkeypatch, broken)
+    assert result.usage == Usage(30, 7) and result.problem is None  # the other citation can be read
+    broken.output[-1].content[0].annotations = 3
+    result, _ = searched(monkeypatch, broken)
+    assert result.problem and result.usage == Usage(30, 7) and result.fee == FEE
+    broken.output[0] = SimpleNamespace(type="web_search_call")
+    assert searched(monkeypatch, broken)[0].fee == FEE  # when in doubt it was paid
+
+
+@pytest.mark.parametrize("answer", ["<html>", None, SimpleNamespace(), ValueError("secret"), UnicodeEncodeError("ascii", "secret", 0, 1, "x")])
+def test_an_answer_that_is_not_one(monkeypatch, answer):
+    with pytest.raises(WebSearchError) as error:
+        searched(monkeypatch, answer)
+    assert "secret" not in str(error.value)
+
+
+# who obeys the setting
+
+
+@pytest.fixture
+def real_wanted(monkeypatch, fake_provider):
+    monkeypatch.setenv("IRIS_WEB_SEARCH", "openai")
+    return fake_provider
+
+
+@pytest.mark.parametrize("main", [chat.main, web_command.main])
+def test_real_without_a_key_in_the_conversations(real_wanted, monkeypatch, capsys, main):
+    monkeypatch.setattr(web_command, "serve", lambda *args: pytest.fail("served"))
+    monkeypatch.setattr("sys.stdin", io.StringIO("ciao\n"))
+    assert main([]) == 1
+    assert "IRIS_WEB_SEARCH" in capsys.readouterr().err and real_wanted.calls == []
+
+
+def test_the_page_offers_the_one_of_the_configuration(real_wanted, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "k")
+    given = {}
+
+    class Seen(Exception):
+        pass
+
+    def live(*args, **options):
+        given.update(options)
+        raise Seen
+
+    monkeypatch.setattr(web_command, "LiveConversation", live)
+    with pytest.raises(Seen):
+        web_command.main([])
+    spec, _ = given["web"](Meter(FakeProvider(), "m"))
+    assert "simulated" not in spec.description
+
+
+def test_a_value_not_known_stops_a_command(monkeypatch, fake_provider, capsys):
+    monkeypatch.setenv("IRIS_WEB_SEARCH", "google")
+    assert agent_hello.main(["ciao"]) == 1
+    assert "IRIS_WEB_SEARCH" in capsys.readouterr().err and fake_provider.calls == []
+
+
+def test_the_suite_and_the_demos_never_search_the_real_web(monkeypatch, capsys):
+    monkeypatch.setenv("OPENAI_API_KEY", "k")
+    monkeypatch.setenv("IRIS_WEB_SEARCH", "openai")
+    monkeypatch.setattr(OpenAIWebSearch, "__init__", lambda *args: pytest.fail("the real search was made"))
+    assert verification.main([]) == 0
+    assert demo_strumenti.main(["lettura"]) == 0
+    assert '"simulated": true' in capsys.readouterr().out

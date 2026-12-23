@@ -162,7 +162,7 @@ function drawPage({ title, site, url }) {
   const link = item.querySelector("a");
   link.textContent = title;
   link.href = url;
-  put(item, "site", `${site}, si apre in un'altra scheda`);
+  put(item, "site", site);
   return item;
 }
 

@@ -34,9 +34,12 @@ class OpenAIEmbeddings:
     def _embed(self, texts: list[str]) -> list[list[float]]:
         try:
             answer = self._client.embeddings.create(model=self.name, input=texts, encoding_format="float")
-        except openai.OpenAIError as exc:
+            vectors = [item.embedding for item in sorted(answer.data, key=lambda item: item.index)]
+            readable = all(vector and all(isinstance(x, (int, float)) for x in vector) for vector in vectors)
+        except (openai.OpenAIError, AttributeError, TypeError, ValueError) as exc:  # the SDK does not check the form
             raise EmbeddingError(f"the embeddings could not be had: {type(exc).__name__}") from exc
-        vectors = [item.embedding for item in sorted(answer.data, key=lambda item: item.index)]
+        if not readable:
+            raise EmbeddingError("the embeddings could not be had: some are not vectors")
         if len(vectors) != len(texts):
             raise EmbeddingError("the embeddings could not be had: some are missing")
         return vectors

@@ -174,13 +174,18 @@ class MemoryStore:
         if k < 1:
             raise ValueError("at least one memory must be asked")
         asked = _asked_words(query)
+        if not asked:
+            return []
         vectors = self._vectors()
         wanted = self._vector(query, asking=True) if vectors else None
         found = []
         for entry in self.all():
             vector = vectors.get(entry.id)
+            alike = math.nan
             if wanted is not None and vector is not None and len(vector) == len(wanted):
-                relevance = min(math.sumprod(wanted, vector), 1.0)
+                alike = math.sumprod(wanted, vector)
+            if math.isfinite(alike):  # a damaged vector is as none
+                relevance = min(alike, 1.0)
                 enough = relevance >= MIN_SIMILARITY
             else:
                 relevance = len(asked & _words(entry.content)) / len(asked) if asked else 0.0

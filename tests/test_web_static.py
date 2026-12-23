@@ -137,7 +137,7 @@ def test_page_holds_the_words_of_the_views_and_of_a_new_conversation(start):
         "Note e promemoria sono salvati su questo computer.",
         "L'invio è simulato: nessun messaggio parte davvero.",
         "Prima di questa conversazione",
-        "Quello che IRIS sa di te è salvato su questo computer. Quando serve a risponderti, arriva anche al modello.",
+        "Quello che IRIS sa di te è salvato su questo computer. Quando serve a risponderti, arriva anche al modello. Con una chiave OpenAI i ricordi arrivano anche a OpenAI, che serve a ritrovarli per significato.",
         "Qui troverai quello che IRIS ricorda di te.",
         "Inviati",
         "Non inviati",
@@ -397,3 +397,10 @@ def test_views_say_nothing_before_the_state_is_known(start):
 def test_every_id_of_the_page_is_there_once():
     ids = re.findall(r'\bid="([^"]+)"', (STATIC / "index.html").read_text(encoding="utf-8"))
     assert sorted(ids) == sorted(set(ids))
+
+
+def test_a_page_of_the_web_is_a_link_that_opens_apart():
+    page, script = ((STATIC / name).read_text(encoding="utf-8") for name in ("index.html", "app.js"))
+    template = page.split('<template id="web-page">')[1].split("</template>")[0]
+    assert '<a target="_blank" rel="noopener noreferrer"></a>' in template and "si apre in un'altra scheda" in template
+    assert "link.href = url" in script and "...pages.map(drawPage)" in script and "scheda" not in script
