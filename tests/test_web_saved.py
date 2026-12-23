@@ -1,6 +1,7 @@
 """Saved Conversations in the page: saved by itself, listed, opened again."""
 
 import sqlite3
+import threading
 
 import pytest
 from fastapi.testclient import TestClient
@@ -101,12 +102,12 @@ def test_numbers_of_the_messages_are_new(path):
     assert len(set(numbers)) == 2 and 1 not in numbers
 
 
-def test_limit_of_another_program_is_not_told_as_the_one_of_now(path):
+def test_limit_told_is_the_one_that_stopped_the_run(path):
     first = opened(path, calls(NOTE), controller=TurnController(1))
     assert "1 turno" in ask(first, "Nota")["exchanges"][0]["answer"]
     again = opened(path, controller=TurnController(5))
     again.restart(again.state().id, first.state().id)
-    assert seen(again)["exchanges"][0]["answer"] == "Mi sono fermata prima di finire."
+    assert "1 turno" in seen(again)["exchanges"][0]["answer"]
 
 
 def block(path):
@@ -196,3 +197,67 @@ def test_list_unknown_when_the_file_cannot_be_read(path):
     live = opened(path)
     live._kept.memory._db.close()
     assert seen(live)["saved"] is None
+
+
+def test_one_changed_by_another_program_goes_on_as_a_new_one(path):
+    first = opened(path)
+    ask(first, "Uno")
+    old = first.state().id
+    other = opened(path)
+    other.restart(other.state().id, old)
+    ask(other, "Dalla chat")
+    view = ask(first, "Due")
+    assert view["id"] != old and not view["unsaved"]
+    states = StateManager(Database(path))
+    assert len(states.saved()) == 2
+    texts = {name: "".join(m.content for m in states.load(name).messages) for name in (old, view["id"])}
+    assert "Dalla chat" in texts[old] and "Due" in texts[view["id"]] and "Uno" in texts[view["id"]]
+    ask(first, "Tre")
+    assert first.state().id == view["id"] and len(states.saved()) == 2
+
+
+def test_a_save_still_going_on_is_waited_for_by_the_next_conversation(path):
+    live = opened(path)
+    ask(live, "Uno")
+    name = live.state().id
+    states, writing, go_on = live._kept.states, threading.Event(), threading.Event()
+    write = states.write
+
+    def slow(*args):
+        writing.set()
+        assert go_on.wait(5)
+        return write(*args)
+
+    states.write = slow
+    live._spawn = lambda job: threading.Thread(target=job, daemon=True).start()
+    live.ask(name, "Due")
+    assert writing.wait(5)
+    states.write = write
+    leaving = threading.Thread(target=lambda: live.restart(name), daemon=True)
+    leaving.start()
+    leaving.join(0.2)
+    assert leaving.is_alive() and live.state().id == name
+    go_on.set()
+    leaving.join(5)
+    live.restart(live.state().id, name)
+    assert [e["request"] for e in seen(live)["exchanges"]] == ["Uno", "Due"]
+
+
+def test_whether_the_open_one_can_be_found_again(path):
+    live = opened(path)
+    assert not seen(live)["kept"]
+    live._open.loop.run = lambda request: 1 / 0
+    assert not ask(live, "Uno")["kept"]
+    other = opened(path)
+    assert ask(other, "Due")["kept"]
+    live.restart(live.state().id, other.state().id)
+    assert seen(live)["kept"]
+
+
+def test_at_most_fifty(path):
+    live = opened(path)
+    for n in range(52):
+        ask(live, f"Numero {n}")
+        live.restart(live.state().id)
+    titles = [s["title"] for s in seen(live)["saved"]]
+    assert len(titles) == 50 and titles[0] == "Numero 51"

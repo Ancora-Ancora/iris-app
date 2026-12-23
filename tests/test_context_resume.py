@@ -61,13 +61,13 @@ def keep(context, runs):
         context.keep(run, protected=protected)
 
 
-def reopened(context, archive, policy=WIDE):
+def reopened(context, archive, policy=WIDE, runs=()):
     """The Conversation as another program finds it in the file."""
     db = Database()
     StateManager(db).write(Checkpoint(SessionState("s", context.conversation()), archive, "s"))
     found = StateManager(db).read("s", 500)
     again, _ = manager(policy, found.archive)
-    again.resume(found.state.messages)
+    again.resume(found.state.messages, runs)
     return again, found.archive
 
 
@@ -135,12 +135,13 @@ def test_new_summary_names_the_old_references():
 def test_restart_after_a_resume_tells_what_was_done():
     context, archive = manager()
     keep(context, RUNS)
-    again, _ = reopened(context, archive)
+    runs = [run for run, _ in RUNS]
+    again, _ = reopened(context, archive, runs=runs)
     context.start("goal", at=AT), again.start("goal", at=AT)
     expected, handoffs = context.restart("goal", OPEN), again.restart("goal", OPEN)
     assert expected == handoffs and "- send({}): denied" in handoffs[1].content
     again.keep(finished(9)), context.keep(finished(9))
-    third, _ = reopened(again, again._archive)
+    third, _ = reopened(again, again._archive, runs=[*runs, finished(9)])
     third.start("goal", at=AT), context.start("goal", at=AT)
     assert third.restart("goal", OPEN)[1] == context.restart("goal", OPEN)[1]
 
@@ -156,7 +157,7 @@ def test_resume_only_at_the_start():
     context, _ = manager()
     context.start("a", at=AT)
     with pytest.raises(RuntimeError):
-        context.resume([Message("user", "x")])
+        context.resume([Message("user", "x")], [])
 
 
 def test_a_new_conversation_has_nothing_of_a_saved_one():
@@ -168,3 +169,17 @@ def test_a_new_conversation_has_nothing_of_a_saved_one():
     assert [m.role for m in ask(new)] == ["system", "user"]
     with pytest.raises(KeyError):
         empty.read("arc-1")
+
+
+def test_restart_tells_also_the_actions_summarised_and_repeated():
+    policy = ContextPolicy(max_tokens=100_000, compact_threshold=0, keep_recent=0, max_tool_result_tokens=500)
+    context, archive = manager(policy)
+    send = turn(("send", "sent", None))
+    runs = [RUNS[0][0], finished(2, send), finished(3, send), finished(4, text="blah " * 90)]
+    keep(context, [(run, False) for run in runs])
+    again, _ = reopened(context, archive, policy, runs)
+    context.start("goal", at=AT), again.start("goal", at=AT)
+    expected, handoff = context.restart("goal", OPEN)[1].content, again.restart("goal", OPEN)[1].content
+    assert handoff == expected
+    assert handoff.count("- send({}): done") == 2 and "- arc-1: result of read" in handoff
+    assert "- note({}): done" in handoff

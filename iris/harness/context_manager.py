@@ -1,7 +1,6 @@
 """Owner of the context of every request: rebuilds it from the Conversation, bounds it, measures it."""
 
 import logging
-import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -11,7 +10,6 @@ from iris.harness.compaction import (
     MAX_ACTION_LINE,
     action_line,
     groups,
-    handoff_lines,
     handoff_message,
     is_handoff,
     pending_request,
@@ -42,7 +40,6 @@ from iris.schemas.tools import RiskLevel
 
 MAX_EXTRA = 5
 EXCERPT_TOKENS = 200
-_EXCERPT = re.compile(r"\[archived result (arc-\d+): ")
 # Stands for the reference while measuring, before anything is archived: longer than any in practice.
 _LONGEST_REF = "arc-999999"
 
@@ -57,7 +54,7 @@ class _KeptRun:
 
 
 @dataclass(frozen=True)
-class _Checkpoint:
+class _Shortened:
     """What stands in the Context for the first `length` messages of the transcript."""
 
     length: int = 0
@@ -71,7 +68,7 @@ class _Progress:
 
     requests: tuple[RequestMeasure, ...] = ()
     previous: tuple[list[dict] | None, list[dict]] | None = None  # Tools and messages last sent
-    checkpoint: _Checkpoint = _Checkpoint()
+    shortened: _Shortened = _Shortened()
     tried: int | None = None  # transcript length at the last attempt to compact, whatever its result
     unsummarised: int | None = None  # transcript length at which a summary could last not be had
     compactions: int = 0
@@ -100,10 +97,6 @@ def _short_line(text: str) -> str:
     return line if len(line) <= MAX_ACTION_LINE else line[: MAX_ACTION_LINE - 1] + "…"
 
 
-def _archived_line(ref: str, tool: str) -> str:
-    return _short_line(f"- {ref}: result of {tool}")
-
-
 class ContextManager:
     """The Context of one Conversation: per Run `start`, then `offer` and `build`, then `keep`."""
 
@@ -130,6 +123,7 @@ class ContextManager:
         self._read_profile = profile
         self._profile: str | None = None  # as last read, for the request being built
         self._before: list[Message] = []  # of a Conversation taken up again
+        self._runs_before: tuple[AgentRun, ...] = ()
         self._kept: list[_KeptRun] = []
         self._goal: str | None = None  # the open request as the person wrote it
         self._request: str | None = None  # the same, dated
@@ -155,21 +149,25 @@ class ContextManager:
             raise ValueError("only a finished run can be kept")
         self._kept.append(_KeptRun(self._request, run, protected))
         self._request = None
-        checkpoint = self._progress.checkpoint
-        if checkpoint.request is not None:
-            messages = list(checkpoint.messages)
-            messages[checkpoint.request] = replace(messages[checkpoint.request], pinned=protected)
-            checkpoint = _Checkpoint(checkpoint.length, tuple(messages))
-            self._progress = replace(self._progress, checkpoint=checkpoint)
+        shortened = self._progress.shortened
+        if shortened.request is not None:
+            messages = list(shortened.messages)
+            messages[shortened.request] = replace(messages[shortened.request], pinned=protected)
+            shortened = _Shortened(shortened.length, tuple(messages))
+            self._progress = replace(self._progress, shortened=shortened)
         self._progress_at_keep = self._progress
 
     def conversation(self) -> list[Message]:
         """The finished Runs as the next request would hold them, without the head: what to save."""
-        checkpoint = self._progress_at_keep.checkpoint
-        return [*checkpoint.messages, *self._past()[checkpoint.length :]]
+        shortened = self._progress_at_keep.shortened
+        return [*shortened.messages, *self._past()[shortened.length :]]
 
-    def resume(self, messages: Sequence[Message]) -> None:
-        """Go on from what `conversation` gave, with the Archive it was saved with; before any request."""
+    def resume(self, messages: Sequence[Message], runs: Sequence[AgentRun]) -> None:
+        """Go on from what `conversation` gave, with the Archive it was saved with; before any request.
+
+        `runs` are all the Runs kept until then: a Restart tells what they did, also when the
+        messages do not any more.
+        """
         if self._kept or self._before or self._request is not None:
             raise RuntimeError("resume called on a conversation already started")
         self._before = list(messages)
@@ -178,6 +176,19 @@ class ContextManager:
                 self._references[message.content] = refs
             if is_handoff(message):
                 self._handoffs.add(message.content)
+        self._runs_before = tuple(runs)
+        archived: dict[str, list[str]] = {}
+        for ref, text, _, _ in self._archive.entries():
+            archived.setdefault(text, []).append(ref)
+        for run in runs:
+            for turn in run.turns:
+                if self._protection(turn)[1]:
+                    continue  # its results stayed whole
+                for position, (call, result) in enumerate(zip(turn.proposed_calls, turn.results)):
+                    lines, _ = split_lines(Outcome(call, result).message["content"])
+                    if refs := archived.get("\n".join(lines)):
+                        # The first with that text, then the next; no Excerpt, the messages hold it.
+                        self._excerpts[run.run_id, turn.index, position] = (refs.pop(0), "")
 
     def offer(self, tools: list[dict] | None) -> None:
         self._tools = tools
@@ -305,7 +316,7 @@ class ContextManager:
         standing = tuple(messages[len(head) :])
         self._progress = replace(
             self._progress,
-            checkpoint=_Checkpoint(length, standing, len(standing) - 1),
+            shortened=_Shortened(length, standing, len(standing) - 1),
             restarts=self._progress.restarts + 1,
         )
         _log.warning(
@@ -330,42 +341,19 @@ class ContextManager:
 
     def _actions(self, run: AgentRun) -> tuple[list[str], list[str]]:
         """The lines of what was done and of what was produced, from every recorded outcome."""
-        done, artifacts = self._actions_before()
-        for record in (*(kept.run for kept in self._kept), run):
+        done: list[str] = []
+        artifacts: list[str] = []
+        for record in (*self._runs_before, *(kept.run for kept in self._kept), run):
             for turn in record.turns:
                 for position, (call, result) in enumerate(zip(turn.proposed_calls, turn.results)):
                     done.append(action_line(Outcome(call, result)))
                     archived = self._excerpts.get((record.run_id, turn.index, position))
                     if archived is not None:
-                        artifacts.append(_archived_line(archived[0], call.name))
-                    if result.error is None and self._writes(call.name):
+                        artifacts.append(_short_line(f"- {archived[0]}: result of {call.name}"))
+                    risk = self._risk(call.name) if self._risk is not None else None
+                    if result.error is None and risk is not RiskLevel.READ_ONLY:
                         artifacts.append(_short_line(f"- {call.name}: {result.content}"))
         return done, artifacts
-
-    def _actions_before(self) -> tuple[list[str], list[str]]:
-        """The same, of a Conversation taken up again: what its messages still tell."""
-        done: list[str] = []
-        artifacts: list[str] = []
-        told: set[str] = set()
-        for group in groups(self._before):
-            if is_handoff(group[0]):
-                for lines, more in zip((done, artifacts), handoff_lines(group[0])):
-                    lines += more
-                told = set(done)
-            for call, message in zip(group[0].tool_calls, group[1:]):
-                outcome = Outcome.read(call, message.content)
-                line = action_line(outcome)
-                if message.pinned and line in told:
-                    continue  # the Handoff left it in the Context and tells it too
-                done.append(line)
-                if archived := _EXCERPT.match(message.content):
-                    artifacts.append(_archived_line(archived[1], call.name))
-                if outcome.result.error is None and self._writes(call.name):
-                    artifacts.append(_short_line(f"- {call.name}: {message.content}"))
-        return done, artifacts
-
-    def _writes(self, name: str) -> bool:
-        return self._risk is None or self._risk(name) is not RiskLevel.READ_ONLY
 
     def _is_handoff(self, message: Message) -> bool:
         return message.role == "user" and message.content in self._handoffs
@@ -453,12 +441,12 @@ class ContextManager:
         return tools + sum(message_tokens(m) for m in messages)
 
     def _standing(self, transcript: list[Message], opening: int) -> tuple[list[Message], int]:
-        """The transcript with the checkpoint in place of its start, and where the request is."""
-        checkpoint = self._progress.checkpoint
-        messages = [*checkpoint.messages, *transcript[checkpoint.length :]]
-        if checkpoint.request is not None:
-            return messages, checkpoint.request
-        return messages, opening + len(checkpoint.messages) - checkpoint.length
+        """The transcript with the shortened in place of its start, and where the request is."""
+        shortened = self._progress.shortened
+        messages = [*shortened.messages, *transcript[shortened.length :]]
+        if shortened.request is not None:
+            return messages, shortened.request
+        return messages, opening + len(shortened.messages) - shortened.length
 
     def _reduced(
         self, head: list[Message], transcript: list[Message], opening: int
@@ -479,8 +467,8 @@ class ContextManager:
             return messages, opening
         request = messages[opening]  # pinned, so compaction keeps this very object
         opening = next(i for i, m in enumerate(compacted) if m is request)
-        checkpoint = _Checkpoint(length, tuple(compacted), opening)
-        self._progress = replace(self._progress, checkpoint=checkpoint)
+        shortened = _Shortened(length, tuple(compacted), opening)
+        self._progress = replace(self._progress, shortened=shortened)
         return compacted, opening
 
     def _transcript(self, request: str, run: AgentRun) -> tuple[list[Message], int]:
@@ -488,7 +476,7 @@ class ContextManager:
 
         It only grows: later Turns and Runs add messages after those already there. The content of
         one may still change: a result whose archiving failed is whole, and archiving it is tried
-        again at each build. What a checkpoint already holds stays as it was.
+        again at each build. What a shortened already holds stays as it was.
         """
         messages = self._past()
         opening = len(messages)

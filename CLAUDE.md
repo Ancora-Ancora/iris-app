@@ -90,7 +90,7 @@ an empty value counts as unset. See `README.md`.
   `ContextArchive.size`, `estimate` (`iris/harness/tokens.py`) and `as_provider_dict`
   (`iris/schemas/context.py`); the scripted model and clock for tests and demos
   (`iris/harness/scripted.py`); `LiveConversation` with `.decide`, the refusals `Busy`, `Closed`
-  and `NotOpen`, `ConversationState.pending`, `Exchange.asked` and `.current`, `Asked` and `Answer`
+  `NotOpen` and `NotSaved`, `ConversationState.pending`, `Exchange.asked` and `.current`, `Asked` and `Answer`
   (`iris/live_conversation.py`, `iris/exchange.py`), on which any channel that approves a Pending call builds;
   `find_recipient` and `effect` (`iris/tools/send_message.py`); `page` and its `pending` key
   (`iris/web/view.py`).
@@ -100,7 +100,9 @@ an empty value counts as unset. See `README.md`.
   use `Database()` or a temporary one: `tests/conftest.py` points `IRIS_DB` away from the real file.
 - A saved Conversation is written whole with `StateManager.write` (ADR-0011): by the page after each
   finished Run, by the chat with `/save`. Its messages come only from `ContextManager.conversation()`, and
-  go back only through `resume()`.
+  go back only through `resume()`, with the Runs of its record. `write` is given when the
+  Checkpoint it replaces was saved and refuses with `Changed` when another program saved meanwhile.
+  `save` is the course contract, for other callers.
 - The Profile and the Memories are text written by the model from what the person said: they enter a
   request as data, never as a system message.
 - Text rules, kept in one place each: invisible characters are refused and a text with no visible

@@ -281,7 +281,8 @@ its Context, stay in `IRIS_DB` and can be taken up again. A new conversation nev
   the last one is not saved. A name another conversation has is refused.
 - The page saves by itself each time IRIS finishes, and lists the saved conversations in its menu, those of
   the chat too. A request that did not finish is not saved.
-- Two programs that go on with the same conversation do not merge it: the last to save wins.
+- When another program changed the saved conversation meanwhile, nothing is overwritten: the page goes on
+  as a new conversation, the chat asks for a new name.
 - Nothing deletes one conversation yet: to forget them, stop IRIS and delete the file.
 
 Demo of the page: the same page with a simulated model, so it needs no key and no network.

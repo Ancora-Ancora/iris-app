@@ -7,7 +7,7 @@ import pytest
 
 from iris.harness.context_archive import ContextArchive
 from iris.harness.database import Database, DatabaseError
-from iris.harness.state_manager import Checkpoint, StateManager
+from iris.harness.state_manager import Changed, Checkpoint, StateManager
 from iris.schemas.context import Message
 from iris.schemas.llm import ToolCall
 from iris.schemas.memory import SessionState
@@ -80,11 +80,12 @@ def test_whole_checkpoint(path):
     archive = ContextArchive(700)
     archive.save("a\nb", "tool_result")
     state = StateManager(Database(path))
-    state.write(Checkpoint(SessionState("s1", MESSAGES), archive, "Titolo", '[{"è": 1}]'))
+    at = state.write(Checkpoint(SessionState("s1", MESSAGES), archive, "Titolo", '[{"è": 1}]'))
     found = StateManager(Database(path)).read("s1", 700)
+    assert found.state.updated_at == at
     assert (found.title, found.record, found.state.messages) == ("Titolo", '[{"è": 1}]', MESSAGES)
     assert found.archive.read("arc-1") == "a\nb" and found.archive.max_read_tokens == 700
-    state.write(Checkpoint(SessionState("s1", MESSAGES[:1]), ContextArchive(), "Altro"))
+    state.write(Checkpoint(SessionState("s1", MESSAGES[:1]), ContextArchive(), "Altro"), replacing=at)
     found = StateManager(Database(path)).read("s1")
     assert (found.title, found.record, len(found.state.messages)) == ("Altro", None, 1)
     with pytest.raises(KeyError):
@@ -93,8 +94,9 @@ def test_whole_checkpoint(path):
 
 def test_latest_first_and_at_most_as_many_as_asked(path):
     state = StateManager(Database(path))
+    at = {}
     for name in ("a", "b", "c", "a"):
-        state.write(Checkpoint(SessionState(name, []), ContextArchive(), name.upper()))
+        at[name] = state.write(Checkpoint(SessionState(name, []), ContextArchive(), name.upper()), at.get(name))
     assert [(s.session_id, s.title) for s in state.saved(2)] == [("a", "A"), ("c", "C")]
     state.save(SessionState("b", []))
     assert [(s.session_id, s.title) for s in state.saved()] == [("b", "B"), ("a", "A"), ("c", "C")]
@@ -109,7 +111,7 @@ def test_a_save_that_fails_leaves_the_one_before(path):
     archive = ContextArchive()
     archive.save("a", "tool_result")
     with pytest.raises(DatabaseError):
-        state.write(Checkpoint(SessionState("s1", []), archive, "x"))
+        state.write(Checkpoint(SessionState("s1", []), archive, "x"), state.load("s1").updated_at)
     assert StateManager(Database(path)).load("s1").messages == MESSAGES
 
 
@@ -145,3 +147,17 @@ def test_a_row_that_cannot_be_read(path, change):
     other.commit()
     with pytest.raises(DatabaseError):
         state.load("s1")
+
+
+def test_one_saved_meanwhile_is_not_replaced(path):
+    mine, other = StateManager(Database(path)), StateManager(Database(path))
+    checkpoint = Checkpoint(SessionState("s1", MESSAGES), ContextArchive(), "x")
+    at = mine.write(checkpoint)
+    later = other.write(checkpoint, at)
+    for replacing in (at, None):
+        with pytest.raises(Changed):
+            mine.write(Checkpoint(SessionState("s1", []), ContextArchive(), "y"), replacing)
+    assert mine.load("s1") == SessionState("s1", MESSAGES, later)
+    with pytest.raises(Changed):
+        mine.write(Checkpoint(SessionState("mai", []), ContextArchive(), "y"), at)
+    assert mine.load("mai") is None

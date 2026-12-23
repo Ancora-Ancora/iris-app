@@ -37,6 +37,7 @@ let conversation = null; // its id
 let drawn = []; // the text of each of its exchanges
 let working = false; // a Run is in progress
 let unsaved = false; // what it says would be lost
+let kept = false; // it is in the menu
 let pending = null; // the message waiting for the person, as the state gives it
 let told = null; // the last one held and told to a screen reader: its Conversation and number
 let noticing = null; // the timer of NOTICING: while it runs, no message can be answered
@@ -301,6 +302,7 @@ function draw(state, text) {
   drawName(state.exchanges[0]);
   drawSaved(state.saved, state.exchanges[0]);
   unsaved = state.unsaved;
+  kept = state.kept;
   byId("unsaved").hidden = !unsaved;
   byId("empty").hidden = state.exchanges.length > 0;
   working = state.working;
@@ -354,7 +356,7 @@ function drawLeaving() {
   const open = conversation === leaving;
   dialog.querySelector(".busy").hidden = !open || !working;
   dialog.querySelector(".lost").hidden = !open || !unsaved;
-  dialog.querySelector(".safe").hidden = !open || working || unsaved;
+  dialog.querySelector(".safe").hidden = !open || working || unsaved || !kept;
   leavingLine.hidden = !pending || conversation !== leaving;
   leavingLine.querySelector(".name").textContent = pending?.name ?? "";
 }
@@ -547,7 +549,7 @@ for (const view of views) {
   });
 }
 
-/** Leave the open Conversation, asking first when something would be lost. */
+/** Leave the open Conversation, asking first when an answer, or the work for one, would be lost. */
 function leave(saved) {
   leaving = conversation; // if another page starts a new one meanwhile, that one is not lost
   wanted = saved;

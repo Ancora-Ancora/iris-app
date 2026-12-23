@@ -52,6 +52,15 @@ class Asked:
 
 
 @dataclass(frozen=True)
+class Limits:
+    """The limits of each Run; None is no limit."""
+
+    turns: int | None
+    seconds: int | None
+    tokens: int | None
+
+
+@dataclass(frozen=True)
 class Exchange:
     """One request and what came of it so far."""
 
@@ -64,6 +73,7 @@ class Exchange:
     restarted: bool = False
     asked: tuple[Asked, ...] = ()
     current: tuple[Outcome, ...] = ()  # the Turn in progress, in call order
+    limits: Limits | None = None  # those its Run had
 
     @property
     def ended(self) -> bool:
@@ -71,8 +81,9 @@ class Exchange:
 
 
 def title_of(exchanges: Sequence[Exchange]) -> str:
-    """How a Conversation is called: its first request, on one line of at most 200 characters."""
-    return one_line(exchanges[0].request)[:_MAX_TITLE]
+    """How a Conversation is called: the first request with a Run, on one line of at most 200 characters."""
+    first = next(e for e in exchanges if e.run is not None)
+    return one_line(first.request)[:_MAX_TITLE]
 
 
 def exchanges_as_text(exchanges: Sequence[Exchange]) -> str:

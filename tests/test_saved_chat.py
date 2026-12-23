@@ -16,8 +16,8 @@ NOTE = ("save_note", {"content": "Latte"})
 
 @pytest.fixture
 def talk(monkeypatch, registry_snapshot, capsys):
-    def run(lines, *steps, options=()):
-        provider = ScriptedProvider(steps or [answer("ok")])
+    def run(lines, *steps, options=(), provider=None):
+        provider = provider or ScriptedProvider(steps or [answer("ok")])
         gateway.register_provider("scripted", lambda settings: provider)
         monkeypatch.setenv("IRIS_PROVIDER", "scripted")
         monkeypatch.setattr("sys.stdin", io.StringIO("".join(f"{line}\n" for line in lines)))
@@ -96,3 +96,23 @@ def test_demo_of_the_resume(capsys):
     again, new = out.split("=== the program starts again")[1].split("=== a new Conversation")
     assert "Che codice ha il magazzino?" in again and "the code is 4471" in again
     assert "messages: none" in new and "unknown archive reference arc-1" in new
+
+
+def test_back_to_a_name_of_its_own(talk):
+    err = talk(["Uno", "/save a", "/save b", "Due", "/save a"])[2]
+    assert err.count("[saved as a") == 2 and len(kept().states.load("a").messages) == 4
+
+
+def test_changed_by_another_program(talk):
+    talk(["Uno", "/save a"])
+    states = kept().states
+    saved = states.read("a")
+
+    class Meanwhile(ScriptedProvider):
+        def complete(self, messages, tools=None):
+            states.write(saved, saved.state.updated_at)
+            return super().complete(messages, tools)
+
+    err = talk(["Due", "/save", "/save b"], provider=Meanwhile([answer("ok")]), options=["--resume", "a"])[2]
+    assert "a was changed by another program" in err and "[saved as b" in err
+    assert len(states.load("a").messages) == 2 and len(states.load("b").messages) == 4

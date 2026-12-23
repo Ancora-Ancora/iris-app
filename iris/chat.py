@@ -16,7 +16,7 @@ except ImportError:  # e.g. Windows, whose terminal edits the line itself
     pass
 
 from iris.config import ConfigError, Settings, context_policy, load_settings
-from iris.exchange import Exchange, exchanges_as_text, read_exchanges, title_of
+from iris.exchange import Exchange, Limits, read_exchanges
 from iris.gates.approval import ApprovalGate, ask_on_terminal, deny_all
 from iris.harness.context_archive import ContextArchive
 from iris.harness.context_manager import ContextManager
@@ -25,14 +25,13 @@ from iris.harness.gateway import ProviderError, create_provider
 from iris.harness.loop import AgentLoop
 from iris.harness.problems import one_line
 from iris.harness.prompt_loader import load_system_prompt
-from iris.harness.state_manager import Checkpoint, StateManager
+from iris.harness.state_manager import Changed, Checkpoint, StateManager
 from iris.harness.turn_controller import TurnController
-from iris.kept import Kept, memory_lines, open_kept, print_kept_effects
+from iris.kept import Kept, checkpoint, memory_lines, open_kept, print_kept_effects
 from iris.run_output import context_log, limits_warning, measures_line, print_turn, stop_line
 from iris.schemas.context import BUDGET_EXCEEDED
-from iris.schemas.memory import SessionState
 from iris.schemas.run import AgentRun, StopReason
-from iris.schemas.text import is_blank, visible_only
+from iris.schemas.text import is_blank, visible_only, writable
 from iris.tools import build_registry
 
 _PROMPT = "you> "
@@ -44,14 +43,13 @@ _SAVE = "/save"
 _SAVED = "/saved"
 _KNOWN = f"{_MEASURES}, {_MEMORY}, {_SAVE} name, {_SAVED} or {_EXIT}"
 _COMMAND = re.compile(r"/[^\s/]*")  # `/etc/hosts what is it?` is a message
-_SURROGATES = re.compile("[\ud800-\udfff]")
 _CONTEXT_FULL = "[the context is full: write a shorter message or open a new chat]"
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="iris.chat",
-        description="Talk with IRIS, one message per line (actions are simulated; notes, reminders and memory are kept on this computer).",
+        description="Talk with IRIS, one message per line (actions are simulated; saved conversations, notes, reminders and memory are kept on this computer).",
         epilog=f"{_PROTECT}text keeps a message in the context for the whole chat; "
         f"{_MEASURES} shows the measures of the context, {_MEMORY} what IRIS remembers; "
         f"{_SAVE} name saves the conversation, {_SAVED} lists the saved ones; {_EXIT} or Ctrl-C ends.",
@@ -84,35 +82,45 @@ class _Conversation:
     """What the chat needs to save its Conversation: the name it has, and what the person saw."""
 
     def __init__(
-        self, states: StateManager, context: ContextManager, archive: ContextArchive, found: Checkpoint | None
+        self,
+        states: StateManager,
+        context: ContextManager,
+        archive: ContextArchive,
+        limits: Limits,
+        found: Checkpoint | None,
     ) -> None:
         self._states = states
         self._context = context
         self._archive = archive
+        self._limits = limits
         self._name = None if found is None else found.state.session_id
+        # When each name of this Conversation was last saved here.
+        self._saved_at = {} if found is None else {found.state.session_id: found.state.updated_at}
         self._title = None if found is None else found.title
         self._exchanges = [] if found is None else list(read_exchanges(found.record))
+        if found is not None:
+            context.resume(found.state.messages, [e.run for e in self._exchanges if e.run is not None])
 
-    def add(self, exchange: Exchange) -> None:
-        self._exchanges.append(exchange)
+    def add(self, request: str, protected: bool, run: AgentRun) -> None:
+        self._exchanges.append(Exchange(request, protected, tuple(run.turns), run, limits=self._limits))
 
     def save(self, name: str) -> str:
         """Save under the name, or under the one it has when blank; the line to show."""
         name = name or self._name or ""
         if not name:
             return f"iris: not saved: write {_SAVE} and a name"
-        messages = self._context.conversation()
-        if not messages:
+        if not self._context.conversation():
             return "iris: not saved: the conversation is empty"
         try:
-            if name != self._name and self._states.load(name) is not None:
-                return f"iris: not saved: another conversation is saved as {one_line(name)}"
-            title = self._title or title_of(self._exchanges)
-            record = exchanges_as_text(self._exchanges)
-            self._states.write(Checkpoint(SessionState(name, messages), self._archive, title, record))
+            now = checkpoint(name, self._context, self._archive, self._title, self._exchanges)
+            self._saved_at[name] = self._states.write(now, self._saved_at.get(name))
+        except Changed:
+            if name in self._saved_at:
+                return f"iris: not saved: {one_line(name)} was changed by another program: write {_SAVE} and a new name"
+            return f"iris: not saved: another conversation is saved as {one_line(name)}"
         except (ValueError, DatabaseError) as error:
             return f"iris: not saved: {one_line(str(error))}"
-        self._name, self._title = name, title
+        self._name, self._title = name, now.title
         return f"[saved as {one_line(name)}: go on with --resume]"
 
     def saved(self) -> list[str]:
@@ -161,9 +169,8 @@ def _open(args: argparse.Namespace) -> tuple[Settings, Kept, ContextManager, Age
         risk=registry.risk,
         profile=kept.memory.profile_text,
     )
-    if found is not None:
-        context.resume(found.state.messages)
-    conversation = _Conversation(kept.states, context, archive, found)
+    limits = Limits(settings.max_turns, settings.max_seconds, settings.max_tokens)
+    conversation = _Conversation(kept.states, context, archive, limits, found)
     controller = TurnController(settings.max_turns, settings.max_seconds, settings.max_tokens)
     loop = AgentLoop(provider, registry, gate, context, controller=controller, on_turn=print_turn)
     return settings, kept, context, loop, conversation
@@ -191,7 +198,7 @@ def _next_line() -> str | None:
         line = sys.stdin.readline()
         if not line:
             return None
-    return _SURROGATES.sub("\ufffd", line).strip()
+    return writable(line).strip()
 
 
 def _show(run: AgentRun, context: ContextManager, verbose: bool) -> None:
@@ -239,7 +246,7 @@ def _converse(
             print("[protected]", file=sys.stderr)
         run = loop.run(request)
         context.keep(run, protected=protected)
-        conversation.add(Exchange(request, protected, tuple(run.turns), run))
+        conversation.add(request, protected, run)
         _show(run, context, verbose)
 
 

@@ -7,9 +7,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from iris.exchange import Answer, Asked, Exchange, Fault
+from iris.exchange import Answer, Asked, Exchange, Fault, Limits
 from iris.harness.tool_turn import Outcome
-from iris.live_conversation import ConversationState, Earlier, Known, Limits
+from iris.live_conversation import ConversationState, Earlier, Known
 from iris.schemas.context import BUDGET_EXCEEDED
 from iris.schemas.run import AgentRun, StopReason
 from iris.schemas.text import is_blank, visible_only
@@ -20,7 +20,6 @@ _LIMIT_UNITS = {
     StopReason.MAX_TIME: "seconds",
     StopReason.MAX_COST: "tokens",
 }
-_UNKNOWN = Limits(None, None, None)  # of a Run saved by another program
 
 
 @dataclass(frozen=True)
@@ -380,9 +379,8 @@ def page(state: ConversationState, known: Known | None = None) -> dict:
         "id": state.id,
         "working": state.working,
         "unsaved": state.unsaved,
-        "exchanges": [
-            _exchange(e, _UNKNOWN if i < state.resumed else state.limits) for i, e in enumerate(state.exchanges)
-        ],
+        "kept": state.kept,
+        "exchanges": [_exchange(e, e.limits or state.limits) for e in state.exchanges],
         "saved": _saved(state, known),
         "pending": pending,
         "waiting": waiting,
