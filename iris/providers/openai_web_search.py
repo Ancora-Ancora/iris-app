@@ -25,6 +25,8 @@ _OURS = re.compile(r"([?&])utm_source=openai(&|(?=#)|$)")  # added by the servic
 _LINK = re.compile(r"\[([^\[\]]*)\]\(.*\)")
 _BULLET = re.compile(r"^\s*(?:[-*•#>]+|\d+[.)])\s+")
 
+_JOIN = re.compile(r"[\s,;/&|()*_]*(?:(?:e|ed|o|and|or)\b[\s()*_]*)?")  # what joins two marks, and says nothing
+
 _UNREADABLE = (AttributeError, TypeError, ValueError)  # the SDK does not check the form of an answer
 
 
@@ -101,6 +103,8 @@ def _statements(text: str, notes: list[Any]) -> list[tuple[Any, str]]:
     found: list[tuple[Any, str]] = []
     line, statement, end, opened = -1, "", 0, False
     for position, note in enumerate(placed):
+        if position < len(found):  # read with the ones before it
+            continue
         start = text.rfind("\n", 0, note.start_index) + 1
         stop = text.find("\n", note.start_index)
         stop = len(text) if stop < 0 else stop
@@ -116,6 +120,12 @@ def _statements(text: str, notes: list[Any]) -> list[tuple[Any, str]]:
         following = placed[position + 1].start_index if position + 1 < len(placed) else stop
         before = _BULLET.sub("", text[end : note.start_index]) if first else text[end : note.start_index]
         after = text[note.end_index : max(note.end_index, min(following, stop))]
+        group = _group(text, placed[position:])
+        lead = "" if opened and not first else before
+        if len(group) > 1 and (shared := _shared(text, lead, group, placed[position + len(group) :], stop)):
+            statement, end, opened = shared, max(n.end_index for n in group), opened and not first
+            found += [(n, statement) for n in group]
+            continue
         label = _label(text[note.start_index : note.end_index])
         bracketed = before.count("(") > before.count(")") or label is None
         if first:
@@ -124,13 +134,47 @@ def _statements(text: str, notes: list[Any]) -> list[tuple[Any, str]]:
             statement = _plain((before if first else "") + label + after)
         elif first and following >= stop and not bracketed and _goes_on(before, after):  # a link inside a sentence
             statement = _plain(before + label + after)
-        elif _has_words(before):  # `text (address)`
+        elif _says(before):  # `text (address)`
             statement = _plain(before)
-        elif first and _has_words(after):  # `[1] text`
+        elif first and _says(after):  # `[1] text`
             statement = _plain(after)
         found.append((note, statement))
         end = max(end, note.end_index)
     return found
+
+
+def _group(text: str, notes: list[Any]) -> list[Any]:
+    """The first citation and those named with it: `[a] e [b]`."""
+    group = notes[:1]
+    for note in notes[1:]:
+        between = text[group[-1].end_index : note.start_index]
+        if "\n" in between or not _JOIN.fullmatch(between):
+            break
+        group.append(note)
+    return group
+
+
+def _shared(text: str, lead: str, group: list[Any], others: list[Any], stop: int) -> str | None:
+    """The text that follows citations named together, with what leads to them; None when it is not of them all."""
+    end = max(note.end_index for note in group)
+    alone = not others or others[0].start_index >= stop
+    after = text[end : stop if alone else others[0].start_index]
+    told = after.lstrip(" )]*_")
+    labels = [_label(text[note.start_index : note.end_index]) for note in group]
+    marks = None in labels or lead.count("(") > lead.count(")")
+    if not _has_words(told):
+        return None
+    if not told.startswith(":"):  # `Secondo [a] e [b] text`, or `[1][2] text`
+        if not _goes_on(lead, after) or (_has_words(lead) and (marks or not alone)):
+            return None
+    if marks:
+        return _plain(lead.rstrip(" (") + (told if _has_words(lead) and told[0] == ":" else " " + told.lstrip(" :")))
+    names, at = "", group[0].start_index
+    for note, label in zip(group, labels):
+        if note.start_index >= at:  # else the same mark again, for another page
+            names += text[at : note.start_index] + label
+            at = note.end_index
+    return _plain(lead + names + after)
 
 
 def _label(mark: str) -> str | None:
@@ -148,6 +192,11 @@ def _goes_on(before: str, after: str) -> bool:
 
 def _has_words(text: str) -> bool:
     return re.search(r"\w", visible_only(text)) is not None
+
+
+def _says(text: str) -> bool:
+    """Whether it has words that do more than join two marks."""
+    return _has_words(text) and not _JOIN.fullmatch(text)
 
 
 def _plain(text: str) -> str:

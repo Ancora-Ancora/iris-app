@@ -311,6 +311,37 @@ def test_each_address_has_the_text_beside_it(monkeypatch, text, names, expected)
     assert read(monkeypatch, text, *marked(*names)) == expected
 
 
+@pytest.mark.parametrize(
+    "text,names,expected",
+    [
+        ("Fonte [a](https://a.it) e [b](https://b.it): apre alle 9", "ab", "Fonte a e b: apre alle 9"),
+        ("- [a](https://a.it), [b](https://b.it) e [c](https://c.it): apre alle 9", "abc", "a, b e c: apre alle 9"),
+        ("Secondo [a](https://a.it) e [b](https://b.it) apre alle 9.", "ab", "Secondo a e b apre alle 9."),
+        ("Fonte ([a](https://a.it)) e ([b](https://b.it)): apre alle 9", "ab", "Fonte: apre alle 9"),
+        ("Apre alle 9 [a](https://a.it) e [b](https://b.it)", "ab", "Apre alle 9"),
+        ("Apre alle 9 ([a](https://a.it), [b](https://b.it)). Forse piove.", "ab", "Apre alle 9"),
+    ],
+)  # fmt: skip
+def test_sources_named_together_have_the_same_text(monkeypatch, text, names, expected):
+    assert read(monkeypatch, text, *marked(*zip(names, names))) == dict.fromkeys(names, expected)
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [("Fonte [1] e [2]: apre alle 9", "Fonte: apre alle 9"), ("[1] e [2]: apre alle 9", "apre alle 9"),
+     ("[1][2] Apre alle 9", "Apre alle 9"), ("Apre alle 9.\n[1] e [2]", "Apre alle 9.")],
+)  # fmt: skip
+def test_reference_marks_named_together(monkeypatch, text, expected):
+    assert read(monkeypatch, text, ("[1]", "a", "https://a.it"), ("[2]", "b", "https://b.it")) == {"a": expected, "b": expected}
+
+
+def test_sources_named_together_and_another_after_the_text(monkeypatch):
+    text = "Fonte [a](https://a.it) e [b](https://b.it): apre alle 9 ([c](https://c.it))."
+    together = "Fonte a e b: apre alle 9"
+    texts = read(monkeypatch, text, *marked(*zip("abc", "abc")))
+    assert texts["a"] == texts["b"] == together and "apre alle 9" in texts["c"]
+
+
 def test_an_address_with_parentheses(monkeypatch):
     url = "https://it.wikipedia.org/wiki/Rust_(l)"
     result, _ = searched(monkeypatch, cited(f"[Rust]({url})", (f"[Rust]({url})", "Rust", url)))
