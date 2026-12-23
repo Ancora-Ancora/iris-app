@@ -1,6 +1,7 @@
 """Owner of the context of every request: rebuilds it from the Conversation, bounds it, measures it."""
 
 import logging
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -10,8 +11,11 @@ from iris.harness.compaction import (
     MAX_ACTION_LINE,
     action_line,
     groups,
+    handoff_lines,
     handoff_message,
+    is_handoff,
     pending_request,
+    references_in,
     render,
     split,
     summary_message,
@@ -38,6 +42,7 @@ from iris.schemas.tools import RiskLevel
 
 MAX_EXTRA = 5
 EXCERPT_TOKENS = 200
+_EXCERPT = re.compile(r"\[archived result (arc-\d+): ")
 # Stands for the reference while measuring, before anything is archived: longer than any in practice.
 _LONGEST_REF = "arc-999999"
 
@@ -95,6 +100,10 @@ def _short_line(text: str) -> str:
     return line if len(line) <= MAX_ACTION_LINE else line[: MAX_ACTION_LINE - 1] + "…"
 
 
+def _archived_line(ref: str, tool: str) -> str:
+    return _short_line(f"- {ref}: result of {tool}")
+
+
 class ContextManager:
     """The Context of one Conversation: per Run `start`, then `offer` and `build`, then `keep`."""
 
@@ -120,6 +129,7 @@ class ContextManager:
         self._risk = risk
         self._read_profile = profile
         self._profile: str | None = None  # as last read, for the request being built
+        self._before: list[Message] = []  # of a Conversation taken up again
         self._kept: list[_KeptRun] = []
         self._goal: str | None = None  # the open request as the person wrote it
         self._request: str | None = None  # the same, dated
@@ -152,6 +162,22 @@ class ContextManager:
             checkpoint = _Checkpoint(checkpoint.length, tuple(messages))
             self._progress = replace(self._progress, checkpoint=checkpoint)
         self._progress_at_keep = self._progress
+
+    def conversation(self) -> list[Message]:
+        """The finished Runs as the next request would hold them, without the head: what to save."""
+        checkpoint = self._progress_at_keep.checkpoint
+        return [*checkpoint.messages, *self._past()[checkpoint.length :]]
+
+    def resume(self, messages: Sequence[Message]) -> None:
+        """Go on from what `conversation` gave, with the Archive it was saved with; before any request."""
+        if self._kept or self._before or self._request is not None:
+            raise RuntimeError("resume called on a conversation already started")
+        self._before = list(messages)
+        for message in self._before:
+            if refs := references_in(message):
+                self._references[message.content] = refs
+            if is_handoff(message):
+                self._handoffs.add(message.content)
 
     def offer(self, tools: list[dict] | None) -> None:
         self._tools = tools
@@ -304,19 +330,42 @@ class ContextManager:
 
     def _actions(self, run: AgentRun) -> tuple[list[str], list[str]]:
         """The lines of what was done and of what was produced, from every recorded outcome."""
-        done: list[str] = []
-        artifacts: list[str] = []
+        done, artifacts = self._actions_before()
         for record in (*(kept.run for kept in self._kept), run):
             for turn in record.turns:
                 for position, (call, result) in enumerate(zip(turn.proposed_calls, turn.results)):
                     done.append(action_line(Outcome(call, result)))
                     archived = self._excerpts.get((record.run_id, turn.index, position))
                     if archived is not None:
-                        artifacts.append(_short_line(f"- {archived[0]}: result of {call.name}"))
-                    risk = self._risk(call.name) if self._risk is not None else None
-                    if result.error is None and risk is not RiskLevel.READ_ONLY:
+                        artifacts.append(_archived_line(archived[0], call.name))
+                    if result.error is None and self._writes(call.name):
                         artifacts.append(_short_line(f"- {call.name}: {result.content}"))
         return done, artifacts
+
+    def _actions_before(self) -> tuple[list[str], list[str]]:
+        """The same, of a Conversation taken up again: what its messages still tell."""
+        done: list[str] = []
+        artifacts: list[str] = []
+        told: set[str] = set()
+        for group in groups(self._before):
+            if is_handoff(group[0]):
+                for lines, more in zip((done, artifacts), handoff_lines(group[0])):
+                    lines += more
+                told = set(done)
+            for call, message in zip(group[0].tool_calls, group[1:]):
+                outcome = Outcome.read(call, message.content)
+                line = action_line(outcome)
+                if message.pinned and line in told:
+                    continue  # the Handoff left it in the Context and tells it too
+                done.append(line)
+                if archived := _EXCERPT.match(message.content):
+                    artifacts.append(_archived_line(archived[1], call.name))
+                if outcome.result.error is None and self._writes(call.name):
+                    artifacts.append(_short_line(f"- {call.name}: {message.content}"))
+        return done, artifacts
+
+    def _writes(self, name: str) -> bool:
+        return self._risk is None or self._risk(name) is not RiskLevel.READ_ONLY
 
     def _is_handoff(self, message: Message) -> bool:
         return message.role == "user" and message.content in self._handoffs
@@ -441,7 +490,15 @@ class ContextManager:
         one may still change: a result whose archiving failed is whole, and archiving it is tried
         again at each build. What a checkpoint already holds stays as it was.
         """
-        messages: list[Message] = []
+        messages = self._past()
+        opening = len(messages)
+        messages.append(Message("user", request, pinned=True))
+        messages += self._turn_messages(run.run_id, run.turns)
+        return messages, opening
+
+    def _past(self) -> list[Message]:
+        """Every message after the head and before the open request."""
+        messages = list(self._before)
         for kept in self._kept:
             messages.append(Message("user", kept.request, pinned=kept.protected))
             turns = kept.run.turns
@@ -449,10 +506,7 @@ class ContextManager:
                 turns = turns[:-1]
             messages += self._turn_messages(kept.run.run_id, turns)
             messages.append(Message("assistant", kept.run.final_message or ""))
-        opening = len(messages)
-        messages.append(Message("user", request, pinned=True))
-        messages += self._turn_messages(run.run_id, run.turns)
-        return messages, opening
+        return messages
 
     def _turn_messages(self, run_id: str, turns: Sequence[Turn]) -> list[Message]:
         messages: list[Message] = []

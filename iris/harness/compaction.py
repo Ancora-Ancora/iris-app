@@ -3,6 +3,7 @@
 No state, no I/O, no logging: the context manager decides when to use them.
 """
 
+import re
 from collections import Counter
 from collections.abc import Sequence
 from typing import NamedTuple
@@ -14,6 +15,13 @@ from iris.schemas.context import PROFILE_MARK, Handoff, Message
 
 MAX_ACTION_LINE = 200
 MAX_NAME = 80
+# How a summary and a Handoff begin. No message of the person starts so: theirs open with the date.
+_SUMMARY = "[summary of the earlier conversation, "
+_HANDOFF = "[restart: the conversation goes on from a clean context. "
+_DONE = "Already done (from the record):"
+_PRODUCED = "Produced:"
+_LEFT = "Left to do"
+_REFERENCE = re.compile(r"\barc-\d+\b")
 
 SUMMARY_INSTRUCTIONS = (
     "Summarise the conversation part you are given so that the conversation can go on "
@@ -98,7 +106,7 @@ def render(messages: Sequence[Message]) -> str:
 
 def summary_message(text: str, refs: Sequence[str]) -> Message:
     head = (
-        "[summary of the earlier conversation, written by the model. "
+        f"{_SUMMARY}written by the model. "
         f"The original is archived: {', '.join(refs)}; read details with read_archive]"
     )
     return Message("user", f"{head}\n{text}")
@@ -111,19 +119,47 @@ def _items(items: Sequence[str]) -> list[str]:
 def handoff_message(handoff: Handoff, *, goal_below: bool) -> Message:
     """`done` and `artifacts` hold complete lines, bullet included; they are used verbatim."""
     lines = [
-        "[restart: the conversation goes on from a clean context. The previous one is "
+        f"{_HANDOFF}The previous one is "
         f"archived whole: {handoff.archive_ref}; read details with read_archive]",
         "Goal: the request in progress, below." if goal_below else f"Goal: {handoff.goal}",
-        "Already done (from the record):",
+        _DONE,
         *_items(handoff.done),
-        "Produced:",
+        _PRODUCED,
         *_items(handoff.artifacts),
     ]
     if handoff.pending is None:
-        lines.append("Left to do: not available.")
+        lines.append(f"{_LEFT}: not available.")
     else:
-        lines.extend(["Left to do (the model's estimate, not verified):", handoff.pending])
+        lines.extend([f"{_LEFT} (the model's estimate, not verified):", handoff.pending])
     return Message("user", "\n".join(lines))
+
+
+def is_handoff(message: Message) -> bool:
+    return message.role == "user" and message.content.startswith(_HANDOFF)
+
+
+def references_in(message: Message) -> tuple[str, ...]:
+    """The Archive references a summary or a Handoff names; empty for any other message."""
+    if message.role != "user" or not message.content.startswith((_SUMMARY, _HANDOFF)):
+        return ()
+    return tuple(_REFERENCE.findall(message.content.partition("\n")[0]))
+
+
+def handoff_lines(message: Message) -> tuple[list[str], list[str]]:
+    """The lines of what was done and of what was produced that `handoff_message` wrote."""
+    done: list[str] = []
+    produced: list[str] = []
+    into: list[str] | None = None
+    for line in message.content.split("\n"):
+        if line == _DONE and into is None:
+            into = done
+        elif line == _PRODUCED and into is done:
+            into = produced
+        elif line.startswith(_LEFT) and into is produced:
+            break
+        elif into is not None and line not in _items([]):
+            into.append(line)
+    return done, produced
 
 
 def action_line(outcome: Outcome) -> str:
