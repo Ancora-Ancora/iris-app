@@ -6,8 +6,10 @@ import argparse
 import json
 import sys
 
+from iris.accounts import open_accounts
 from iris.config import ConfigError, context_policy, load_settings
 from iris.gates.approval import ApprovalGate, ask_on_terminal, deny_all
+from iris.harness.budget import Meter
 from iris.harness.database import DatabaseError
 from iris.harness.gateway import ProviderError, create_provider
 from iris.harness.loop import AgentLoop
@@ -68,6 +70,8 @@ def main(argv: list[str] | None = None) -> int:
         identity = load_system_prompt(str(settings.identity_path))
         kept = open_kept(settings)
         before = kept.snapshot()
+        accounts = open_accounts(settings, kept)
+        meter = Meter(provider, settings.model)
         archive = ContextArchive(settings.max_tool_result_tokens)
         registry = build_registry(kept.store, archive, kept.memory)
         gate = ApprovalGate(registry, deny_all if args.nega else ask_on_terminal)
@@ -75,7 +79,7 @@ def main(argv: list[str] | None = None) -> int:
             identity,
             context_policy(settings),
             archive,
-            complete=provider.complete,
+            complete=meter.complete,
             risk=registry.risk,
             profile=kept.memory.profile_text,
         )
@@ -83,7 +87,15 @@ def main(argv: list[str] | None = None) -> int:
     except (ConfigError, FileNotFoundError, ValueError, ProviderError, DatabaseError) as error:
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
         return 1
-    loop = AgentLoop(provider, registry, gate, context, controller=controller, on_turn=print_turn)
+    loop = AgentLoop(
+        provider,
+        registry,
+        gate,
+        context,
+        controller=controller,
+        on_turn=print_turn,
+        model=settings.model,
+    )
     if args.verbose:
         print(
             f"[provider={settings.provider} model={settings.model} "
@@ -96,7 +108,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         try:
             with context_log(args.verbose):
-                run = loop.run(request)
+                run = accounts.pursue(loop, meter, request)
         except ConfigError as error:  # e.g. no sign-in, known only at the first request
             print(f"iris: {one_line(str(error))}", file=sys.stderr)
             return 1

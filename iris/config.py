@@ -5,10 +5,12 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from decimal import Decimal
 from pathlib import Path
 
 import iris
+from iris.schemas.llm import Price
 from iris.schemas.context import MIN_TOOL_RESULT_TOKENS, ContextPolicy
 
 PROJECT_ROOT: Path = Path(iris.__file__).resolve().parent.parent
@@ -23,6 +25,7 @@ DEFAULT_OWNER = "local"
 DEFAULT_MAX_TURNS = 8
 _CONTEXT_DEFAULTS = ContextPolicy()
 _DIGITS = re.compile(r"[0-9]+")
+_AMOUNT = re.compile(r"[0-9]{1,9}(\.[0-9]{1,12})?")  # dollars
 _SHARE = re.compile(r"[0-9]+(\.[0-9]+)?")
 
 
@@ -46,6 +49,9 @@ class Settings:
     keep_recent: int = _CONTEXT_DEFAULTS.keep_recent
     db_path: Path = PROJECT_ROOT / DEFAULT_DB
     user: str = DEFAULT_OWNER
+    budget_max_tokens: int | None = None
+    budget_max_cost: Decimal | None = None
+    prices: Mapping[str, Price] = field(default_factory=dict)
 
 
 def parse_env_file(path: Path) -> dict[str, str]:
@@ -76,6 +82,18 @@ def _first(*candidates: str | None) -> str | None:
         if value:
             return value
     return None
+
+
+def _read_prices(text: str) -> dict[str, Price]:
+    """`model=input/output`, separated by commas, in dollars per million tokens."""
+    prices: dict[str, Price] = {}
+    for item in text.split(","):
+        model, _, amounts = (part.strip() for part in item.rpartition("="))
+        values = [amount.strip() for amount in amounts.split("/")]
+        if not model or model in prices or len(values) != 2 or not all(map(_AMOUNT.fullmatch, values)):
+            raise ConfigError("IRIS_PRICES must hold model=input/output, separated by commas, each model once")
+        prices[model] = Price(*map(Decimal, values))
+    return prices
 
 
 def load_settings(
@@ -131,6 +149,10 @@ def load_settings(
             raise ConfigError("IRIS_KEEP_RECENT must be a whole number, 0 or more")
         keep_recent = int(keep_raw)
 
+    cost_raw = pick("IRIS_BUDGET_MAX_COST")
+    if cost_raw is not None and not (_AMOUNT.fullmatch(cost_raw) and Decimal(cost_raw) > 0):
+        raise ConfigError("IRIS_BUDGET_MAX_COST must be a number of dollars above 0, like 0.05")
+
     db = pick("IRIS_DB")
     try:
         db_path = PROJECT_ROOT / DEFAULT_DB if db is None else Path(db).expanduser()
@@ -156,6 +178,9 @@ def load_settings(
         keep_recent=keep_recent,
         db_path=db_path,
         user=pick("IRIS_USER") or DEFAULT_OWNER,
+        budget_max_tokens=limit("IRIS_BUDGET_MAX_TOKENS"),
+        budget_max_cost=None if cost_raw is None else Decimal(cost_raw),
+        prices=_read_prices(raw) if (raw := pick("IRIS_PRICES")) else {},
     )
 
 

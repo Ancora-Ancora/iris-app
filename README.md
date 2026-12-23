@@ -89,6 +89,9 @@ cp .env.example .env     # then edit .env; it is git-ignored, never commit it
 | `IRIS_MAX_TOOL_RESULT_TOKENS` | `2000` | estimated size above which a Tool result is archived and replaced by an excerpt; a whole number, at least 500 |
 | `IRIS_COMPACT_THRESHOLD` | `0.8` | share of the context budget above which the older part of the conversation is to be summarised; a number from 0 to 1, where 1 means no compaction (a restart stays possible) |
 | `IRIS_KEEP_RECENT` | `6` | how many of the latest messages compaction keeps as they are; a whole number, 0 or more |
+| `IRIS_BUDGET_MAX_TOKENS` | none | token limit of one agent run, summaries of the context included; a whole number above 0 |
+| `IRIS_BUDGET_MAX_COST` | none | spending limit of one agent run, in dollars; a number above 0 |
+| `IRIS_PRICES` | none | price of the models, `model=input/output` separated by commas, in dollars per million tokens |
 | `IRIS_DB` | `data/iris.sqlite3` in the project, whatever the current directory | the file of the memory, the notes and the reminders; made when missing, readable by you only, git-ignored; an explicit relative path is resolved against the current directory |
 | `IRIS_USER` | `local` | whose memory it is: each Owner sees only their own |
 
@@ -285,6 +288,27 @@ its Context, stay in `IRIS_DB` and can be taken up again. A new conversation nev
   as a new conversation, the chat asks for a new name.
 - Nothing deletes one conversation yet: to forget them, stop IRIS and delete the file.
 
+What each request costs and leaves behind (`06-verification-a`): `iris.chat`, `iris.web` and
+`iris.agent_hello` record every finished run in `IRIS_DB`: request, turns, calls, outcomes, tokens,
+duration and cost.
+
+```bash
+.venv/bin/python -m iris.runtime.telemetry              # the last 7 days (--days N) and the latest runs, no key
+.venv/bin/python -m iris.runtime.telemetry 3f2a9c1e     # one run turn by turn, by the start of its identifier
+.venv/bin/python -m iris.demo_verifica budget           # a run that stops at a limit in dollars, no key
+```
+
+- `IRIS_PRICES=model=input/output,...` gives the prices, in dollars per million tokens. There is no
+  table in the code: without a price the cost is unknown, never zero.
+- `IRIS_BUDGET_MAX_TOKENS` and `IRIS_BUDGET_MAX_COST` limit each request of the person, off by default.
+  The budget is checked before each request to the model, so it can be passed by one request at most. Unlike
+  `IRIS_MAX_TOKENS` it counts also the summaries of the context.
+- A run cut short, by Ctrl-C, by a fault of the program or by `Nuova conversazione` in the page, is not
+  finished and is not recorded: what it spent is not in the summary.
+- The tokens of a recorded run leave out those summaries, its cost does not.
+- The traces hold what was written, also in conversations never saved, on this computer only.
+- In the page `Esecuzioni` shows the last seven days and the latest fifty runs; one that is opened shows its turns.
+
 Demo of the page: the same page with a simulated model, so it needs no key and no network.
 
 ```bash
@@ -318,7 +342,7 @@ provider and its key, as the chat does.
   attesa` holds the message waiting for your answer, `Archivio` the reminders and notes of the
   conversation, `Posta in uscita` its messages, sent and not sent; both list also
   what was kept before this conversation. `Memoria` shows the Profile and the latest fifty Memories,
-  read only. Each has its own address (`#attesa`, `#archivio`, `#posta`, `#memoria`), so Back works. On a phone the menu opens from the button at
+  read only. Each has its own address (`#attesa`, `#archivio`, `#posta`, `#memoria`, `#esecuzioni`), so Back works. On a phone the menu opens from the button at
   the top.
 - `Tema` goes from the system's theme to the light one and to the dark one. The theme and the closed
   menu are the only things the browser keeps.
@@ -520,5 +544,8 @@ yet run.
 | 05-memory R8 / AC7 | each Owner apart, the filter before the limit; `PermissionError` for another's Profile | `iris/harness/memory.py` | `tests/test_memory.py` (`test_owner_filter_comes_before_the_limit`, `test_profile_of_someone_else_is_refused`) |
 | 05-memory R2 / AC7, AC8 | a conversation saved for its Owner comes back after a restart with its archive; a new one has neither | `iris/harness/state_manager.py`, `iris/harness/context_manager.py` (`resume`), `iris/chat.py` | `tests/test_state_manager.py`, `tests/test_context_resume.py`, `tests/test_saved_chat.py` |
 | 05-memory-b, page | saves by itself, saved conversations in the menu | `iris/live_conversation.py`, `iris/web/` | `tests/test_web_saved.py` |
+| 06-verification R14, R15 / AC16, AC17, AC18 | a budget in tokens and dollars, used up for good; a missing price is unknown, never zero | `iris/harness/budget.py`, `iris/harness/loop.py`, `iris/accounts.py` | `tests/test_budget.py` |
+| 06-verification R6, R7 / AC7 | every run recorded, summary of a period, a trace turn by turn | `iris/runtime/telemetry.py` | `tests/test_telemetry.py` |
+| 06-verification-a, page | view `Esecuzioni`: the last seven days, the latest fifty runs, each turn by turn; a stop at the spending limit | `iris/web/view.py`, `iris/web/server.py`, `iris/web/static/` | `tests/test_web_runs.py` |
 | 05-memory-a, page | view `Memoria`, what was kept before the conversation | `iris/web/view.py`, `iris/web/static/` | `tests/test_web_memory.py` |
 | 05-memory R10 / AC11 | notes, reminders, contacts and messages survive the program | `iris/mock_backend/sqlite_store.py`, `iris/kept.py` | `tests/test_store.py`, `tests/test_sqlite_store.py` |

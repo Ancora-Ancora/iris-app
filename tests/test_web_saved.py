@@ -7,13 +7,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from iris.harness.database import Database
-from iris.harness.memory import MemoryStore
 from iris.harness.scripted import ScriptedProvider, answer, calls
 from iris.harness.state_manager import StateManager
 from iris.harness.turn_controller import TurnController
-from iris.kept import Kept
+from iris.kept import kept_in
 from iris.live_conversation import LiveConversation, NotSaved
-from iris.mock_backend.sqlite_store import SqliteStore
 from iris.schemas.context import ContextPolicy
 from iris.web.server import create_app
 from iris.web.view import page
@@ -38,7 +36,7 @@ def opened(path, *steps, approve=True, controller=None):
         "You are IRIS.",
         policy=ContextPolicy(),
         controller=controller or TurnController(),
-        kept=Kept(SqliteStore(db, "local"), MemoryStore(db), StateManager(db)),
+        kept=kept_in(db),
         spawn=spawn,
     )
     spawn.live.provider = provider

@@ -18,23 +18,22 @@ import signal
 import sys
 import time
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
-from iris.config import DEFAULT_OWNER, PROJECT_ROOT, ConfigError
+from iris.accounts import Accounts
+from iris.config import PROJECT_ROOT, ConfigError
 from iris.harness.compaction import PENDING_INSTRUCTIONS, SUMMARY_INSTRUCTIONS
 from iris.harness.database import Database
 from iris.harness.gateway import LLMProvider, ProviderError
-from iris.harness.memory import MemoryStore
-from iris.harness.state_manager import StateManager
 from iris.harness.problems import one_line
 from iris.harness.prompt_loader import load_system_prompt
 from iris.harness.tool_turn import DENIED
 from iris.harness.turn_controller import TurnController
-from iris.kept import Kept
+from iris.kept import kept_in
 from iris.live_conversation import LiveConversation
-from iris.mock_backend.sqlite_store import SqliteStore
 from iris.schemas.context import ContextPolicy
-from iris.schemas.llm import LLMResponse, ToolCall, Usage
+from iris.schemas.llm import LLMResponse, Price, ToolCall, Usage
 from iris.web.server import open_socket, parse_port, serve
 
 REQUESTS: tuple[str, ...] = (
@@ -49,6 +48,7 @@ REQUESTS: tuple[str, ...] = (
 _RECIPE, _REMINDER, _MESSAGE, _ENDLESS, _FAILURE, _STORY, _RECIPE_AND_MESSAGE = REQUESTS
 MEMORY_REQUEST = "Vivo a Valencia, sono vegana e il 3 marzo ho la dentista"  # for the view of the memory
 _MAX_TURNS = 4
+_MODEL = "simulato"
 _DATE_LINE = re.compile(r"\ACurrent date and time: [^\n]*\n\n")  # what the Context puts before the request
 # Tokens of one request, measured with the seven requests: 4300 is safe in all 5040 orders and in twenty
 # requests in a row, 4100-4500 in samples of 300 orders; at 4000 twenty in a row restart.
@@ -168,13 +168,14 @@ def _answer(request: str, outcomes: list[str]) -> LLMResponse:
 
 def demo_live(pause: float = 1.0, **options: Any) -> LiveConversation:
     """The Conversation of the demo: the simulated model, the real identity, a small budget."""
-    db = Database()  # in memory: the demo keeps nothing once it ends
+    kept = kept_in(Database())  # in memory: the demo keeps nothing once it ends
     return LiveConversation(
         DemoProvider(pause),
         load_system_prompt(str(PROJECT_ROOT / "SOUL.md")),
         policy=ContextPolicy(max_tokens=_BUDGET),
         controller=TurnController(max_turns=_MAX_TURNS),
-        kept=Kept(SqliteStore(db, DEFAULT_OWNER), MemoryStore(db), StateManager(db)),
+        kept=kept,
+        accounts=Accounts(kept.runs, _MODEL, prices={_MODEL: Price(Decimal(1), Decimal(4))}),
         **options,
     )
 

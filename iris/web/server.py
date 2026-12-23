@@ -30,7 +30,7 @@ from starlette.websockets import WebSocketClose
 from iris.config import ConfigError
 from iris.harness.database import DatabaseError
 from iris.live_conversation import Busy, Closed, LiveConversation, NotOpen, NotSaved
-from iris.web.view import page
+from iris.web.view import page, trace
 
 _ADDRESS = "127.0.0.1"  # never another: only this computer may reach the page
 _DEFAULT_PORT = 8700
@@ -145,6 +145,12 @@ def create_app(live: LiveConversation, port: int) -> FastAPI:
     def not_saved(request: Request, error: Exception) -> JSONResponse:
         return _refusal(404, "not_saved")
 
+    @app.exception_handler(LookupError)
+    def no_run(request: Request, error: Exception) -> JSONResponse:
+        if type(error) is not LookupError:
+            raise error  # a fault of the program, e.g. a KeyError
+        return _refusal(404, "no_run")
+
     @app.exception_handler(DatabaseError)
     def unreadable(request: Request, error: Exception) -> JSONResponse:
         return _refusal(503, "memory")
@@ -161,6 +167,10 @@ def create_app(live: LiveConversation, port: int) -> FastAPI:
     @app.get("/api/conversation")
     def state() -> JSONResponse:
         return JSONResponse(page(live.state(), live.known()))
+
+    @app.get("/api/runs/{run_id}")
+    def one_run(run_id: str) -> JSONResponse:
+        return JSONResponse(trace(live.trace(run_id)))
 
     @app.post("/api/requests")
     def ask(body: _NewRequest) -> JSONResponse:

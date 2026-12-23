@@ -9,15 +9,18 @@ import re
 import signal
 import sys
 import threading
+from collections.abc import Callable
 
 try:
     import readline  # noqa: F401  importing it gives `input` line editing and history
 except ImportError:  # e.g. Windows, whose terminal edits the line itself
     pass
 
+from iris.accounts import open_accounts
 from iris.config import ConfigError, Settings, context_policy, load_settings
 from iris.exchange import Exchange, Limits, read_exchanges
 from iris.gates.approval import ApprovalGate, ask_on_terminal, deny_all
+from iris.harness.budget import Meter
 from iris.harness.context_archive import ContextArchive
 from iris.harness.context_manager import ContextManager
 from iris.harness.database import DatabaseError
@@ -33,6 +36,8 @@ from iris.schemas.context import BUDGET_EXCEEDED
 from iris.schemas.run import AgentRun, StopReason
 from iris.schemas.text import is_blank, visible_only, writable
 from iris.tools import build_registry
+
+_Pursue = Callable[[str], AgentRun]
 
 _PROMPT = "you> "
 _PROTECT = "!"
@@ -141,7 +146,7 @@ def _resumed(kept: Kept, name: str, max_read_tokens: int) -> Checkpoint:
     return found
 
 
-def _open(args: argparse.Namespace) -> tuple[Settings, Kept, ContextManager, AgentLoop, _Conversation]:
+def _open(args: argparse.Namespace) -> tuple[Settings, Kept, ContextManager, _Pursue, _Conversation]:
     """What the whole chat shares, from the options and the environment."""
     settings = load_settings(
         {
@@ -158,6 +163,8 @@ def _open(args: argparse.Namespace) -> tuple[Settings, Kept, ContextManager, Age
     kept = open_kept(settings)
     limit = settings.max_tool_result_tokens
     found = None if args.resume is None else _resumed(kept, args.resume, limit)
+    accounts = open_accounts(settings, kept)
+    meter = Meter(provider, settings.model)
     archive = ContextArchive(limit) if found is None else found.archive
     registry = build_registry(kept.store, archive, kept.memory)
     gate = ApprovalGate(registry, deny_all if args.nega else ask_on_terminal)
@@ -165,15 +172,21 @@ def _open(args: argparse.Namespace) -> tuple[Settings, Kept, ContextManager, Age
         identity,
         context_policy(settings),
         archive,
-        complete=provider.complete,
+        complete=meter.complete,
         risk=registry.risk,
         profile=kept.memory.profile_text,
     )
     limits = Limits(settings.max_turns, settings.max_seconds, settings.max_tokens)
     conversation = _Conversation(kept.states, context, archive, limits, found)
     controller = TurnController(settings.max_turns, settings.max_seconds, settings.max_tokens)
-    loop = AgentLoop(provider, registry, gate, context, controller=controller, on_turn=print_turn)
-    return settings, kept, context, loop, conversation
+    loop = AgentLoop(
+        provider, registry, gate, context, controller=controller, on_turn=print_turn, model=settings.model
+    )
+
+    def pursue(request: str) -> AgentRun:
+        return accounts.pursue(loop, meter, request)
+
+    return settings, kept, context, pursue, conversation
 
 
 def _ask_line() -> str:
@@ -212,7 +225,7 @@ def _show(run: AgentRun, context: ContextManager, verbose: bool) -> None:
 
 
 def _converse(
-    kept: Kept, context: ContextManager, loop: AgentLoop, conversation: _Conversation, verbose: bool
+    kept: Kept, context: ContextManager, pursue: _Pursue, conversation: _Conversation, verbose: bool
 ) -> None:
     """Pursue each line as a request of one Conversation, until `/exit` or the end of the input."""
     while (line := _next_line()) is not None:
@@ -244,7 +257,7 @@ def _converse(
             continue
         if protected:
             print("[protected]", file=sys.stderr)
-        run = loop.run(request)
+        run = pursue(request)
         context.keep(run, protected=protected)
         conversation.add(request, protected, run)
         _show(run, context, verbose)
@@ -265,7 +278,7 @@ def _discard_output() -> None:
 
 def _chat(args: argparse.Namespace) -> int:
     try:
-        settings, kept, context, loop, conversation = _open(args)
+        settings, kept, context, pursue, conversation = _open(args)
         before = kept.snapshot()
     except (ConfigError, FileNotFoundError, ValueError, ProviderError, DatabaseError) as error:
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
@@ -291,7 +304,7 @@ def _chat(args: argparse.Namespace) -> int:
             if warning:
                 print(warning, file=sys.stderr)
             with context_log(args.verbose):
-                _converse(kept, context, loop, conversation, args.verbose)
+                _converse(kept, context, pursue, conversation, args.verbose)
         finally:
             _ignore_interruptions()
     except KeyboardInterrupt:

@@ -26,6 +26,11 @@ _TABLES = (
     "CREATE TABLE IF NOT EXISTS archive (user_id TEXT NOT NULL, session_id TEXT NOT NULL, "
     "position INTEGER NOT NULL, ref TEXT NOT NULL, content TEXT NOT NULL, tokens INTEGER NOT NULL, "
     "split INTEGER NOT NULL, PRIMARY KEY (user_id, session_id, ref))",
+    "CREATE TABLE IF NOT EXISTS runs (user_id TEXT NOT NULL, run_id TEXT NOT NULL, ended_at TEXT NOT NULL, "
+    "stop_reason TEXT NOT NULL, input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, "
+    "seconds REAL NOT NULL, turns INTEGER NOT NULL, model TEXT, cost TEXT, request TEXT, "
+    "trace TEXT NOT NULL, PRIMARY KEY (user_id, run_id))",
+    "CREATE INDEX IF NOT EXISTS runs_by_end ON runs (user_id, ended_at)",
 )
 
 

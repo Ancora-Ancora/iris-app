@@ -195,8 +195,67 @@ function drawPile(name, entries) {
   pile.hidden = entries.length === 0;
 }
 
+/** The latest Runs, and those open though older; one that is open keeps what it shows, since a Run that ended never changes. */
+function drawRuns({ readable, week, list }) {
+  byId("runs-unreadable").hidden = readable;
+  if (!readable) return; // those shown before are still true
+  byId("week").querySelector("p").textContent = week ?? "";
+  byId("week").hidden = week === null;
+  const shownRuns = byId("runs").querySelector("ul");
+  const there = new Map([...shownRuns.children].map((item) => [item.dataset.run, item]));
+  const wantedRuns = new Set(list.map(({ id }) => id));
+  for (const [id, item] of there) if (!wantedRuns.has(id) && !item.querySelector("details").open) item.remove();
+  list.forEach(({ id, title, when, more }, i) => {
+    if (shownRuns.children[i]?.dataset.run === id) return;
+    const item = there.get(id) ?? copy("run");
+    item.dataset.run = id;
+    put(item, "title", title);
+    put(item, "when", when);
+    put(item, "more", more);
+    if (!there.has(id)) item.querySelector("details").addEventListener("toggle", () => openRun(item, id));
+    shownRuns.insertBefore(item, shownRuns.children[i] ?? null);
+  });
+  byId("runs").hidden = list.length === 0;
+}
+
+/** Read the Turns of a Run the first time it is opened, and again after a failure. */
+async function openRun(item, id) {
+  const turns = item.querySelector(".turns");
+  const failed = item.querySelector(".alert");
+  if (!item.querySelector("details").open || turns.children.length > 0 || item.dataset.reading) return;
+  item.dataset.reading = "yes";
+  failed.hidden = true;
+  try {
+    const answer = await fetch(`/api/runs/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(PATIENCE) });
+    if (!answer.ok) throw new Error(answer.status);
+    const run = await answer.json();
+    turns.replaceChildren(...run.turns.map(drawTurn));
+    put(item, "stop", run.stop);
+  } catch {
+    failed.hidden = false;
+  } finally {
+    delete item.dataset.reading;
+  }
+}
+
+function drawTurn({ title, message, calls }) {
+  const turn = copy("turn");
+  put(turn, "title", title);
+  put(turn, "said", message);
+  const list = turn.querySelector(".calls");
+  list.replaceChildren(
+    ...calls.map((call) => {
+      const item = copy("call");
+      for (const name of ["name", "arguments", "status", "outcome"]) put(item, name, call[name]);
+      return item;
+    }),
+  );
+  return turn;
+}
+
 /** Draw the views beside the Conversation, and what the menu says of them. */
-function drawViews({ waiting, records, outbox, memory }) {
+function drawViews({ waiting, records, outbox, memory, runs }) {
+  drawRuns(runs);
   drawPile("waiting", waiting);
   drawPile("reminders", records.reminders);
   drawPile("notes", records.notes);

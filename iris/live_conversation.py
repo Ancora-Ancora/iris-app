@@ -18,8 +18,10 @@ from datetime import timedelta
 from typing import Any
 
 from iris.config import ConfigError
+from iris.accounts import Accounts
 from iris.exchange import Answer, Asked, Exchange, Failure, Fault, Limits, read_exchanges
 from iris.gates.approval import ApprovalGate
+from iris.harness.budget import Meter
 from iris.harness.context_archive import ContextArchive
 from iris.harness.context_manager import ContextManager
 from iris.harness.database import DatabaseError
@@ -32,6 +34,7 @@ from iris.harness.turn_controller import Stop, TurnController
 from iris.kept import Kept, checkpoint
 from iris.mock_backend.sqlite_store import SqliteStore
 from iris.mock_backend.store import Store
+from iris.runtime.telemetry import RecordedRun
 from iris.schemas.context import ContextMeasures, ContextPolicy
 from iris.schemas.domain import Message, Note, Reminder
 from iris.schemas.llm import LLMResponse, ToolCall
@@ -42,7 +45,7 @@ from iris.schemas.tools import RiskLevel, ToolResult, ToolSpec
 from iris.tools import build_registry, send_message
 from iris.tools.registry import ToolRegistry
 
-_LATEST = 50  # Memories shown
+_LATEST = 50  # Memories and Runs shown
 _WRITERS = ("save_note", "set_reminder", "send_message")  # of what `Earlier` lists
 _log = logging.getLogger(__name__)
 
@@ -86,6 +89,9 @@ class Known:
     profile: UserProfile | None
     memories: tuple[MemoryEntry, ...] = ()
     saved: tuple[Saved, ...] = ()  # Conversations, the latest saved first
+    runs: tuple[RecordedRun, ...] = ()  # of every command, the last ended first
+    week: dict | None = None  # `Telemetry.summary` of the last seven days
+    runs_readable: bool = True
 
 
 @dataclass(frozen=True)
@@ -240,6 +246,7 @@ class _Conversation:
         on_step: Callable[[_Conversation, Outcome], None],
         ask_and_wait: Callable[[_Conversation, ToolCall], bool],
         kept: Kept | None,
+        model: str,
         found: Checkpoint | None = None,
         exchanges: tuple[Exchange, ...] = (),
     ) -> None:
@@ -249,6 +256,7 @@ class _Conversation:
         self.snapshot = self.store.snapshot if kept is None else kept.snapshot
         self.at_start = self.snapshot()
         self.provider = _AbandonableProvider(provider)
+        self.meter = Meter(self.provider, model)
         archive = ContextArchive(policy.max_tool_result_tokens) if found is None else found.archive
         self.archive = archive
         self.title = None if found is None else found.title
@@ -262,7 +270,7 @@ class _Conversation:
             identity,
             policy,
             archive,
-            complete=self.provider.complete,
+            complete=self.meter.complete,
             risk=registry.risk,
             profile=None if memory is None else memory.profile_text,
         )
@@ -275,6 +283,7 @@ class _Conversation:
             self.context,
             controller=controller,
             on_turn=lambda turn: on_turn(self, turn),
+            model=model,
         )
         # The measures at the last Run kept: those of a Run not kept are dropped by the next one.
         self.last_measures = self.context.measures
@@ -330,6 +339,7 @@ class LiveConversation:
         policy: ContextPolicy,
         controller: TurnController,
         kept: Kept | None = None,
+        accounts: Accounts | None = None,
         on_run: Callable[[AgentRun, ContextMeasures], None] | None = None,
         spawn: Callable[[Callable[[], None]], None] = _start_thread,
     ) -> None:
@@ -340,6 +350,7 @@ class LiveConversation:
         self._saving = threading.Lock()  # held to save, and to replace the open one; taken before `_lock`
         self._numbers = itertools.count(1)  # of the Pending calls, taken with the lock held
         self._kept = kept
+        self._accounts = accounts
         self._max_read_tokens = policy.max_tool_result_tokens
         self._new = lambda found=None, exchanges=(): _Conversation(
             provider,
@@ -350,6 +361,7 @@ class LiveConversation:
             self._add_step,
             self._ask_and_wait,
             kept,
+            "" if accounts is None else accounts.model,
             found,
             exchanges,
         )
@@ -369,10 +381,25 @@ class LiveConversation:
         try:
             profile = self._memory.get_profile(self._memory.user_id)
             saved = tuple(self._kept.states.saved())
-            return Known(profile, tuple(self._memory.latest(_LATEST)), saved)
+            known = Known(profile, tuple(self._memory.latest(_LATEST)), saved)
         except DatabaseError as error:
             _log.debug("the memory could not be read: %s", type(error).__name__)
-            return Known(None)
+            known = Known(None)
+        try:  # apart: what is wrong with a Run hides nothing else
+            runs = tuple(self._kept.runs.latest(_LATEST))
+            return replace(known, runs=runs, week=self._kept.runs.summary(timedelta(days=7)))
+        except DatabaseError as error:
+            _log.debug("the runs could not be read: %s", type(error).__name__)
+            return replace(known, runs_readable=False)
+
+    def trace(self, run_id: str) -> AgentRun:
+        """A recorded Run, whole; `LookupError` when there is none, or `DatabaseError`."""
+        if self._kept is None:
+            raise LookupError("no run")
+        recorded, run = self._kept.runs.trace(run_id)
+        if recorded.run_id != run_id:
+            raise LookupError("no run")
+        return run
 
     def ask(self, conversation: str, text: str, *, protected: bool = False) -> None:
         """Open an exchange for the request and return at once; its Run goes on by itself.
@@ -448,6 +475,13 @@ class LiveConversation:
         conversation.title, conversation.saved_at = now.title, at
         return now.state.session_id
 
+    def _record(self, conversation: _Conversation, run: AgentRun, request: str) -> None:
+        """Before the page shows the end of the Run, which it then finds among the others."""
+        if self._accounts is None:
+            return
+        if self._accounts.record(run, request, conversation.meter.budget) is not None:
+            _log.warning("a run could not be recorded")
+
     def close(self) -> tuple[dict, dict]:
         """Abandon the Run in progress and refuse any later action.
 
@@ -490,6 +524,8 @@ class LiveConversation:
     def _pursue(self, conversation: _Conversation, request: str, protected: bool) -> None:
         conversation.controller.waited = timedelta(0)
         try:
+            if self._accounts is not None:
+                conversation.loop.budget = conversation.meter.budget = self._accounts.budget()
             run = conversation.loop.run(request)
             conversation.context.keep(run, protected=protected)
         except _Abandoned:
@@ -503,6 +539,7 @@ class LiveConversation:
         conversation.last_measures = measures
         ended = {"turns": tuple(run.turns), "run": run, **reduced}
         with self._saving:
+            self._record(conversation, run, request)  # paid for, also when abandoned at its very end
             if conversation.provider.abandoned:
                 return
             saved = self._save(conversation, replace(conversation.state.exchanges[-1], **ended))

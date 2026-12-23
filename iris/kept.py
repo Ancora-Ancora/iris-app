@@ -1,4 +1,4 @@
-"""What the commands keep for the Owner across programs: the store, the memory, the saved Conversations."""
+"""What the commands keep for the Owner across programs: the store, the memory, the saved Conversations, the Runs."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from iris.config import Settings
+from iris.config import DEFAULT_OWNER, Settings
 from iris.effects import print_effects
 from iris.exchange import Exchange, exchanges_as_text, title_of
 from iris.harness.context_archive import ContextArchive
@@ -16,6 +16,7 @@ from iris.harness.memory import MemoryStore
 from iris.harness.problems import one_line
 from iris.harness.state_manager import Checkpoint, StateManager
 from iris.mock_backend.sqlite_store import SqliteStore
+from iris.runtime.telemetry import Telemetry
 from iris.schemas.memory import SessionState
 
 _LATEST = 10
@@ -26,6 +27,7 @@ class Kept:
     store: SqliteStore
     memory: MemoryStore
     states: StateManager
+    runs: Telemetry
 
     def snapshot(self) -> dict:
         """Everything kept, for `print_effects`."""
@@ -33,10 +35,13 @@ class Kept:
         return {**self.store.snapshot(), "memories": memories, "profile": self.memory.profile_lines()}
 
 
+def kept_in(db: Database, user_id: str = DEFAULT_OWNER) -> Kept:
+    return Kept(SqliteStore(db, user_id), MemoryStore(db, user_id), StateManager(db, user_id), Telemetry(db, user_id))
+
+
 def open_kept(settings: Settings) -> Kept:
     """The file and the Owner the settings name; `DatabaseError` when it cannot be used."""
-    db = Database(settings.db_path)
-    return Kept(SqliteStore(db, settings.user), MemoryStore(db, settings.user), StateManager(db, settings.user))
+    return kept_in(Database(settings.db_path), settings.user)
 
 
 def checkpoint(
