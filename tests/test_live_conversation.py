@@ -983,6 +983,29 @@ def test_the_wait_does_not_count_towards_the_time_limit():
     assert exchange.run.ended_at - exchange.run.started_at == timedelta(minutes=5)
 
 
+def test_an_answer_given_at_once_does_not_count_towards_the_time_limit():
+    """The wait starts when the message is shown, however late the Run gets to go on after that."""
+    answered = threading.Event()
+
+    class HeldClock(FakeClock):
+        def __call__(self):
+            if live.state().pending is not None:  # shown: held until the person has answered
+                assert answered.wait(WAIT)
+            return super().__call__()
+
+    clock = HeldClock(datetime(2026, 12, 18, 9, 0, 0))
+    provider, spawn = Model(calls(MESSAGE), answer("Sent.")), Threads()
+    live = opened(provider, spawn=spawn, controller=TurnController(max_seconds=60, clock=clock))
+    live.ask(live.state().id, "Write to Marta")  # after `live` is set: the Run reads the clock
+    asked = pending(live)
+    clock.advance(300)
+    live.decide(live.state().id, asked.number, approve=True)
+    answered.set()
+    spawn.wait()
+    (exchange,) = live.state().exchanges
+    assert exchange.run.stop_reason is StopReason.COMPLETED
+
+
 def test_a_yes_and_a_restart_while_the_run_wakes_never_send(stores, monkeypatch):
     woke, release = threading.Event(), threading.Event()
 

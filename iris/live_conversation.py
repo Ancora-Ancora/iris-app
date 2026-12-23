@@ -459,6 +459,8 @@ class LiveConversation:
             _log.warning("the effect of a call is not known, call denied: %s", type(error).__name__)
             self._add_step(conversation, denial)
             return False
+        # Read before the call is shown: the answer can come as soon as it is.
+        waiting_since = conversation.controller.clock()
         with self._lock:
             if conversation.provider.abandoned:
                 return False  # nothing reaches the state of an abandoned Conversation
@@ -476,7 +478,6 @@ class LiveConversation:
             )
             conversation.pending = pending
             self._replace_last(conversation, working=True, asked=(*exchange.asked, asked))
-        waiting_since = conversation.controller.clock()
         pending.decided.wait()
         conversation.controller.waited += conversation.controller.clock() - waiting_since
         with self._lock:
