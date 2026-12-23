@@ -267,7 +267,8 @@ mkdir -p documenti                               # put the files here, in subfol
   `IRIS_BUDGET_MAX_COST`. A file that did not change is not sent again.
 - A file may begin with a header that holds its date: `---`, `date: 2025-03-10`, `---`, one
   `name: value` a line. A date that cannot be read is an error of that file; text between two rules with neither
-  a date nor a title is text of the document. Without one the date is unknown: that of the file on disk is never used.
+  a date nor a title is text of the document. A date that is indented or in a list is an error too, unless it
+  is under another name (`meta:`): then it is not the document's. Without one the date is unknown: that of the file on disk is never used.
 - The whole-folder command also drops the documents that are no longer there. A file with an error is not indexed;
   one whose embeddings failed stays as it was. A file outside the folder is refused.
 - With another `IRIS_EMBEDDING_MODEL`, or a damaged index, the whole-folder command makes a new index, which takes
