@@ -461,11 +461,11 @@ def test_after_a_fault_of_the_model_the_next_request_is_answered(error, told):
     assert again["exchanges"][1]["answer"] == "Fatto"
 
 
-def test_column_is_in_the_state():
+def test_records_are_in_the_state():
     note = ("save_note", {"content": "Risotto", "tags": []})
     live = open_live(ScriptedProvider([calls(note), answer("Fatto")]))
     response = browser(live).post(REQUESTS, json=request_body(live))
-    assert response.json()["column"]["notes"][0]["title"] == "Risotto"
+    assert response.json()["records"]["notes"][0]["title"] == "Risotto"
 
 
 # decisions: approving or denying a Pending call

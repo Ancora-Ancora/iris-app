@@ -55,7 +55,7 @@ def test_a_search_a_note_and_an_answer(client):
     assert [step["status"] for step in exchange["steps"]] == ["done", "done"]
     assert [step["text"] for step in exchange["steps"]][1] == "Ha salvato una nota"
     assert "nota" in exchange["answer"]
-    assert [note["title"] for note in client.get("/api/conversation").json()["column"]["notes"]]
+    assert [note["title"] for note in client.get("/api/conversation").json()["records"]["notes"]]
 
 
 def test_a_reminder_refused_and_then_set(client):
@@ -70,7 +70,7 @@ def test_a_message_denied_and_said_not_sent(client):
     assert [step["status"] for step in exchange["steps"]] == ["denied"]
     assert exchange["messages"][0]["title"] == "Messaggio non inviato"
     assert exchange["answer"] == "Non ho inviato il messaggio a Marta: hai scelto di non inviarlo."
-    assert len(client.get("/api/conversation").json()["column"]["missed"]) == 1
+    assert len(client.get("/api/conversation").json()["outbox"]["missed"]) == 1
 
 
 def test_a_message_approved_and_said_sent():
@@ -123,7 +123,7 @@ def test_the_seventh_request_denied_keeps_the_note():
     exchange = send(client, RECIPE_AND_MESSAGE)
     assert [s["status"] for s in exchange["steps"]] == ["done", "denied"]
     assert exchange["answer"] == "Non ho inviato il messaggio a Marta: hai scelto di non inviarlo."
-    assert [n["title"] for n in client.get("/api/conversation").json()["column"]["notes"]]
+    assert [n["title"] for n in client.get("/api/conversation").json()["records"]["notes"]]
 
 
 def test_searches_until_the_limit(client):

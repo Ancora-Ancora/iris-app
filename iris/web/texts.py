@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 NOTICE_COMPACTED = "I messaggi più vecchi sono stati riassunti. IRIS può ancora rileggerli."
-NOTICE_RESTARTED = "Ho ricominciato con l'essenziale: alcuni dettagli ora sono solo in archivio."
+NOTICE_RESTARTED = "Ho ricominciato con l'essenziale: il resto posso ancora rileggerlo."
 
 STOPPED = "Fermata prima di finire"
 STOPPED_INCOMPLETE = "Risposta incompleta"
@@ -29,7 +29,6 @@ MESSAGE_SENT = "Messaggio inviato"
 MESSAGE_NOT_SENT = "Messaggio non inviato"
 NOT_SENT_BY_CHOICE = "Hai scelto di non inviarlo."
 SEND_FAILED = "L'invio non è riuscito."
-WAITING_FOR_YOU = "Aspetta te"
 
 NO_RESULTS = "Nessun risultato"
 NO_MEMORIES = "Nessun ricordo"
@@ -85,7 +84,7 @@ def step_text(tool: str, status: str, *, query: str | None = None, name: str | N
         "save_note": ("Ha salvato una nota", "Nota non salvata"),
         "set_reminder": ("Ha creato un promemoria", "Promemoria non creato"),
         "recall": ("Ha cercato tra i ricordi", "Ricerca tra i ricordi non riuscita"),
-        "read_archive": ("Ha riletto l'archivio", "Rilettura dell'archivio non riuscita"),
+        "read_archive": ("Ha riletto una parte messa da parte", "Rilettura non riuscita"),
     }
     if tool in fixed and status != "denied":
         return fixed[tool][0 if done else 1]
@@ -100,12 +99,6 @@ def step_text(tool: str, status: str, *, query: str | None = None, name: str | N
 
 def message_to(name: str | None) -> str:
     return f"Messaggio a {name}" if name else "Messaggio"
-
-
-def done_summary(count: int) -> str:
-    if count == 0:
-        return "Ancora niente di fatto"
-    return "1 cosa fatta" if count == 1 else f"{count} cose fatte"
 
 
 def send_button(first_name: str | None) -> str:
