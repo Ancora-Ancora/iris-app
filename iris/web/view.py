@@ -258,13 +258,15 @@ def _column(state: ConversationState) -> dict:
     lists = {"send_message": "messages", "set_reminder": "reminders", "save_note": "notes"}
     for position, exchange in enumerate(state.exchanges):
         steps = read_steps(exchange)
+        put_to_the_person = {(asked.turn, asked.position) for asked in exchange.asked}
         for index, step in enumerate(steps):
             if step.status == "done":
                 if step.tool in lists:
                     column[lists[step.tool]].append(_entry(step, position))
                 continue
             later_done = any(s.tool == step.tool and s.status == "done" for s in steps[index + 1 :])
-            if step.status == "denied" or not later_done:
+            # Each message put to the person was a decision of its own: a later one does not put it right.
+            if step.status == "denied" or step.key in put_to_the_person or not later_done:
                 column["missed"].append(_entry(step, position))
     done = len(column["messages"]) + len(column["reminders"]) + len(column["notes"])
     column["summary"] = texts.done_summary(done)

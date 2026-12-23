@@ -634,6 +634,26 @@ def test_a_message_sent_is_listed():
     assert column["messages"] == [{"title": "Marta", "text": "Ciao", "exchange": 0}]
 
 
+def test_a_message_approved_and_failed_is_missed_though_a_later_one_is_sent():
+    marta = call("send_message", {"to": "marta", "text": "Arrivo alle 8"}, "c1")
+    luca = call("send_message", {"to": "luca", "text": "Ciao"}, "c2")
+    asked = [
+        not_sent(1, 0, "Marta Rossi", "telegram", "@marta_rossi", "Arrivo alle 8", number=1, answer=Answer.YES),
+        not_sent(1, 1, "Luca Bianchi", "email", "luca@example.com", "Ciao", number=2, answer=Answer.YES),
+    ]
+    column = column_of(ended(bad(marta), ok(luca), asked=asked))
+    assert [m["title"] for m in column["messages"]] == ["Luca Bianchi"]
+    assert [(m["title"], m["text"]) for m in column["missed"]] == [("Messaggio a Marta Rossi", "boom")]
+
+
+def test_a_message_never_put_to_the_person_and_then_sent_is_not_missed():
+    unknown = call("send_message", {"to": "Mrta", "text": "Arrivo alle 8"}, "c1")
+    marta = call("send_message", {"to": "Marta", "text": "Arrivo alle 8"}, "c2")
+    asked = [not_sent(1, 1, "Marta Rossi", "telegram", "@marta_rossi", "Arrivo alle 8", answer=Answer.YES)]
+    column = column_of(ended(bad(unknown), ok(marta), asked=asked))
+    assert column["missed"] == [] and len(column["messages"]) == 1
+
+
 def test_three_exchanges_keep_their_position():
     notes = [ended(ok(call("save_note"), json.dumps({"content": f"n{i}"}))) for i in range(3)]
     empty = Exchange("r")
