@@ -31,7 +31,7 @@ let conversation = null; // its id
 let drawn = []; // the text of each of its exchanges
 let working = false; // a Run is in progress
 let pending = null; // the message waiting for the person, as the state gives it
-let told = null; // the number of the last one told to a screen reader
+let told = null; // the last one told to a screen reader: its Conversation and number
 let online = false; // the last answer of the server came
 let sending = false; // an action is waiting for its answer
 let sent = 0; // the number of the last request to the server
@@ -274,8 +274,9 @@ function show(state, text) {
 /** Tell that IRIS waits for the person: in the title, and once for each message to a screen reader. */
 function drawPending(waiting) {
   document.title = pending ? document.body.dataset.waitingTitle : pageTitle;
-  if (pending && pending.number !== told) {
-    told = pending.number;
+  const question = pending && `${conversation} ${pending.number}`; // each server numbers from 1 again
+  if (question && question !== told) {
+    told = question;
     announce(`${waiting.text}: ${document.body.dataset.waitingNews}`);
   }
   drawLeaving();

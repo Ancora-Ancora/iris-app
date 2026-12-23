@@ -234,3 +234,11 @@ def test_an_answer_to_a_conversation_already_ended_is_told():
     script = (STATIC / "app.js").read_text(encoding="utf-8")
     decide = re.search(r"async function decide\(.*?\n}", script, re.DOTALL).group(0)
     assert 'drawRefusal("decide-closed")' in decide
+
+
+def test_a_message_waiting_is_told_by_conversation_and_number():
+    """The numbers start again from 1 with each server: alone they do not tell a new question from an old one."""
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    body = re.search(r"function drawPending\(waiting\) \{(.*?)\n\}", script, re.DOTALL).group(1)
+    assert "`${conversation} ${pending.number}`" in body
+    assert "told = pending.number" not in body
