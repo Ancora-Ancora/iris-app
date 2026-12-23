@@ -17,7 +17,7 @@ python3 -m venv .venv                  # where ensurepip is missing or python3 i
 .venv/bin/python -m iris.tools_hello "Scrivi a Marta che arrivo alle 8"   # one Turn with tools and approval (same credentials); --verbose, --model, --identity, --nega; asks on the terminal before a critical call
 .venv/bin/python -m iris.agent_hello "Cerca notizie su Python e salvale in una nota"   # one Run of the agent loop (same credentials); progress, stop reason and effects on stderr; --verbose, --model, --identity, --nega, --max-turns, --max-seconds, --max-tokens, --trace; exit 1 only when the Run stops as error
 .venv/bin/python -m iris.chat            # a Conversation at the terminal, one Run per line (same credentials); answers on stdout, the rest on stderr; !text protects a message, /context, /exit; --verbose, --model, --identity, --nega, --max-turns, --max-seconds, --max-tokens, --budget; Ctrl-C ends it with exit 0, but only denies at the approval question
-.venv/bin/python -m iris.web             # the same Conversation in a local page, http://localhost:8700 (same credentials); only the address on stdout; critical calls denied; --port, --verbose, --model, --identity, --max-turns, --max-seconds, --max-tokens, --budget; Ctrl-C ends it with the effects and exit 0
+.venv/bin/python -m iris.web             # the same Conversation in a local page, http://localhost:8700 (same credentials); only the address on stdout; critical calls asked in the page; --port, --verbose, --model, --identity, --max-turns, --max-seconds, --max-tokens, --budget; Ctrl-C ends it with the effects and exit 0
 .venv/bin/python -m iris.demo_pagina    # the page with a simulated model, no key, no network, http://localhost:8700; --port; Ctrl-C ends it with exit 0
 .venv/bin/python -m iris.demo_recupero  # correction loop demo, no key, no network; also: esempi, esaurito
 .venv/bin/python -m iris.demo_strumenti  # tools turn demo, no key, no network; also: approva, lettura, errore, segnaposto, chiedi
@@ -77,9 +77,11 @@ an empty value counts as unset. See `README.md`.
   (`iris/run_output.py`),
   `ContextArchive.size`, `estimate` (`iris/harness/tokens.py`) and `as_provider_dict`
   (`iris/schemas/context.py`); the scripted model and clock for tests and demos
-  (`iris/harness/scripted.py`); `LiveConversation` (`iris/live_conversation.py`), `find_recipient`
-  (`iris/tools/send_message.py`) and `page` (`iris/web/view.py`), the seams on which the approval
-  from the page will build.
+  (`iris/harness/scripted.py`); `LiveConversation` with `.decide`, the refusals `Busy`, `Closed`
+  and `NotOpen`, `ConversationState.pending`, `Exchange.asked` and `.current`, `Asked` and `Answer`
+  (`iris/live_conversation.py`), on which any channel that approves a Pending call builds;
+  `find_recipient` and `effect` (`iris/tools/send_message.py`); `page` and its `pending` key
+  (`iris/web/view.py`).
 - Text rules, kept in one place each: invisible characters are refused and a text with no visible
   character is blank (`iris/schemas/text.py`); a duplicate key in tool arguments is an error, and an
   error text has at most 10 problems of 200 characters, never repeating the received value
@@ -87,10 +89,13 @@ an empty value counts as unset. See `README.md`.
   `iris/harness/tool_turn.py`).
 - Only the `ContextManager` builds the Context of a Run: the loop and the commands never assemble
   the messages of a request themselves.
-- Only `handle_calls` (`iris/harness/tool_turn.py`) calls `registry.execute`; `run_turn` and
-  `AgentLoop` reach tools only through it. The order of its checks keeps a critical call from
-  running without approval. A critical tool must have a `preview` (what it would really do),
-  which is what the person sees; the registry refuses to register one without.
+- Only `handle_calls` (`iris/harness/tool_turn.py`) calls `execute` on the registry it is given;
+  `run_turn` and `AgentLoop` reach tools only through it. The order of its checks keeps a critical
+  call from running without approval. The registry it is given may be a wrapper that passes the call
+  on, as `_Watched` (`iris/live_conversation.py`) does to record each outcome at once. A critical
+  tool must have a `preview` (what it would really do); the registry refuses to register one
+  without. At the terminal the person sees the preview; the page shows the same effect in its own
+  words, from `effect` (`iris/tools/send_message.py`).
 - Callers (`iris/llm_hello.py`, `iris/structured_hello.py`, `iris/tools_hello.py`,
   `iris/agent_hello.py`, `iris/chat.py`, `iris/web/__main__.py`, `iris/demo_ciclo.py`) never name a vendor; vendor code and translation stay in
   `iris/providers/`.

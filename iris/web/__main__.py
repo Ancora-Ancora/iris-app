@@ -31,7 +31,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="iris.web",
         description="Talk with IRIS in a page of this computer (actions are simulated, nothing is kept).",
-        epilog="Messages are never sent: the page cannot ask for an approval yet. Ctrl-C ends.",
+        epilog="A message is sent, simulated, only after a yes in the page. Ctrl-C ends.",
     )
     parser.add_argument("--port", help="port of the page, from 1024 to 65535 (default 8700)")
     parser.add_argument("--model", help="model name (overrides IRIS_MODEL)")

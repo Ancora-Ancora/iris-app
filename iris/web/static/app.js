@@ -3,6 +3,7 @@
 
 const PAUSE = 1000; // ms between the end of an update and the next one
 const PATIENCE = 5000; // ms after which the server is taken as not answering
+const NOTICING = 1000; // ms before a message just shown or uncovered can be answered: longer than the slowest double click
 const SILENT = "silent"; // the refusal of a server that does not answer
 
 const byId = (id) => document.getElementById(id);
@@ -20,13 +21,19 @@ const confirmButton = byId("confirm");
 const cancelButton = byId("cancel");
 const needServer = document.querySelectorAll("#send, .examples button");
 const refusals = document.querySelectorAll("[data-refusal]");
+const hold = byId("hold");
+const leavingLine = dialog.querySelector(".leaving");
 const placeholder = draft.placeholder;
-const things = new WeakMap(); // the entry each item of the column was drawn from, as text
+const pageTitle = document.title;
+const things = new WeakMap(); // the entry each item of the column or box was drawn from, as text
 
 let shown = null; // the last state drawn, as the text it came in
 let conversation = null; // its id
 let drawn = []; // the text of each of its exchanges
 let working = false; // a Run is in progress
+let pending = null; // the message waiting for the person, as the state gives it
+let told = null; // the last one held and told to a screen reader: its Conversation and number
+let noticing = null; // the timer of NOTICING: while it runs, no message can be answered
 let online = false; // the last answer of the server came
 let sending = false; // an action is waiting for its answer
 let sent = 0; // the number of the last request to the server
@@ -54,8 +61,15 @@ function keepingFocus(change) {
     bar.focus(); // it takes the focus on a narrow screen only
     if (document.activeElement !== bar) desk.focus({ preventScroll: true });
   } else {
-    thread.focus({ preventScroll: true });
+    (sameMessage(focused) ?? thread).focus({ preventScroll: true });
   }
+}
+
+/** The box now drawn for the message that `element` was in, or for one of its buttons: its outcome. */
+function sameMessage(element) {
+  const number = element.closest?.(".message")?.dataset.number;
+  const box = number && thread.querySelector(`.message[data-number="${number}"]`);
+  return box && holds(box) ? box : null;
 }
 
 // Drawing
@@ -79,12 +93,47 @@ function drawStep({ status, text, detail }) {
   return step;
 }
 
-function drawUnsent({ name, channel, address, text }) {
-  const box = copy("unsent");
+/** A message put to the person: asked with its two answers when it is the one waiting, else its outcome. */
+function drawMessage({ number, outcome, title, why, name, channel, address, text, details }, asks) {
+  const box = copy("message");
+  box.dataset.number = number;
+  const waiting = outcome === "waiting";
+  box.classList.toggle("waiting", waiting);
+  box.querySelector(".question").hidden = !waiting;
+  put(box, "title", waiting ? null : title);
+  put(box, "reason", why);
   put(box, "name", name);
   put(box, "place", `${channel}, ${address}`);
   box.querySelector("blockquote").textContent = text;
+  put(box, "cause", details);
+  box.querySelector(".failure").hidden = details === null;
+  const decide = box.querySelector(".decide");
+  decide.hidden = !asks;
+  if (asks) {
+    box.classList.add("asks");
+    box.querySelector(".yes").textContent = pending.button;
+    for (const button of decide.children) {
+      button.dataset.number = number;
+      button.disabled = !canDecide(); // drawControls, after each draw, has the last word
+    }
+  }
   return box;
+}
+
+/** Bring the messages of one exchange up to date; a box that stays is not touched, nor what is unfolded. */
+function drawMessages(list, messages) {
+  const entries = messages.map((message) => [message, message.number === pending?.number]);
+  const texts = entries.map((entry) => JSON.stringify(entry));
+  [...list.children].forEach((box, i) => {
+    if (things.get(box) !== texts[i]) box.remove();
+  });
+  entries.forEach(([message, asks], i) => {
+    const there = list.children[i];
+    if (there && things.get(there) === texts[i]) return;
+    const box = drawMessage(message, asks);
+    things.set(box, texts[i]);
+    list.insertBefore(box, there ?? null);
+  });
 }
 
 /** Bring one exchange up to date in place, so that what the person unfolded stays so. */
@@ -93,7 +142,7 @@ function fill(element, exchange) {
   put(element, "notice", exchange.notice);
   put(element, "request", exchange.request);
   find("kept").hidden = !exchange.kept;
-  find("unsent").replaceChildren(...exchange.unsent.map(drawUnsent));
+  drawMessages(find("asked"), exchange.messages);
   put(element, "stopped", exchange.stopped);
   put(element, "answer", exchange.answer);
   put(element, "details", exchange.details);
@@ -108,7 +157,7 @@ function fill(element, exchange) {
     folded.append(steps);
   } else {
     folded.hidden = true;
-    folded.after(steps);
+    find("asked").before(steps); // what the Turn did so far, above the message it waits on
   }
   find("working").hidden = exchange.ended;
 }
@@ -135,17 +184,21 @@ function drawPile(name, entries) {
   pile.hidden = entries.length === 0;
 }
 
-function drawColumn({ summary, ...piles }) {
+function drawColumn({ summary, waiting, ...piles }) {
+  drawPile("waiting", waiting ? [waiting] : []);
   for (const name of ["messages", "reminders", "notes", "missed"]) drawPile(name, piles[name]);
   byId("nothing").hidden = desk.querySelector(".thing") !== null;
-  byId("summary").textContent = summary;
+  byId("summary").textContent = waiting ? `${waiting.title} · ${summary}` : summary;
+  bar.classList.toggle("waiting", waiting !== null);
   bar.hidden = false;
 }
 
-/** Open or close the column where it is a sheet; on a wide screen nothing changes. */
+/** Open or close the column where it is a sheet; on a wide screen it looks the same. Closing it holds the answers. */
 function setSheet(open) {
+  const closing = !open && bar.getAttribute("aria-expanded") === "true";
   document.querySelector("main").classList.toggle("sheet", open);
   bar.setAttribute("aria-expanded", open);
+  if (closing) holdAnswers();
 }
 
 /** Mark the request an item of the column came from, and bring the person there. */
@@ -155,6 +208,7 @@ function goTo(position) {
   const exchange = exchanges.children[position].querySelector(".exchange");
   exchange.classList.add("lit");
   exchange.scrollIntoView({ block: "start" });
+  exchange.querySelector(".asks")?.scrollIntoView({ block: "nearest" }); // the message waiting first
   look(); // at once: the thread has just changed height, and may go back to its end
   exchange.querySelector(".request").focus({ preventScroll: true });
 }
@@ -180,7 +234,10 @@ function scrollToEnd() {
 /** Draw a state, that came as `text`, touching only the exchanges that changed. */
 function draw(state, text) {
   if (text === shown) return;
-  const now = state.exchanges.map((exchange) => JSON.stringify(exchange)); // before any change
+  pending = state.pending;
+  // An exchange is drawn again also when the message it asks stops or starts waiting for the person.
+  const asks = (exchange) => exchange.messages.some((message) => message.number === pending?.number);
+  const now = state.exchanges.map((exchange) => JSON.stringify([exchange, asks(exchange)])); // before any change
   const first = shown === null;
   if (state.id !== conversation) {
     conversation = state.id;
@@ -200,6 +257,7 @@ function draw(state, text) {
   drawColumn(state.column);
   byId("empty").hidden = state.exchanges.length > 0;
   working = state.working;
+  drawPending(state.column.waiting);
   shown = text;
   if (atEnd) scrollToEnd();
 }
@@ -217,14 +275,56 @@ function show(state, text) {
   }
 }
 
+/** Tell that IRIS waits for the person: in the title, and once for each message to a screen reader.
+ *
+ * A message just shown is also held: it cannot be answered at once.
+ */
+function drawPending(waiting) {
+  document.title = pending ? document.body.dataset.waitingTitle : pageTitle;
+  const key = pending && `${conversation} ${pending.number}`; // each server numbers from 1 again
+  if (key && key !== told) {
+    told = key;
+    holdAnswers();
+    announce(`${waiting.text}: ${document.body.dataset.waitingNews}`);
+  }
+  drawLeaving();
+}
+
+/** Hold the answers for a while: a message that appears, or that the sheet or the confirmation stops covering, can be
+ * under the pointer of a double click made on something else.
+ */
+function holdAnswers() {
+  clearTimeout(noticing);
+  noticing = setTimeout(() => {
+    noticing = null;
+    drawControls();
+  }, NOTICING);
+  drawControls();
+}
+
+/** The confirmation of a new Conversation says that the message waiting in the one it ends will not be sent. */
+function drawLeaving() {
+  leavingLine.hidden = !pending || conversation !== leaving;
+  leavingLine.querySelector(".name").textContent = pending?.name ?? "";
+}
+
+const canDecide = () => online && !sending && noticing === null;
+
 function drawControls() {
   const ready = online && !working && !sending;
   keepingFocus(() => {
     for (const button of needServer) button.disabled = !ready;
     restartButton.disabled = !online;
     confirmButton.disabled = !online || sending;
+    for (const button of thread.querySelectorAll(".decide button")) button.disabled = !canDecide();
   });
-  draft.placeholder = working ? draft.dataset.working : placeholder;
+  draft.placeholder = pending ? draft.dataset.pending : working ? draft.dataset.working : placeholder;
+  drawHold();
+}
+
+/** While a message waits, say why a text written in the box is not sent. */
+function drawHold() {
+  hold.hidden = !pending || draft.value === "";
 }
 
 function drawOnline(answers) {
@@ -296,7 +396,9 @@ async function act(path, body) {
   } finally {
     sending = false;
     drawControls();
-    if (document.activeElement === thread && holds(focused)) focused.focus({ preventScroll: true });
+    // Given back from the thread, or from the message box the button is in, when the button stays.
+    const now = document.activeElement;
+    if ((now === thread || now.contains(focused)) && holds(focused)) focused.focus({ preventScroll: true });
   }
 }
 
@@ -314,6 +416,18 @@ async function send(text, { fromBox }) {
     drawRefusal(code);
     updateNow();
   }
+}
+
+/** Answer the message `number`; when the answer is refused, the outcome of the state tells what came of it.
+ *
+ * The state of another Conversation does not hold the message: then a notice tells it.
+ */
+async function decide(number, approve) {
+  if (!canDecide()) return;
+  const code = await act("/api/decisions", { conversation, number, approve });
+  if (code === null) return;
+  if (code === "closed") drawRefusal("decide-closed");
+  updateNow();
 }
 
 /** End the Conversation `id` and start a new one; the text being written stays. */
@@ -358,12 +472,23 @@ draft.addEventListener("keydown", (event) => {
   send(draft.value, { fromBox: true });
 });
 
-draft.addEventListener("input", () => drawRefusal(null));
+draft.addEventListener("input", () => {
+  drawRefusal(null);
+  drawHold();
+});
+
+thread.addEventListener("click", (event) => {
+  const button = event.target.closest(".decide button");
+  if (button) decide(Number(button.dataset.number), button.dataset.approve === "true");
+});
 
 document.querySelector(".examples").addEventListener("click", (event) => {
   const example = event.target.closest("button");
   if (example) send(example.textContent, { fromBox: false });
 });
+
+// The width of style.css: a wider page shows no sheet, which would stay open unseen.
+matchMedia("(max-width:760px)").addEventListener("change", () => setSheet(false));
 
 bar.addEventListener("click", () => setSheet(bar.getAttribute("aria-expanded") === "false"));
 
@@ -380,10 +505,12 @@ document.addEventListener("keydown", (event) => {
 
 restartButton.addEventListener("click", () => {
   leaving = conversation; // if another page starts a new one meanwhile, that one is not lost
+  drawLeaving();
   dialog.showModal();
 });
 // The browser gives the focus back to the button that opened the dialog, unless it is disabled.
 dialog.addEventListener("close", () => {
+  holdAnswers();
   const focused = document.activeElement;
   if (focused === document.body || !holds(focused)) thread.focus({ preventScroll: true });
 });

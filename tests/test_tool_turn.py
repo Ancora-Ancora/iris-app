@@ -268,7 +268,11 @@ def test_only_handle_calls_executes_tools():
             for node in ast.walk(func):
                 if isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "execute":
                     users.add((path.relative_to(root).as_posix(), func.name))
-    assert users == {("harness/tool_turn.py", "handle_calls")}
+    # `_Watched.execute` only delegates, so that each outcome is shown as soon as it is known.
+    assert users == {
+        ("harness/tool_turn.py", "handle_calls"),
+        ("live_conversation.py", "execute"),
+    }
 
 
 def test_handle_calls_one_outcome_per_call_in_order(caplog):

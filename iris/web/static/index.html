@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="/static/style.css">
 <script type="module" src="/static/app.js"></script>
 </head>
-<body>
+<body data-waiting-title="Aspetta te · IRIS" data-waiting-news="aspetta la tua decisione">
 <main>
   <section class="talk">
     <header><h1>IRIS</h1><button class="quiet" id="new" type="button" disabled>Nuova conversazione</button></header>
@@ -31,6 +31,7 @@
     <p class="alert" data-refusal="silent" hidden>Non so se la richiesta è arrivata: prima di inviarla di nuovo, controlla se compare qui sopra.</p>
     <p class="alert" data-refusal="other" hidden>Richiesta non inviata: IRIS non può accettare questo testo.</p>
     <p class="alert" data-refusal="restart-closed" hidden>La conversazione che vedevi era già finita. Qui sopra c'è quella aperta ora.</p>
+    <p class="alert" data-refusal="decide-closed" hidden>Con la tua risposta non è stato inviato niente: la conversazione che vedevi era già finita. Qui sopra c'è quella aperta ora.</p>
     <p class="alert" data-refusal="restart-silent" hidden>Non so se la nuova conversazione è iniziata: guarda se ci sono ancora i messaggi di prima.</p>
 
     <button class="bar" id="bar" type="button" aria-expanded="false" aria-controls="desk" hidden>
@@ -39,7 +40,8 @@
 
     <form class="composer" id="composer">
       <label class="sr" for="draft">Richiesta</label>
-      <textarea id="draft" rows="1" placeholder="Scrivi a IRIS" data-working="IRIS sta lavorando"></textarea>
+      <textarea id="draft" rows="1" placeholder="Scrivi a IRIS" data-working="IRIS sta lavorando" data-pending="Prima decidi sul messaggio in attesa"></textarea>
+      <p class="hold" id="hold" hidden>Prima decidi sul messaggio in attesa</p>
       <div class="row">
         <label class="keep"><input type="checkbox" id="keep"> Tieni a mente</label>
         <button class="send" id="send" disabled>Chiedi</button>
@@ -49,6 +51,7 @@
 
   <aside class="desk" id="desk" tabindex="-1" aria-labelledby="desk-title">
     <header><h2 id="desk-title">Questa conversazione</h2><span>Simulato, non conservato</span></header>
+    <section class="pile waiting" id="waiting" hidden><ul></ul></section>
     <section class="pile" id="messages" hidden><h3>Messaggi inviati</h3><ul></ul></section>
     <section class="pile" id="reminders" hidden><h3>Promemoria</h3><ul></ul></section>
     <section class="pile" id="notes" hidden><h3>Note</h3><ul></ul></section>
@@ -58,7 +61,10 @@
 </main>
 
 <dialog id="restart" aria-labelledby="question">
-  <p id="question"><strong>Ricominciare da zero?</strong> Messaggi, note e promemoria di questa conversazione andranno persi.</p>
+  <div id="question">
+    <p><strong>Ricominciare da zero?</strong> Messaggi, note e promemoria di questa conversazione andranno persi.</p>
+    <p class="leaving" hidden>Il messaggio a <span class="name"></span> in attesa non verrà inviato.</p>
+  </div>
   <div class="decide">
     <button class="yes" id="confirm" type="button">Ricomincia</button>
     <button id="cancel" type="button" autofocus>Annulla</button>
@@ -74,12 +80,12 @@
     <article class="exchange">
       <p class="request" tabindex="-1"></p>
       <p class="kept">Tenuto a mente per tutta la conversazione</p>
-      <div class="unsent"></div>
+      <ul class="steps"></ul>
+      <div class="asked"></div>
       <p class="stopped"></p>
       <p class="answer"></p>
       <details class="why"><summary>Dettagli</summary><p class="details"></p></details>
       <details class="folded"><summary class="steps-title"></summary></details>
-      <ul class="steps"></ul>
       <p class="working">IRIS ci sta lavorando</p>
     </article>
   </div>
@@ -98,12 +104,18 @@
   <li><button class="thing" type="button"><b class="title"></b><span class="more"></span></button></li>
 </template>
 
-<template id="unsent">
-  <section class="message">
-    <h2>Messaggio non inviato</h2>
-    <p>Da questa pagina non è ancora possibile approvare gli invii.</p>
+<template id="message">
+  <section class="message" tabindex="-1">
+    <h2 class="question">Invio questo messaggio?</h2>
+    <h2 class="title"></h2>
+    <p class="reason"></p>
     <dl class="to"><dt>A</dt><dd class="name"></dd><dt>Su</dt><dd class="place"></dd></dl>
     <blockquote></blockquote>
+    <details class="failure"><summary>Dettagli</summary><p class="cause"></p></details>
+    <div class="decide">
+      <button class="yes" type="button" data-approve="true"></button>
+      <button type="button" data-approve="false">Non inviare</button>
+    </div>
   </section>
 </template>
 </body>

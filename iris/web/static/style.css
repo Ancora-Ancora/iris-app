@@ -2,7 +2,7 @@
    A denial is grey: it is no error. */
 @font-face { font-family:"Schibsted Grotesk"; src:url("/static/fonts/SchibstedGrotesk.ttf") format("truetype"); font-weight:400 900; font-display:swap; }
 :root { --ground:#e9ede8; --sheet:#fff; --ink:#1c2421; --soft:#56625c; --line:#cbd3cc;
-  --iris:#4a3aa3; --iris-pale:#e6e3f5; --stem:#2c6e4a; --bad:#a4372b; }
+  --iris:#4a3aa3; --iris-pale:#e6e3f5; --stem:#2c6e4a; --bad:#a4372b; --wait:#f2bf33; --wait-pale:#fdf1cc; }
 * { box-sizing:border-box; }
 [hidden] { display:none !important; }
 body { margin:0; background:var(--ground); color:var(--ink); font:400 16px/1.5 "Schibsted Grotesk",system-ui,sans-serif; overflow-wrap:anywhere; }
@@ -96,7 +96,7 @@ dialog::backdrop { background:rgb(28 36 33 / .45); }
 .decide button:hover { background:var(--ground); }
 .decide .yes { background:var(--iris); border-color:var(--iris); color:#fff; }
 .decide .yes:hover { background:#392b86; }
-.decide .yes:disabled { background:var(--line); border-color:var(--line); color:var(--soft); }
+.decide button:disabled, .decide .yes:disabled { background:var(--line); border-color:var(--line); color:var(--soft); }
 
 @media (max-width:760px) {
   /* one column, whose first two rows are the thread or, when it is open, the sheet */
@@ -114,3 +114,14 @@ dialog::backdrop { background:rgb(28 36 33 / .45); }
   .sheet .talk header,.sheet .thread { visibility:hidden; }
   .sheet .composer { display:none; }
 }
+
+/* a message waiting for the person: yellow, in the thread and on top of the column */
+.message.waiting { background:var(--wait-pale); border-color:var(--wait); }
+.message .reason { margin-top:4px; }
+.message .decide { margin-top:16px; }
+.message .cause { font-size:14px; color:var(--soft); white-space:pre-wrap; }
+.waiting .thing { display:flex; flex-wrap:wrap; gap:0 12px; background:var(--wait); }
+.waiting .thing span { color:var(--ink); }
+.hold { padding:4px 4px 0; font-size:14px; color:var(--soft); }
+.bar.waiting { background:var(--wait-pale); box-shadow:inset 0 0 0 2px var(--wait); }
+dialog .leaving { margin-top:12px; font-weight:600; }

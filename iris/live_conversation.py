@@ -6,6 +6,7 @@ Nothing here knows how the state is shown or in which language.
 
 from __future__ import annotations
 
+import itertools
 import json
 import logging
 import re
@@ -14,24 +15,27 @@ import traceback
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from datetime import timedelta
 from enum import StrEnum
 from typing import Any
 
 from iris.config import ConfigError
-from iris.gates.approval import ApprovalGate, deny_all
+from iris.gates.approval import ApprovalGate
 from iris.harness.context_archive import ContextArchive
 from iris.harness.context_manager import ContextManager
 from iris.harness.gateway import LLMProvider
 from iris.harness.loop import AgentLoop
 from iris.harness.problems import one_line
-from iris.harness.tool_turn import Outcome
-from iris.harness.turn_controller import TurnController
+from iris.harness.tool_turn import DENIED, Outcome
+from iris.harness.turn_controller import Stop, TurnController
 from iris.mock_backend.store import Store
 from iris.schemas.context import ContextMeasures, ContextPolicy
-from iris.schemas.llm import LLMResponse
+from iris.schemas.llm import LLMResponse, ToolCall
 from iris.schemas.run import AgentRun, Turn
 from iris.schemas.text import is_blank
+from iris.schemas.tools import RiskLevel, ToolResult, ToolSpec
 from iris.tools import build_registry, send_message
+from iris.tools.registry import ToolRegistry
 
 _SURROGATES = re.compile("[\ud800-\udfff]")
 _log = logging.getLogger(__name__)
@@ -43,6 +47,10 @@ class Busy(Exception):
 
 class Closed(Exception):
     """The id is not the one of the open Conversation, or no Conversation is open any more."""
+
+
+class NotOpen(Exception):
+    """The number is not the one of the Pending call of the open Conversation."""
 
 
 class _Abandoned(BaseException):
@@ -65,16 +73,24 @@ class Failure:
     detail: str
 
 
-@dataclass(frozen=True)
-class Unsent:
-    """A message that was denied, as the Outbox would have kept it."""
+class Answer(StrEnum):
+    WAITING = "waiting"
+    YES = "yes"
+    NO = "no"
 
-    turn: int
+
+@dataclass(frozen=True)
+class Asked:
+    """A critical message put to the person, as the Outbox would keep it, and their answer."""
+
+    number: int  # given by the server, never repeated while it runs
+    turn: int  # the index of its Turn
     position: int  # of the call in its Turn, from 0
     name: str
     channel: str
     address: str
     text: str
+    answer: Answer
 
 
 @dataclass(frozen=True)
@@ -97,7 +113,8 @@ class Exchange:
     failure: Failure | None = None
     compacted: bool = False  # the Context was compacted to pursue this request
     restarted: bool = False
-    unsent: tuple[Unsent, ...] = ()
+    asked: tuple[Asked, ...] = ()
+    current: tuple[Outcome, ...] = ()  # the Turn in progress, in call order
 
     @property
     def ended(self) -> bool:
@@ -110,6 +127,14 @@ class ConversationState:
     working: bool
     limits: Limits
     exchanges: tuple[Exchange, ...]
+
+    @property
+    def pending(self) -> Asked | None:
+        """The message waiting for the person's decision, if any."""
+        if not self.exchanges:
+            return None
+        waiting = (a for a in self.exchanges[-1].asked if a.answer is Answer.WAITING)
+        return next(waiting, None)
 
 
 class _AbandonableProvider(LLMProvider):
@@ -133,6 +158,80 @@ class _AbandonableProvider(LLMProvider):
             raise _Abandoned
 
 
+class _Watched:
+    """The registry of one Conversation, telling what each call came to as soon as it is known."""
+
+    def __init__(
+        self,
+        registry: ToolRegistry,
+        record: Callable[[Outcome], None],
+        abandoned: Callable[[], bool],
+    ) -> None:
+        self._registry = registry
+        self._record = record
+        self._abandoned = abandoned
+
+    def register(self, spec: ToolSpec, fn: Callable[..., str]) -> None:
+        self._registry.register(spec, fn)
+
+    def specs(self) -> list[ToolSpec]:
+        return self._registry.specs()
+
+    def risk(self, name: str) -> RiskLevel | None:
+        return self._registry.risk(name)
+
+    def check(self, call: ToolCall) -> ToolResult | None:
+        refusal = self._registry.check(call)
+        if refusal is not None:
+            self._record(Outcome(call, refusal))
+        return refusal
+
+    def preview(self, call: ToolCall) -> str:
+        return self._registry.preview(call)
+
+    def execute(self, call: ToolCall) -> ToolResult:
+        if self._abandoned():  # a call after a denied one: no effect on an abandoned Conversation
+            raise _Abandoned
+        result = self._registry.execute(call)
+        self._record(Outcome(call, result))
+        return result
+
+
+class _Pending:
+    """The wait of one Pending call: woken by the person's answer, or by a denial."""
+
+    def __init__(self, number: int) -> None:
+        self.number = number
+        self.answer = Answer.WAITING
+        self.decided = threading.Event()
+
+
+class _PausingController(TurnController):
+    """The limits of a Conversation's Runs, with the time spent waiting for the person left out.
+
+    `waited` is that time for the Run in progress; the Run record keeps its wall-clock times.
+    """
+
+    def __init__(self, shared: TurnController) -> None:
+        super().__init__(shared.max_turns, shared.max_seconds, shared.max_tokens, shared.clock)
+        self.waited = timedelta(0)
+
+    def check_budget(self, run: AgentRun) -> Stop | None:
+        return super().check_budget(replace(run, started_at=run.started_at + self.waited))
+
+
+class _PageGate(ApprovalGate):
+    """The gate of a Conversation held for the page: each critical call waits for the person."""
+
+    def __init__(self, registry: ToolRegistry, ask_and_wait: Callable[[ToolCall], bool]) -> None:
+        super().__init__(registry, ask=lambda description: False)  # never asked: see `request`
+        self._ask_and_wait = ask_and_wait
+
+    def request(self, call: ToolCall) -> bool:
+        """True only for a yes given in the page to this call; it never raises `_Abandoned`."""
+        return self._ask_and_wait(call)
+
+
 class _Conversation:
     """Everything that belongs to one Conversation, so that it can be replaced whole."""
 
@@ -141,21 +240,28 @@ class _Conversation:
         provider: LLMProvider,
         identity: str,
         policy: ContextPolicy,
-        controller: TurnController,
+        shared: TurnController,
         on_turn: Callable[[_Conversation, Turn], None],
+        on_step: Callable[[_Conversation, Outcome], None],
+        ask_and_wait: Callable[[_Conversation, ToolCall], bool],
     ) -> None:
+        controller = self.controller = _PausingController(shared)
         self.store = Store()
         self.at_start = self.store.snapshot()
         self.provider = _AbandonableProvider(provider)
         archive = ContextArchive(policy.max_tool_result_tokens)
-        registry = build_registry(self.store, archive)
+        registry = _Watched(
+            build_registry(self.store, archive),
+            lambda outcome: on_step(self, outcome),
+            lambda: self.provider.abandoned,
+        )
         self.context = ContextManager(
             identity, policy, archive, complete=self.provider.complete, risk=registry.risk
         )
         self.loop = AgentLoop(
             self.provider,
             registry,
-            ApprovalGate(registry, deny_all),
+            _PageGate(registry, lambda call: ask_and_wait(self, call)),
             self.context,
             controller=controller,
             on_turn=lambda turn: on_turn(self, turn),
@@ -164,6 +270,15 @@ class _Conversation:
         self.kept = self.context.measures
         limits = Limits(controller.max_turns, controller.max_seconds, controller.max_tokens)
         self.state = ConversationState(str(uuid.uuid4()), False, limits, ())
+        self.pending: _Pending | None = None  # the open one, while its Run waits for it
+
+    def abandon(self) -> None:
+        """Called with the lock held: nothing more of this Conversation reaches its state."""
+        self.provider.abandoned = True
+        if self.pending is not None:
+            # Overwrites a yes already given, on purpose: the waking path refuses it anyway, for `abandoned`.
+            self.pending.answer = Answer.NO
+            self.pending.decided.set()
 
 
 def _start_thread(job: Callable[[], None]) -> None:
@@ -179,26 +294,14 @@ def _log_fault(what: str, error: BaseException) -> None:
     _log.error("%s: %s%s", what, type(error).__name__, frames)
 
 
-def _unsent(store: Store, turn: Turn) -> tuple[Unsent, ...]:
-    """The messages denied in the Turn, whose arguments the registry has already checked."""
-    found = []
-    for position, (call, result) in enumerate(zip(turn.proposed_calls, turn.results)):
-        if call.name != send_message.SPEC.name or Outcome(call, result).status != "denied":
-            continue
-        arguments = json.loads(call.arguments)
-        contact = send_message.find_recipient(store, arguments["to"], arguments.get("channel"))
-        text = arguments["text"].strip()
-        found.append(
-            Unsent(turn.index, position, contact.name, contact.channel, contact.address, text)
-        )
-    return tuple(found)
-
-
 class LiveConversation:
     """The open Conversation; every method may be called from any thread.
 
     At most one Run of it is in progress. After `restart` or `close` nothing the Run left behind
     does reaches the state, and it sends no further request.
+
+    Each critical call of a Run waits, as the state's `pending`, for `decide`; `restart` and
+    `close` wake it with a denial.
 
     `on_run` is called in the thread of each Run kept, after the state shows it. The next Run may
     start as soon as the state shows the end of one, so two calls may overlap. `spawn` runs a job,
@@ -218,7 +321,16 @@ class LiveConversation:
         self._on_run = on_run
         self._spawn = spawn
         self._lock = threading.Lock()  # held to read or replace a state, never during a Run
-        self._new = lambda: _Conversation(provider, identity, policy, controller, self._add_turn)
+        self._numbers = itertools.count(1)  # of the Pending calls, taken with the lock held
+        self._new = lambda: _Conversation(
+            provider,
+            identity,
+            policy,
+            controller,
+            self._add_turn,
+            self._add_step,
+            self._ask_and_wait,
+        )
         self._open = self._new()
         self._effects: tuple[dict, dict] | None = None  # set once closed
 
@@ -252,7 +364,7 @@ class LiveConversation:
         with self._lock:
             self._check_open(conversation)
             new = self._new()
-            self._open.provider.abandoned = True
+            self._open.abandon()
             self._open = new
 
     def close(self) -> tuple[dict, dict]:
@@ -262,9 +374,31 @@ class LiveConversation:
         """
         with self._lock:
             if self._effects is None:
-                self._open.provider.abandoned = True
+                self._open.abandon()
                 self._effects = (self._open.at_start, self._open.store.snapshot())
             return self._effects
+
+    def decide(self, conversation: str, number: int, *, approve: bool) -> None:
+        """Answer the Pending call with that number; the state shows the answer on return.
+
+        Only `approve=True` is a yes. Raises `Closed`, or `NotOpen` for a number not waiting;
+        nothing changes then.
+        """
+        with self._lock:
+            self._check_open(conversation)
+            current = self._open
+            pending = current.pending
+            waiting = pending is not None and pending.answer is Answer.WAITING
+            if not waiting or pending.number != number:
+                raise NotOpen
+            pending.answer = Answer.YES if approve is True else Answer.NO
+            exchange = current.state.exchanges[-1]
+            asked = tuple(
+                replace(a, answer=pending.answer) if a.number == number else a
+                for a in exchange.asked
+            )
+            self._replace_last(current, working=True, asked=asked)
+            pending.decided.set()
 
     def _check_open(self, conversation: str) -> None:
         """Called with the lock held."""
@@ -272,6 +406,7 @@ class LiveConversation:
             raise Closed
 
     def _pursue(self, conversation: _Conversation, request: str, protected: bool) -> None:
+        conversation.controller.waited = timedelta(0)
         try:
             run = conversation.loop.run(request)
             conversation.context.keep(run, protected=protected)
@@ -298,11 +433,59 @@ class LiveConversation:
             conversation,
             working=True,
             turns=(*exchange.turns, turn),
-            unsent=(*exchange.unsent, *_unsent(conversation.store, turn)),
+            current=(),
             **self._reduced(conversation),
         )
         if not shown:  # here, before the loop builds another Context and the manager warns of it
             raise _Abandoned
+
+    def _add_step(self, conversation: _Conversation, outcome: Outcome) -> None:
+        exchange = conversation.state.exchanges[-1]  # only the thread of its Run changes it
+        self._update(
+            conversation, working=True, current=(*exchange.current, outcome)
+        )  # abandoned: nothing, the Run stops at the provider
+
+    def _ask_and_wait(self, conversation: _Conversation, call: ToolCall) -> bool:
+        """Ask the person about a critical call and wait for the answer; any doubt is a no.
+
+        Called in the thread of the Run, by its gate; the wait does not hold the lock.
+        """
+        denial = Outcome(call, ToolResult(call.id, "", DENIED))
+        try:
+            if call.name != send_message.SPEC.name:
+                raise ValueError("no effect known for this call")
+            contact, text = send_message.effect(conversation.store, **json.loads(call.arguments))
+        except Exception as error:  # the registry checked the call: whatever is left is a doubt
+            _log.warning("the effect of a call is not known, call denied: %s", type(error).__name__)
+            self._add_step(conversation, denial)
+            return False
+        # Read before the call is shown: the answer can come as soon as it is.
+        waiting_since = conversation.controller.clock()
+        with self._lock:
+            if conversation.provider.abandoned:
+                return False  # nothing reaches the state of an abandoned Conversation
+            pending = _Pending(next(self._numbers))
+            exchange = conversation.state.exchanges[-1]
+            asked = Asked(
+                pending.number,
+                len(exchange.turns) + 1,
+                len(exchange.current),
+                contact.name,
+                contact.channel,
+                contact.address,
+                text,
+                Answer.WAITING,
+            )
+            conversation.pending = pending
+            self._replace_last(conversation, working=True, asked=(*exchange.asked, asked))
+        pending.decided.wait()
+        conversation.controller.waited += conversation.controller.clock() - waiting_since
+        with self._lock:
+            conversation.pending = None
+            if pending.answer is Answer.YES and not conversation.provider.abandoned:
+                return True  # `decide` showed the yes; `_Watched` records what the call does
+        self._add_step(conversation, denial)
+        return False
 
     def _fail(self, conversation: _Conversation, error: BaseException) -> None:
         """End the exchange without a Run: the Context will never hold its request."""
@@ -333,8 +516,13 @@ class LiveConversation:
         with self._lock:
             if conversation.provider.abandoned:
                 return False
-            state = conversation.state
-            *earlier, last = state.exchanges
-            exchanges = (*earlier, replace(last, **changes))
-            conversation.state = replace(state, working=working, exchanges=exchanges)
+            self._replace_last(conversation, working=working, **changes)
             return True
+
+    @staticmethod
+    def _replace_last(conversation: _Conversation, *, working: bool, **changes: object) -> None:
+        """Called with the lock held, for a Conversation not abandoned."""
+        state = conversation.state
+        *earlier, last = state.exchanges
+        exchanges = (*earlier, replace(last, **changes))
+        conversation.state = replace(state, working=working, exchanges=exchanges)

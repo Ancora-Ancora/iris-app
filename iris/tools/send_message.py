@@ -49,20 +49,27 @@ def find_recipient(store: Store, to: str, channel: str | None = None) -> Contact
     return found[0]
 
 
+def effect(store: Store, to: str, text: str, channel: str | None = None) -> tuple[Contact, str]:
+    """What a call would really do: the Contact it reaches and the text as the Outbox keeps it.
+
+    What the person is shown and what is sent both come from here.
+    """
+    return find_recipient(store, to, channel), text.strip()
+
+
 class _SendMessage:
     def __init__(self, store: Store) -> None:
         self._store = store
 
     def preview(self, to: str, text: str, channel: str | None = None) -> str:
-        contact = find_recipient(self._store, to, channel)
+        contact, text = effect(self._store, to, text, channel)
         head = f"send_message to {one_line(contact.name)}, {contact.channel}, "
         head += one_line(contact.address)
-        # The text as the Outbox will keep it (stripped). Every line of it gets a bar: none can
-        # look like a line of the approval gate.
-        return "\n".join([head] + [f"| {line}" for line in text.strip().split("\n")])
+        # Every line of the text gets a bar: none can look like a line of the approval gate.
+        return "\n".join([head] + [f"| {line}" for line in text.split("\n")])
 
     def __call__(self, to: str, text: str, channel: str | None = None) -> str:
-        contact = find_recipient(self._store, to, channel)
+        contact, text = effect(self._store, to, text, channel)
         message = self._store.add_message(contact.id, text)
         sent = {"simulated": True, "sent": message.model_dump(mode="json")}
         return json.dumps(sent, ensure_ascii=False)

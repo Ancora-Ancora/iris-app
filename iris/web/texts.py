@@ -24,6 +24,13 @@ ANSWER_NOT_AFTER_DENIAL = (
 ANSWER_ACCESS = "Non ho accesso al modello. Non ricorderò questa richiesta."
 ANSWER_UNEXPECTED = "Qualcosa è andato storto. Non ricorderò questa richiesta."
 
+MESSAGE_SENDING = "Invio in corso"
+MESSAGE_SENT = "Messaggio inviato"
+MESSAGE_NOT_SENT = "Messaggio non inviato"
+NOT_SENT_BY_CHOICE = "Hai scelto di non inviarlo."
+SEND_FAILED = "L'invio non è riuscito."
+WAITING_FOR_YOU = "Aspetta te"
+
 NO_RESULTS = "Nessun risultato"
 NO_MEMORIES = "Nessun ricordo"
 
@@ -99,3 +106,7 @@ def done_summary(count: int) -> str:
     if count == 0:
         return "Ancora niente di fatto"
     return "1 cosa fatta" if count == 1 else f"{count} cose fatte"
+
+
+def send_button(first_name: str | None) -> str:
+    return f"Invia a {first_name}" if first_name else "Invia"

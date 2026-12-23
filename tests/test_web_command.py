@@ -18,7 +18,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 import iris.web.__main__ as command
-from iris import live_conversation
 from iris.config import PROJECT_ROOT, ConfigError
 from iris.harness.scripted import ScriptedProvider, answer, calls
 from iris.harness.turn_controller import TurnController
@@ -52,6 +51,19 @@ def wait_until(reached, what: str = "nothing came of it"):
 def ask(client, text: str = "Save it") -> None:
     body = {"conversation": client.get("/api/conversation").json()["id"], "text": text, "keep": False}
     assert client.post("/api/requests", json=body).status_code == 200
+
+
+def pending_call(client) -> dict:
+    """The Pending call, once the page shows one."""
+    return wait_until(lambda: client.get("/api/conversation").json()["pending"], "no Pending call")
+
+
+def decide(client, approve: bool) -> None:
+    """The person's answer to the Pending call, sent as the page sends it."""
+    found = client.get("/api/conversation").json()
+    pending = found["pending"] or pending_call(client)
+    body = {"conversation": found["id"], "number": pending["number"], "approve": approve}
+    assert client.post("/api/decisions", json=body).status_code == 200
 
 
 def state_at_rest(client) -> dict:
@@ -225,6 +237,17 @@ def test_options(capsys):
     }
 
 
+def test_help_and_readme_say_the_page_asks_before_a_message(capsys):
+    with pytest.raises(SystemExit):
+        command.main(["--help"])
+    told = " ".join(capsys.readouterr().out.split())
+    assert "A message is sent, simulated, only after a yes in the page." in told
+    readme = " ".join((PROJECT_ROOT / "README.md").read_text(encoding="utf-8").split())
+    for words in (told, readme):
+        assert "cannot ask for an approval" not in words
+    assert "text of the notes, reminders and messages sent" in readme
+
+
 # What standard error gets from several threads
 
 
@@ -283,6 +306,8 @@ CHILD = textwrap.dedent(
 
     class Model(LLMProvider):
         def complete(self, messages, tools=None):
+            with open("requests.txt", "a") as seen:
+                seen.write(messages[-1]["role"] + "\\n")
             fails = [m for m in messages if "DOWN" in m["content"]]
             if fails and (tools is None or "AT ONCE" in messages[-1]["content"]):
                 raise ProviderError("MARKER " + messages[-1]["content"])
@@ -318,14 +343,14 @@ CHILD = textwrap.dedent(
 class Child:
     """The command in a process of its own; whatever happens it ends with the test."""
 
-    def __init__(self, tmp_path, *args, program=("-c", CHILD), **environment):
+    def __init__(self, tmp_path, *args, program=("-c", CHILD), stdin=None, **environment):
         self.port = free_port()
         self.here = f"http://localhost:{self.port}"
         self._err = tmp_path / "stderr.txt"
         with self._err.open("wb") as err:
             self.process = subprocess.Popen(
                 [sys.executable, *program, "--port", str(self.port), *args],
-                stdout=subprocess.PIPE, stderr=err, text=True, cwd=tmp_path,
+                stdin=stdin, stdout=subprocess.PIPE, stderr=err, text=True, cwd=tmp_path,
                 env={**os.environ, "PYTHONPATH": str(PROJECT_ROOT), **environment},
             )
         self._guard = threading.Timer(3 * WAIT, self.process.kill)  # a reader never waits for ever
@@ -409,6 +434,8 @@ def test_error_text_of_the_provider_is_never_printed(tmp_path, options, requests
         child.line()
         for text in requests:
             ask(child.client, text)
+            if "MESSAGE" in text:
+                decide(child.client, approve=False)
             state = state_at_rest(child.client)
         if options:
             wait_until(lambda: child.err().count("compactions,") == len(requests), child.err)
@@ -442,10 +469,10 @@ def test_verbose_tells_the_limits_and_the_budget(started, capsys):
 
 
 def test_fault_met_by_the_loop_stays_visible(started, monkeypatch, caplog):
-    def broken(store, turn):
+    def broken(self, conversation, turn):
         raise KeyError("x")
 
-    monkeypatch.setattr(live_conversation, "_unsent", broken)
+    monkeypatch.setattr(LiveConversation, "_add_turn", broken)
 
     def visit(client):
         ask(client)
@@ -484,6 +511,39 @@ def test_interrupted_while_the_model_does_not_answer(tmp_path, times):
         page.join(WAIT)
         assert (code, child.err()) == (0, "\n[no effects]\n")
         assert not page.is_alive()
+
+
+def test_interrupted_while_a_call_waits_for_the_person(tmp_path):
+    """The Pending call is denied, nothing is sent and the model is not asked again."""
+    with Child(tmp_path, stdin=subprocess.DEVNULL) as child:
+        child.line()
+        ask(child.client, "MESSAGE")
+        pending_call(child.client)
+        started = time.monotonic()
+        child.interrupt()
+        assert child.wait(5) == 0
+        assert time.monotonic() - started < 5
+        assert child.err() == "\n[no effects]\n"
+        assert "Traceback" not in child.err()
+    assert (tmp_path / "requests.txt").read_text().splitlines() == ["user"]  # the one that asked
+
+
+def test_standard_input_is_not_read_while_a_call_waits(tmp_path):
+    """An `s` waits on standard input, kept open: were it read, it would approve."""
+    with Child(tmp_path, stdin=subprocess.PIPE) as child:
+        child.line()
+        child.process.stdin.write("s\ny\n")
+        child.process.stdin.flush()
+        ask(child.client, "MESSAGE")
+        pending_call(child.client)
+        time.sleep(0.5)
+        assert child.client.get("/api/conversation").json()["pending"] is not None
+        decide(child.client, approve=False)
+        state = state_at_rest(child.client)
+        assert [m["outcome"] for m in state["exchanges"][0]["messages"]] == ["denied"]
+        child.interrupt()
+        assert (child.wait(5), child.err()) == (0, "\n[no effects]\n")
+        child.process.stdin.close()
 
 
 def test_interruptions_until_the_process_is_gone(tmp_path):

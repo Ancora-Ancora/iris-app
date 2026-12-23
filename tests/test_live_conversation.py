@@ -1,5 +1,7 @@
 import logging
 import threading
+import time
+from datetime import datetime, timedelta
 from dataclasses import FrozenInstanceError
 
 import pytest
@@ -9,27 +11,31 @@ from iris.config import ConfigError
 from iris.effects import effect_lines
 from iris.harness.context_manager import ContextManager
 from iris.harness.gateway import ProviderError
-from iris.harness.scripted import ScriptedProvider, answer, calls
+from iris.harness.scripted import FakeClock, ScriptedProvider, answer, calls
 from iris.harness.tool_turn import DENIED
 from iris.harness.turn_controller import TurnController
 from iris.live_conversation import (
+    Answer,
+    Asked,
     Busy,
     Closed,
     Failure,
     Fault,
     Limits,
     LiveConversation,
-    Unsent,
+    NotOpen,
 )
 from iris.mock_backend.store import Store
 from iris.schemas.context import BUDGET_EXCEEDED, ContextPolicy
 from iris.schemas.run import StopReason
+from tests.fakes import Answering
 
 WAIT = 5  # seconds: the most a test with real threads waits for an event
 LOGGER = "iris.live_conversation"
 PAD = " blah" * 60
 NOTE = ("save_note", {"content": "Risotto", "tags": []})
 MESSAGE = ("send_message", {"to": "Marta", "text": " Arrivo alle 8\n"})
+LUCA = ("send_message", {"to": "luca", "text": "Ciao", "channel": "email"})
 # Small enough for a compaction within a few padded requests.
 COMPACTING = ContextPolicy(max_tokens=2000, keep_recent=2, max_tool_result_tokens=500)
 # No compaction: above the budget only a Restart helps.
@@ -109,6 +115,22 @@ def stores(monkeypatch) -> list[Store]:
 
     monkeypatch.setattr(live_conversation, "Store", SeenStore)
     return seen
+
+
+def _until(predicate):
+    """The first true value of `predicate`, asked again and again for at most WAIT seconds."""
+    deadline = time.monotonic() + WAIT
+    while not (value := predicate()):
+        assert time.monotonic() < deadline, "nothing came of it"
+        time.sleep(0.001)
+    return value
+
+
+def answering(provider, *, approve: bool = False, **options) -> LiveConversation:
+    """A Conversation whose every Pending call gets `approve` as soon as it is asked."""
+    spawn = Answering(approve)
+    spawn.live = opened(provider, spawn=spawn, **options)
+    return spawn.live
 
 
 def opened(provider, *, policy=ContextPolicy(), controller=None, **options) -> LiveConversation:
@@ -283,22 +305,23 @@ def test_a_thread_that_cannot_start_does_not_leave_iris_at_work():
 
 
 def test_a_message_is_not_sent_and_the_state_says_what_it_was(stores):
-    exchange = ask(opened(Model(calls(NOTE, MESSAGE), answer("Not sent."))), "Note and message")
+    live = answering(Model(calls(NOTE, MESSAGE), answer("Not sent.")))
+    exchange = ask(live, "Note and message")
     note, message = exchange.turns[0].results
     assert note.error is None and message.error == DENIED
     assert exchange.run.stop_reason is StopReason.DENIED
-    assert exchange.unsent == (
-        Unsent(1, 1, "Marta Rossi", "telegram", "@marta_rossi", "Arrivo alle 8"),
+    number = exchange.asked[0].number
+    assert exchange.asked == (
+        Asked(number, 1, 1, "Marta Rossi", "telegram", "@marta_rossi", "Arrivo alle 8", Answer.NO),
     )
     (store,) = stores
     assert store.list_messages() == [] and len(store.list_notes()) == 3
 
 
-def test_only_denied_messages_are_unsent():
-    luca = ("send_message", {"to": "luca", "text": "Ciao", "channel": "email"})
+def test_only_messages_put_to_the_person_are_asked():
     unknown = ("send_message", {"to": "Nobody", "text": "Ciao"})
-    exchange = ask(opened(Model(calls(MESSAGE, unknown, luca), answer("No."))), "Write")
-    assert [(u.position, u.name) for u in exchange.unsent] == [(0, "Marta Rossi"), (2, "Luca Bianchi")]
+    exchange = ask(answering(Model(calls(MESSAGE, unknown, LUCA), answer("No."))), "Write")
+    assert [(a.position, a.name) for a in exchange.asked] == [(0, "Marta Rossi"), (2, "Luca Bianchi")]
 
 
 # protected content, compactions and Restarts
@@ -399,10 +422,10 @@ def test_the_turns_done_before_a_fault_stay_with_what_was_not_sent():
                 raise RuntimeError("secret text")
             return super().complete(messages, tools)
 
-    exchange = ask(opened(FailingAfterFirst([calls(NOTE, MESSAGE)])), "Note and message")
+    exchange = ask(answering(FailingAfterFirst([calls(NOTE, MESSAGE)])), "Note and message")
     assert exchange.failure.fault is Fault.UNEXPECTED and exchange.run is None
     assert len(exchange.turns) == 1
-    assert [u.name for u in exchange.unsent] == ["Marta Rossi"]
+    assert [(a.name, a.answer) for a in exchange.asked] == [("Marta Rossi", Answer.NO)]
 
 
 # on_run
@@ -647,3 +670,368 @@ def test_a_run_abandoned_during_a_tool_builds_no_other_context(monkeypatch, capl
     live.ask(live.state().id, "Save them")
     assert abandoned and len(provider.requests) == 1
     assert caplog.records == []
+
+
+def _with_blocking_tool(monkeypatch):
+    """A test tool `pause` that signals it ran and then waits to be let go."""
+    from iris.schemas.tools import RiskLevel, ToolSpec
+
+    reached, go = threading.Event(), threading.Event()
+    real = live_conversation.build_registry
+
+    def build(store, archive):
+        registry = real(store, archive)
+
+        def pause() -> str:
+            reached.set()
+            go.wait(WAIT)
+            return "paused"
+
+        spec = ToolSpec("pause", "Wait.", {"type": "object", "properties": {}}, RiskLevel.READ_ONLY)
+        registry.register(spec, pause)
+        return registry
+
+    monkeypatch.setattr(live_conversation, "build_registry", build)
+    return reached, go
+
+
+def test_a_step_shows_before_its_turn_ends(monkeypatch):
+    reached, go = _with_blocking_tool(monkeypatch)
+    ended = threading.Event()
+    live = LiveConversation(
+        Model(calls(NOTE, ("pause", {})), answer("Done.")),
+        "You are IRIS.",
+        policy=ContextPolicy(),
+        controller=TurnController(),
+        on_run=lambda run, measures: ended.set(),
+    )
+    try:
+        live.ask(live.state().id, "Note, then wait")
+        assert reached.wait(WAIT)
+        (exchange,) = live.state().exchanges
+        assert exchange.turns == ()
+        assert [(o.call.name, o.status) for o in exchange.current] == [("save_note", "done")]
+    finally:
+        go.set()
+    assert ended.wait(WAIT)
+    (exchange,) = live.state().exchanges
+    assert exchange.current == ()
+    assert [c.name for c in exchange.turns[0].proposed_calls] == ["save_note", "pause"]
+
+
+def test_watched_has_every_public_method_of_the_registry():
+    from iris.tools.registry import ToolRegistry
+
+    public = lambda cls: {n for n in dir(cls) if not n.startswith("_")}  # noqa: E731
+    assert public(ToolRegistry) <= public(live_conversation._Watched)
+
+
+def test_a_refused_call_is_recorded_at_once(monkeypatch):
+    reached, go = _with_blocking_tool(monkeypatch)
+    ended = threading.Event()
+    live = LiveConversation(
+        Model(calls(("save_note", {"content": 5}), ("pause", {})), answer("Done.")),
+        "You are IRIS.",
+        policy=ContextPolicy(),
+        controller=TurnController(),
+        on_run=lambda run, measures: ended.set(),
+    )
+    try:
+        live.ask(live.state().id, "Bad note, then wait")
+        assert reached.wait(WAIT)
+        (exchange,) = live.state().exchanges
+        assert [(o.call.name, o.status) for o in exchange.current] == [("save_note", "failed")]
+    finally:
+        go.set()
+    assert ended.wait(WAIT)
+
+
+# the Pending call
+
+
+def started(provider, request="Write to Marta", **options):
+    """A Conversation with real threads whose request is under way; its threads."""
+    spawn = Threads()
+    live = opened(provider, spawn=spawn, **options)
+    live.ask(live.state().id, request)
+    return live, spawn
+
+
+def pending(live: LiveConversation) -> Asked:
+    return _until(lambda: live.state().pending)
+
+
+def outbox(live: LiveConversation) -> list:
+    return live.close()[1]["messages"]
+
+
+def test_a_yes_in_the_page_sends_one_message():
+    live, spawn = started(Model(calls(("send_message", {"to": "marta", "text": "Arrivo alle 8"})), answer("Sent.")))
+    asked = pending(live)
+    assert (asked.name, asked.channel, asked.address) == ("Marta Rossi", "telegram", "@marta_rossi")
+    assert (asked.turn, asked.position, asked.text, asked.answer) == (1, 0, "Arrivo alle 8", Answer.WAITING)
+    assert live.state().working
+    live.decide(live.state().id, asked.number, approve=True)
+    assert live.state().exchanges[0].asked[0].answer is Answer.YES and live.state().pending is None
+    spawn.wait()
+    (exchange,) = live.state().exchanges
+    assert exchange.run.stop_reason is StopReason.COMPLETED
+    assert exchange.turns[0].results[0].error is None
+    (message,) = outbox(live)
+    assert message["name"] == "Marta Rossi" and message["text"] == "Arrivo alle 8"
+
+
+def test_a_no_in_the_page_denies():
+    live, spawn = started(Model(calls(MESSAGE), answer("Not sent.")))
+    asked = pending(live)
+    live.decide(live.state().id, asked.number, approve=False)
+    assert live.state().exchanges[0].asked[0].answer is Answer.NO
+    spawn.wait()
+    (exchange,) = live.state().exchanges
+    assert exchange.turns[0].results[0].error == DENIED
+    assert exchange.asked[0].answer is Answer.NO
+    assert outbox(live) == []
+
+
+def test_a_denial_shows_as_a_step_at_once(monkeypatch):
+    reached, go = _with_blocking_tool(monkeypatch)
+    live, spawn = started(Model(calls(MESSAGE, ("pause", {})), answer("Not sent.")))
+    try:
+        asked = pending(live)
+        live.decide(live.state().id, asked.number, approve=False)
+        assert reached.wait(WAIT)
+        (exchange,) = live.state().exchanges
+        assert [(o.call.name, o.status) for o in exchange.current] == [("send_message", "denied")]
+    finally:
+        go.set()
+    spawn.wait()
+
+
+def test_the_first_answer_wins():
+    live, spawn = started(Model(calls(MESSAGE), answer("Not sent.")))
+    asked = pending(live)
+    live.decide(live.state().id, asked.number, approve=False)
+    with pytest.raises(NotOpen):
+        live.decide(live.state().id, asked.number, approve=True)
+    spawn.wait()
+    assert live.state().exchanges[0].asked[0].answer is Answer.NO
+    assert outbox(live) == []
+
+
+def test_only_the_number_waiting_can_be_answered():
+    live, spawn = started(Model(calls(MESSAGE), answer("Not sent.")))
+    asked = pending(live)
+    state = live.state()
+    for number in (asked.number + 1, asked.number - 1, 0):
+        with pytest.raises(NotOpen):
+            live.decide(state.id, number, approve=True)
+    with pytest.raises(Closed):
+        live.decide("another", asked.number, approve=True)
+    assert live.state() is state
+    live.decide(state.id, asked.number, approve=False)
+    spawn.wait()
+
+
+def test_only_a_true_approve_is_a_yes():
+    live, spawn = started(Model(calls(MESSAGE), answer("Not sent.")))
+    asked = pending(live)
+    live.decide(live.state().id, asked.number, approve="yes")
+    spawn.wait()
+    assert live.state().exchanges[0].asked[0].answer is Answer.NO
+    assert outbox(live) == []
+
+
+def test_a_yes_after_a_new_conversation_is_refused(stores):
+    provider = Model(calls(MESSAGE), answer("Sent."))
+    live, spawn = started(provider)
+    old = live.state().id
+    asked = pending(live)
+    live.restart(old)
+    new = live.state()
+    assert new.pending is None and not new.working
+    with pytest.raises(Closed):
+        live.decide(old, asked.number, approve=True)
+    with pytest.raises(NotOpen):
+        live.decide(new.id, asked.number, approve=True)
+    spawn.wait()
+    assert len(provider.requests) == 1
+    assert [store.list_messages() for store in stores] == [[], []]
+    assert live.state() is new
+
+
+def test_close_wakes_a_pending_call_with_a_denial(stores):
+    provider = Model(calls(MESSAGE), answer("Sent."))
+    live, spawn = started(provider)
+    asked = pending(live)
+    before = live.state()
+    effects = live.close()
+    assert effects[1]["messages"] == []
+    with pytest.raises(Closed):
+        live.decide(before.id, asked.number, approve=True)
+    spawn.wait()
+    assert len(provider.requests) == 1
+    assert stores[0].list_messages() == [] and live.state() is before
+
+
+def test_two_critical_calls_are_asked_one_at_a_time():
+    live, spawn = started(Model(calls(MESSAGE, LUCA), answer("One sent.")))
+    first = pending(live)
+    assert first.name == "Marta Rossi" and len(live.state().exchanges[0].asked) == 1
+    live.decide(live.state().id, first.number, approve=True)
+    second = _until(lambda: (p := live.state().pending) and p.number != first.number and p)
+    assert (second.name, second.position, second.number) == ("Luca Bianchi", 1, first.number + 1)
+    (done,) = live.state().exchanges[0].current
+    assert done.call.name == "send_message" and done.status == "done"
+    live.decide(live.state().id, second.number, approve=False)
+    spawn.wait()
+    (exchange,) = live.state().exchanges
+    assert [(a.name, a.answer) for a in exchange.asked] == [
+        ("Marta Rossi", Answer.YES),
+        ("Luca Bianchi", Answer.NO),
+    ]
+    assert [m["name"] for m in outbox(live)] == ["Marta Rossi"]
+
+
+def test_a_pending_call_waits_across_reads():
+    provider = Model(calls(MESSAGE), answer("Not sent."))
+    live, spawn = started(provider)
+    asked = pending(live)
+    for _ in range(100):
+        assert live.state().pending == asked
+    assert len(provider.requests) == 1
+    live.decide(live.state().id, asked.number, approve=False)
+    spawn.wait()
+    assert outbox(live) == []
+
+
+def test_a_refused_call_before_a_critical_one():
+    live, spawn = started(Model(calls(("save_note", {"content": 5}), MESSAGE), answer("No.")))
+    asked = pending(live)
+    assert asked.position == 1
+    (refused,) = live.state().exchanges[0].current
+    assert refused.status == "failed"
+    live.decide(live.state().id, asked.number, approve=False)
+    spawn.wait()
+
+
+def test_numbers_never_repeat_across_conversations():
+    live = answering(Model(calls(MESSAGE), answer("No."), calls(MESSAGE), answer("No.")))
+    first = ask(live, "Write").asked[0].number
+    live.restart(live.state().id)
+    assert ask(live, "Write").asked[0].number == first + 1
+
+
+@pytest.mark.parametrize("abandon", [restart, close])
+def test_nothing_runs_after_a_pending_call_is_abandoned(stores, abandon):
+    provider = Model(calls(MESSAGE, NOTE), answer("Done."))
+    live, spawn = started(provider)
+    pending(live)
+    abandon(live)
+    spawn.wait()
+    assert len(provider.requests) == 1
+    seeded = len(Store().list_notes())
+    for store in stores:
+        assert len(store.list_notes()) == seeded and store.list_messages() == []
+        assert "Risotto" not in repr(store.snapshot())
+    assert "save_note" not in repr(live.state())
+
+
+def test_a_yes_racing_a_restart_never_sends(stores):
+    for _ in range(50):
+        stores.clear()
+        live, spawn = started(Model(calls(MESSAGE), answer("Sent.")))
+        old = live.state().id
+        asked = pending(live)
+        together, refused = threading.Barrier(2), []
+
+        def approve():
+            together.wait(WAIT)
+            try:
+                live.decide(old, asked.number, approve=True)
+            except Closed:
+                refused.append(True)
+
+        def restart_():
+            together.wait(WAIT)
+            live.restart(old)
+
+        racers = [threading.Thread(target=approve), threading.Thread(target=restart_)]
+        for racer in racers:
+            racer.start()
+        for racer in racers:
+            racer.join(WAIT)
+        spawn.wait()
+        old_store, new_store = stores
+        assert new_store.list_messages() == [] and live.state().pending is None
+        if refused:  # the new Conversation came first: the yes never reached the Pending call
+            assert old_store.list_messages() == []
+        # else the yes came first: the message may have gone before the restart, a true effect
+
+
+def test_the_wait_does_not_count_towards_the_time_limit():
+    clock = FakeClock(datetime(2026, 12, 18, 9, 0, 0))
+    provider = Model(calls(MESSAGE), answer("Sent."))
+    live, spawn = started(provider, controller=TurnController(max_seconds=60, clock=clock))
+    asked = pending(live)
+    clock.advance(300)  # five minutes of the person thinking it over
+    live.decide(live.state().id, asked.number, approve=True)
+    spawn.wait()
+    (exchange,) = live.state().exchanges
+    assert exchange.run.stop_reason is StopReason.COMPLETED
+    assert len(outbox(live)) == 1
+    assert exchange.run.ended_at == clock()  # the record keeps the wall-clock times
+    assert exchange.run.ended_at - exchange.run.started_at == timedelta(minutes=5)
+
+
+def test_an_answer_given_at_once_does_not_count_towards_the_time_limit():
+    """The wait starts when the message is shown, however late the Run gets to go on after that."""
+    answered = threading.Event()
+
+    class HeldClock(FakeClock):
+        def __call__(self):
+            if live.state().pending is not None:  # shown: held until the person has answered
+                assert answered.wait(WAIT)
+            return super().__call__()
+
+    clock = HeldClock(datetime(2026, 12, 18, 9, 0, 0))
+    provider, spawn = Model(calls(MESSAGE), answer("Sent.")), Threads()
+    live = opened(provider, spawn=spawn, controller=TurnController(max_seconds=60, clock=clock))
+    live.ask(live.state().id, "Write to Marta")  # after `live` is set: the Run reads the clock
+    asked = pending(live)
+    clock.advance(300)
+    live.decide(live.state().id, asked.number, approve=True)
+    answered.set()
+    spawn.wait()
+    (exchange,) = live.state().exchanges
+    assert exchange.run.stop_reason is StopReason.COMPLETED
+
+
+def test_a_yes_and_a_restart_while_the_run_wakes_never_send(stores, monkeypatch):
+    woke, release = threading.Event(), threading.Event()
+
+    class HeldPending(live_conversation._Pending):
+        def __init__(self, number):
+            super().__init__(number)
+            decided = self.decided
+            wait = decided.wait
+
+            def held(timeout=None):
+                result = wait(timeout)
+                woke.set()  # the Run has woken but has not yet taken the lock
+                assert release.wait(WAIT)
+                return result
+
+            decided.wait = held
+
+    monkeypatch.setattr(live_conversation, "_Pending", HeldPending)
+    provider = Model(calls(MESSAGE), answer("Sent."))
+    live, spawn = started(provider)
+    old = live.state().id
+    asked = pending(live)
+    live.decide(old, asked.number, approve=True)
+    assert woke.wait(WAIT)
+    live.restart(old)
+    release.set()
+    spawn.wait()
+    assert stores[0].list_messages() == []
+    assert len(provider.requests) == 1

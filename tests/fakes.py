@@ -1,5 +1,8 @@
 """Test doubles."""
 
+import threading
+import time
+
 from iris.config import Settings
 from iris.harness.gateway import LLMProvider
 from iris.schemas.llm import LLMResponse, Usage
@@ -33,3 +36,24 @@ class FakeProvider(LLMProvider):
                 raise item
             return item
         return self.response
+
+
+class Answering:
+    """A `spawn` for a LiveConversation: each job runs in a real thread, and `ask` returns when it
+    ends, each Pending call answered with `approve` as soon as it is asked. Set `live` after."""
+
+    def __init__(self, approve: bool = False, timeout: float = 5) -> None:
+        self.approve = approve
+        self.timeout = timeout
+        self.live = None
+
+    def __call__(self, job) -> None:
+        thread = threading.Thread(target=job, daemon=True)
+        thread.start()
+        deadline = time.monotonic() + self.timeout
+        while thread.is_alive():
+            assert time.monotonic() < deadline, "the Run never ended"
+            state = self.live.state()
+            if state.pending is not None:
+                self.live.decide(state.id, state.pending.number, approve=self.approve)
+            thread.join(0.001)

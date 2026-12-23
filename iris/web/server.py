@@ -28,7 +28,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from starlette.websockets import WebSocketClose
 
 from iris.config import ConfigError
-from iris.live_conversation import Busy, Closed, LiveConversation
+from iris.live_conversation import Busy, Closed, LiveConversation, NotOpen
 from iris.web.view import page
 
 _ADDRESS = "127.0.0.1"  # never another: only this computer may reach the page
@@ -108,6 +108,12 @@ class _NewRequest(_Body):
     keep: bool
 
 
+class _Decision(_Body):
+    conversation: str
+    number: int
+    approve: bool
+
+
 class _NewConversation(_Body):
     conversation: str
 
@@ -129,6 +135,10 @@ def create_app(live: LiveConversation, port: int) -> FastAPI:
     def closed(request: Request, error: Exception) -> JSONResponse:
         return _refusal(409, "closed")
 
+    @app.exception_handler(NotOpen)
+    def not_open(request: Request, error: Exception) -> JSONResponse:
+        return _refusal(409, "not_open")
+
     @app.exception_handler(400)  # a body that cannot even be decoded
     @app.exception_handler(RequestValidationError)
     def invalid(request: Request, error: Exception) -> JSONResponse:
@@ -148,6 +158,11 @@ def create_app(live: LiveConversation, port: int) -> FastAPI:
             live.ask(body.conversation, body.text, protected=body.keep)
         except ValueError:
             return _refusal(422, "blank")
+        return state()
+
+    @app.post("/api/decisions")
+    def decide(body: _Decision) -> JSONResponse:
+        live.decide(body.conversation, body.number, approve=body.approve)
         return state()
 
     @app.post("/api/conversation")

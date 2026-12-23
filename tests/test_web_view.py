@@ -6,22 +6,24 @@ import pytest
 from iris.config import ConfigError
 from iris.harness.gateway import ProviderError
 from iris.harness.scripted import ScriptedProvider, answer, calls
-from iris.harness.tool_turn import DENIED
+from iris.harness.tool_turn import DENIED, Outcome
 from iris.harness.turn_controller import TurnController
 from iris.live_conversation import (
+    Answer,
+    Asked,
     ConversationState,
     Exchange,
     Failure,
     Fault,
     Limits,
     LiveConversation,
-    Unsent,
 )
 from iris.schemas.context import ContextPolicy
 from iris.schemas.llm import LLMResponse, ToolCall, Usage
 from iris.schemas.run import AgentRun, StopReason, Turn
 from iris.schemas.tools import ToolResult
 from iris.web.view import page, read_steps
+from tests.fakes import Answering
 
 NOTE = ("save_note", {"content": "Risotto", "tags": []})
 MESSAGE = ("send_message", {"to": "Marta", "text": "Arrivo alle 8"})
@@ -41,13 +43,21 @@ class Model(ScriptedProvider):
 
 
 def live(provider, *, policy=ContextPolicy(), controller=None) -> LiveConversation:
-    return LiveConversation(
+    """A Conversation whose every request is pursued before `ask` returns, every message denied."""
+    spawn = Answering()
+    spawn.live = LiveConversation(
         provider,
         "You are IRIS.",
         policy=policy,
         controller=controller or TurnController(),
-        spawn=lambda job: job(),
+        spawn=spawn,
     )
+    return spawn.live
+
+
+def message_asked(turn, position, name, channel, address, text, *, number=1, answer=Answer.NO):
+    """A message put to the person, by default denied."""
+    return Asked(number, turn, position, name, channel, address, text, answer)
 
 
 def shown(conversation, *requests):
@@ -69,13 +79,13 @@ def call(name, arguments="{}", id="c1"):
     return ToolCall(id, name, arguments if isinstance(arguments, str) else json.dumps(arguments))
 
 
-def by_hand(*steps, final="Fatto", reason=StopReason.COMPLETED, detail=None, unsent=(), limits=None,
+def by_hand(*steps, final="Fatto", reason=StopReason.COMPLETED, detail=None, asked=(), limits=None,
             message="Fatto", finish="stop", **fields):
     """An ended exchange whose only Turns are `steps` = (call, result) pairs, then a closing Turn."""
     turns = [Turn(1, [c for c, _ in steps], [r for _, r in steps], None)] if steps else []
     turns.append(Turn(len(turns) + 1, [], [], message, finish_reason=finish))
     run = AgentRun("r", turns, final, reason, Usage(0, 0), None, None, detail)
-    exchange = Exchange("Richiesta", turns=tuple(turns), run=run, unsent=tuple(unsent), **fields)
+    exchange = Exchange("Richiesta", turns=tuple(turns), run=run, asked=tuple(asked), **fields)
     state = ConversationState("id", False, limits or Limits(8, 60, 1000), (exchange,))
     return page(state)["exchanges"][0]
 
@@ -227,23 +237,24 @@ def test_recall_and_the_archive():
     assert done[1]["text"] == "Ricerca tra i ricordi non riuscita"
 
 
-def test_a_message_not_sent_names_its_recipient_and_goes_in_unsent():
+def test_a_message_not_sent_names_its_recipient_and_goes_in_messages():
     exchange = one(Model(calls(NOTE, MESSAGE), answer("Non inviato.")), request="Scrivi a Marta")
     assert texts(exchange) == ["Ha salvato una nota", "Messaggio a Marta Rossi non inviato"]
     assert exchange["steps"][1]["status"] == "denied"
-    (unsent,) = exchange["unsent"]
-    assert unsent == {
+    (message,) = exchange["messages"]
+    assert message["outcome"] == "denied"
+    assert {k: message[k] for k in ("name", "channel", "address", "text")} == {
         "name": "Marta Rossi", "channel": "telegram", "address": "@marta_rossi", "text": "Arrivo alle 8",
     }
     assert exchange["steps_title"] == "2 passaggi, 1 non riuscito"
 
 
 def test_a_message_sent_or_failed_in_a_hand_made_record():
-    unsent = Unsent(1, 1, "Marta", "email", "m@x", "Ciao")
+    unsent = message_asked(1, 1, "Marta", "email", "m@x", "Ciao")
     steps = by_hand(
         ok(call("save_note")),
         ok(call("send_message", id="c2"), "{}"),
-        unsent=[unsent],
+        asked=[unsent],
     )["steps"]
     assert steps[1]["text"] == "Ha inviato un messaggio a Marta"
     failed = by_hand(bad(call("send_message")))["steps"][0]
@@ -257,8 +268,8 @@ def test_the_name_in_a_denied_message_is_matched_by_turn_and_position():
         Turn(1, [call("save_note"), call("send_message", id="a")], [ToolResult("c1", "{}"), ToolResult("a", "", DENIED)], None),
         Turn(2, [call("send_message", id="b")], [ToolResult("b", "", DENIED)], None),
     ]
-    unsent = (Unsent(1, 1, "Uno", "email", "u", "t"), Unsent(2, 0, "Due", "email", "d", "t"))
-    exchange = Exchange("r", turns=tuple(turns), unsent=unsent)
+    asked = (message_asked(1, 1, "Uno", "email", "u", "t"), message_asked(2, 0, "Due", "email", "d", "t", number=2))
+    exchange = Exchange("r", turns=tuple(turns), asked=asked)
     shown_ = page(ConversationState("i", True, Limits(8, None, None), (exchange,)))["exchanges"][0]
     assert texts(shown_)[1:] == ["Messaggio a Uno non inviato", "Messaggio a Due non inviato"]
 
@@ -396,7 +407,7 @@ def test_no_answer_after_a_denial(steps, options):
     (exchange,) = shown(conversation, "Scrivi a Marta")
     assert conversation.state().exchanges[0].run.stop_reason is StopReason.DENIED
     assert (exchange["stopped"], exchange["answer"]) == ("Fermata prima di finire", AFTER_DENIAL)
-    assert exchange["details"] is None and len(exchange["unsent"]) == 1
+    assert exchange["details"] is None and len(exchange["messages"]) == 1
 
 
 @pytest.mark.parametrize("reason", ["length", "content_filter", "other"])
@@ -499,9 +510,9 @@ def test_the_page_is_json():
     shown(conversation, "Uno", "Due")
     view = page(conversation.state())
     assert json.loads(json.dumps(view)) == view
-    assert set(view) == {"id", "working", "exchanges", "column"}
+    assert set(view) == {"id", "working", "exchanges", "pending", "column"}
     assert set(view["exchanges"][0]) == {
-        "request", "kept", "notice", "steps", "steps_title", "unsent", "stopped", "answer",
+        "request", "kept", "notice", "steps", "steps_title", "messages", "stopped", "answer",
         "details", "ended",
     }
     assert set(view["exchanges"][0]["steps"][0]) >= {"status", "text", "detail"}
@@ -537,14 +548,21 @@ def test_a_failed_note_and_reminder_carry_the_error_as_detail():
 # the column
 
 
+@pytest.mark.parametrize("answer", [Answer.WAITING, Answer.YES])
+def test_a_message_not_denied_is_not_shown_as_denied(answer):
+    asked = message_asked(1, 0, "Marta Rossi", "telegram", "@marta_rossi", "Ciao", answer=answer)
+    (message,) = by_hand(ok(call("send_message")), asked=[asked])["messages"]
+    assert message["outcome"] != "denied"
+
+
 def column_of(*exchanges, working=False):
     return page(ConversationState("id", working, Limits(8, None, None), tuple(exchanges)))["column"]
 
 
-def ended(*steps, unsent=()):
+def ended(*steps, asked=()):
     turns = [Turn(1, [c for c, _ in steps], [r for _, r in steps], None), Turn(2, [], [], "Ok")]
     run = AgentRun("r", turns, "Ok", StopReason.COMPLETED, Usage(0, 0), None, None, None)
-    return Exchange("Richiesta", turns=tuple(turns), run=run, unsent=tuple(unsent))
+    return Exchange("Richiesta", turns=tuple(turns), run=run, asked=tuple(asked))
 
 
 def test_a_search_a_note_and_a_reminder(monkeypatch):
@@ -579,7 +597,7 @@ def test_a_new_conversation_lists_nothing_though_the_seed_has_notes():
     conversation = live(Model())
     column = page(conversation.state())["column"]
     assert column == {"messages": [], "reminders": [], "notes": [], "missed": [],
-                      "summary": "Ancora niente di fatto"}
+                      "summary": "Ancora niente di fatto", "waiting": None}
 
 
 def test_a_failed_reminder_then_set_is_not_missed_alone_it_is():
@@ -604,8 +622,8 @@ def test_a_later_done_in_another_request_does_not_put_a_failure_right():
 
 
 def test_a_denied_message_is_missed_with_its_text():
-    unsent = Unsent(1, 0, "Marta Rossi", "telegram", "@marta_rossi", "Arrivo alle 8")
-    column = column_of(ended(bad(call("send_message"), DENIED), unsent=[unsent]))
+    unsent = message_asked(1, 0, "Marta Rossi", "telegram", "@marta_rossi", "Arrivo alle 8")
+    column = column_of(ended(bad(call("send_message"), DENIED), asked=[unsent]))
     assert column["missed"] == [{"title": "Messaggio a Marta Rossi", "text": "Arrivo alle 8", "exchange": 0}]
     assert column["messages"] == [] and column["summary"] == "Ancora niente di fatto"
 
@@ -614,6 +632,26 @@ def test_a_message_sent_is_listed():
     sent = call("send_message", {"to": "Marta", "text": "Ciao"})
     column = column_of(ended(ok(sent)))
     assert column["messages"] == [{"title": "Marta", "text": "Ciao", "exchange": 0}]
+
+
+def test_a_message_approved_and_failed_is_missed_though_a_later_one_is_sent():
+    marta = call("send_message", {"to": "marta", "text": "Arrivo alle 8"}, "c1")
+    luca = call("send_message", {"to": "luca", "text": "Ciao"}, "c2")
+    asked = [
+        message_asked(1, 0, "Marta Rossi", "telegram", "@marta_rossi", "Arrivo alle 8", number=1, answer=Answer.YES),
+        message_asked(1, 1, "Luca Bianchi", "email", "luca@example.com", "Ciao", number=2, answer=Answer.YES),
+    ]
+    column = column_of(ended(bad(marta), ok(luca), asked=asked))
+    assert [m["title"] for m in column["messages"]] == ["Luca Bianchi"]
+    assert [(m["title"], m["text"]) for m in column["missed"]] == [("Messaggio a Marta Rossi", "boom")]
+
+
+def test_a_message_never_put_to_the_person_and_then_sent_is_not_missed():
+    unknown = call("send_message", {"to": "Mrta", "text": "Arrivo alle 8"}, "c1")
+    marta = call("send_message", {"to": "Marta", "text": "Arrivo alle 8"}, "c2")
+    asked = [message_asked(1, 1, "Marta Rossi", "telegram", "@marta_rossi", "Arrivo alle 8", answer=Answer.YES)]
+    column = column_of(ended(bad(unknown), ok(marta), asked=asked))
+    assert column["missed"] == [] and len(column["messages"]) == 1
 
 
 def test_three_exchanges_keep_their_position():
@@ -634,3 +672,95 @@ def test_a_run_in_progress_counts_in_the_column():
 def test_the_column_is_json_and_clean():
     column = column_of(ended(ok(call("save_note"), '{"content": "a\\u200bb"}')))
     assert json.loads(json.dumps(column)) == column
+
+
+# the Pending call and the outcome of a message
+
+def with_asked(*steps, answer=Answer.WAITING, name="Marta Rossi"):
+    asked = message_asked(1, 0, name, "telegram", "@marta_rossi", "Arrivo alle 8", answer=answer)
+    turns = (Turn(1, [c for c, _ in steps], [r for _, r in steps], None),) if steps else ()
+    exchange = Exchange("Scrivi a Marta", turns=turns, asked=(asked,))
+    return page(ConversationState("id", True, Limits(8, None, None), (exchange,)))
+
+
+def test_a_waiting_call_is_pending_in_the_page_and_the_column():
+    view = with_asked()
+    assert view["pending"] == {"number": 1, "exchange": 0, "name": "Marta Rossi", "button": "Invia a Marta"}
+    (message,) = view["exchanges"][0]["messages"]
+    assert message["outcome"] == "waiting" and message["name"] == "Marta Rossi"
+    assert message["title"] is None
+    assert view["column"]["waiting"] == {"title": "Aspetta te", "text": "Messaggio a Marta Rossi", "exchange": 0}
+    assert view["column"]["messages"] == [] and view["column"]["missed"] == []
+    assert view["exchanges"][0]["steps"] == []
+
+
+def test_nothing_is_pending_once_decided():
+    view = with_asked(bad(call("send_message"), DENIED), answer=Answer.NO)
+    assert view["pending"] is None and view["column"]["waiting"] is None
+
+
+def test_a_message_sent_carries_the_contacts_name_not_the_calls():
+    sent = call("send_message", {"to": "marta", "text": "Arrivo alle 8"})
+    view = with_asked(ok(sent), answer=Answer.YES)
+    (message,) = view["exchanges"][0]["messages"]
+    assert (message["outcome"], message["title"], message["why"]) == ("sent", "Messaggio inviato", None)
+    assert message["name"] == "Marta Rossi" and message["details"] is None
+    assert view["exchanges"][0]["steps"][0]["text"] == "Ha inviato un messaggio a Marta Rossi"
+    assert view["column"]["messages"] == [{"title": "Marta Rossi", "text": "Arrivo alle 8", "exchange": 0}]
+    assert view["column"]["missed"] == []
+
+
+def test_a_message_approved_and_not_yet_sent_asks_nothing():
+    view = with_asked(answer=Answer.YES)
+    (message,) = view["exchanges"][0]["messages"]
+    assert (message["outcome"], message["title"], message["why"]) == ("sending", "Invio in corso", None)
+    assert view["pending"] is None and view["column"]["waiting"] is None
+
+
+def test_a_message_denied_by_choice():
+    view = with_asked(bad(call("send_message"), DENIED), answer=Answer.NO)
+    (message,) = view["exchanges"][0]["messages"]
+    assert (message["outcome"], message["title"], message["why"]) == (
+        "denied", "Messaggio non inviato", "Hai scelto di non inviarlo.",
+    )
+    assert view["column"]["missed"] == [{"title": "Messaggio a Marta Rossi", "text": "Arrivo alle 8", "exchange": 0}]
+
+
+def test_a_message_approved_and_then_failed():
+    view = with_asked(bad(call("send_message"), "telegram down"), answer=Answer.YES)
+    (message,) = view["exchanges"][0]["messages"]
+    assert (message["outcome"], message["title"], message["why"], message["details"]) == (
+        "failed", "Messaggio non inviato", "L'invio non è riuscito.", "telegram down",
+    )
+    assert view["column"]["missed"] == [{"title": "Messaggio a Marta Rossi", "text": "telegram down", "exchange": 0}]
+    assert view["column"]["messages"] == []
+
+
+def test_the_steps_of_the_turn_in_progress_follow_those_of_the_turns():
+    done = Turn(1, [call("save_note")], [ToolResult("c1", '{"content": "x"}')], None)
+    now = (Outcome(call("recall", id="r"), ToolResult("r", "[]")),)
+    exchange = Exchange("r", turns=(done,), current=now)
+    view = page(ConversationState("id", True, Limits(8, None, None), (exchange,)))
+    assert texts(view["exchanges"][0]) == ["Ha salvato una nota", "Ha cercato tra i ricordi"]
+    ended_ = Exchange("r", turns=(done,), current=now, failure=Failure(Fault.UNEXPECTED, "x"))
+    view = page(ConversationState("id", False, Limits(8, None, None), (ended_,)))
+    assert texts(view["exchanges"][0]) == ["Ha salvato una nota", "Ha cercato tra i ricordi"]
+
+
+def test_a_message_in_the_turn_in_progress_is_matched_by_its_future_turn_index():
+    done = Turn(1, [call("save_note")], [ToolResult("c1", "{}")], None)
+    now = (Outcome(call("send_message", id="s"), ToolResult("s", "")),)
+    asked = message_asked(2, 0, "Marta Rossi", "telegram", "@m", "Ciao", answer=Answer.YES)
+    exchange = Exchange("r", turns=(done,), current=now, asked=(asked,))
+    view = page(ConversationState("id", True, Limits(8, None, None), (exchange,)))
+    assert view["exchanges"][0]["messages"][0]["outcome"] == "sent"
+    assert texts(view["exchanges"][0])[1] == "Ha inviato un messaggio a Marta Rossi"
+
+
+def test_markup_in_a_name_is_shown_as_text():
+    view = with_asked(name="<b>Marta</b> Rossi")
+    assert view["pending"]["name"] == "<b>Marta</b> Rossi"
+    assert view["pending"]["button"] == "Invia a <b>Marta</b>"
+    assert view["exchanges"][0]["messages"][0]["name"] == "<b>Marta</b> Rossi"
+    assert view["column"]["waiting"]["text"] == "Messaggio a <b>Marta</b> Rossi"
+    assert json.loads(json.dumps(view)) == view
