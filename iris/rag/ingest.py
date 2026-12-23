@@ -26,6 +26,7 @@ from iris.schemas.text import invisible, is_blank, visible_only
 SUFFIXES = (".md", ".txt")
 _LARGEST = 5_000_000  # bytes
 _KEY = re.compile(r"""["']?([\w.][\w .-]*?)["']?[ \t]*:(?:\s+(.*))?$""")  # a line `name: value` of a header
+_CLOSE = re.compile(r"""["']?(date|title)["']?[ \t]*:(\S.*)$""", re.I)  # the same with no space: only these, `10:30` is text
 _MORE = re.compile(r"\s|- |#|$")  # and a line that goes on from it
 _JOINED = str.maketrans("", "", "\u00ad\u2060")  # inside a word: not even a space
 _FAILURES = 2  # of the embeddings in a row: the service is down
@@ -101,7 +102,7 @@ def _header(text: str) -> tuple[date | None, str]:
     values: dict[str, str] = {}
     whole = True
     for line in lines[:end]:
-        if found := _KEY.match(line):
+        if found := _KEY.match(line) or _CLOSE.match(line):
             values.setdefault(found[1].lower(), found[2] or "")
         elif not values or not _MORE.match(line):
             whole = False

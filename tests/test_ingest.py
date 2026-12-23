@@ -107,6 +107,33 @@ def test_dates(index, docs):
     assert report.indexed_files == 2 and sorted(report.errors) == wrong
 
 
+@pytest.mark.parametrize(
+    "header", ["title: X\ndate:2025-03-10", "date:2025-03-10", "title:X\nDate :2025-03-10", 'title: X\n"date":"2025-03-10"']
+)
+def test_a_date_with_no_space_after_the_colon(index, docs, header):
+    path = docs / "orari.md"
+    path.write_text(f"---\n{header}\n---\nApre alle 9.", encoding="utf-8")
+    assert run(index, docs, str(path)).errors == {}
+    [found] = index.nearest(WordEmbeddings().embed_query("Apre alle 9."), 5)
+    assert (found.date, found.content) == (date(2025, 3, 10), "Apre alle 9.")
+
+
+@pytest.mark.parametrize("text", ["---\ntitle: X\ndate:domani\n---\nCorpo", "---\ndate:2025-03-10\nCorpo"])
+def test_a_date_with_no_space_that_cannot_be_read_is_an_error(index, docs, text):
+    path = docs / "orari.md"
+    path.write_text(text, encoding="utf-8")
+    assert list(run(index, docs, str(path)).errors) == [str(path)] and len(index) == 0
+
+
+@pytest.mark.parametrize("text", ["Orario:9-12", "Vedi https://x.it", "update:2025-03-10"])
+def test_other_words_with_a_colon_between_two_rules_are_text(index, docs, text):
+    path = docs / "orari.md"
+    path.write_text(f"---\n{text}\n---\nCorpo", encoding="utf-8")
+    assert run(index, docs, str(path)).errors == {}
+    [found] = index.nearest(WordEmbeddings().embed_query("Corpo"), 5)
+    assert found.date is None and text in found.content
+
+
 @pytest.mark.parametrize("text", ["---\ntitle: X\n---\nCorpo", "---\ndate: '2025-03-10'\n---\nCorpo", "---\nnon chiusa\nCorpo"])
 def test_headers(index, docs, text):
     assert run(index, docs, write(docs, "a.md", text)).errors == {}
