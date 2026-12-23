@@ -202,6 +202,16 @@ def test_find_recipient_finds_the_contact_by_name():
     )
 
 
+def test_effect_is_the_contact_and_the_text_as_the_outbox_keeps_it():
+    from iris.tools.send_message import effect
+
+    store = Store()
+    contact, text = effect(store, "marta", "  Arrivo alle 8 \n")
+    assert (contact.name, text) == ("Marta Rossi", "Arrivo alle 8")
+    assert store.add_message(contact.id, "  Arrivo alle 8 \n").text == text
+    assert effect(store, "marta", "Ciao", contact.channel)[0] == contact
+
+
 def test_find_recipient_raises_for_unknown_and_ambiguous_names():
     from iris.schemas.tools import ToolError
     from iris.tools.send_message import find_recipient

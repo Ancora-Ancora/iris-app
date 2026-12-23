@@ -1,7 +1,8 @@
 """The single tool turn: one request, the calls it asks for, one more request, the answer.
 
-`handle_calls` is the only caller of `registry.execute`: the order of the checks below is what
-keeps a critical call from running without an approval.
+Only `handle_calls` calls `execute` on the registry it is given, which may be a wrapper that passes
+the call on: the order of the checks below is what keeps a critical call from running without an
+approval.
 """
 
 import logging

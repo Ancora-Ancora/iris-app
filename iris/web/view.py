@@ -83,7 +83,7 @@ def _first_line(content: str | None, fallback: str) -> tuple[str, str | None]:
 
 
 def _item(tool: str, status: str, text: str, detail: str | None, arguments: Any, content: str, name: str | None,
-          unsent_text: str | None) -> tuple[str, str | None] | None:
+          asked_text: str | None) -> tuple[str, str | None] | None:
     """What the column lists for a step: its own item when done, else what was not done."""
     if status == "done":
         data = _json(content)
@@ -96,26 +96,26 @@ def _item(tool: str, status: str, text: str, detail: str | None, arguments: Any,
             return name or text, _text(_field(arguments, "text"))
         return None
     if tool == "send_message" and (status == "denied" or (status == "failed" and name)):
-        return texts.message_to(name), unsent_text if status == "denied" else detail
+        return texts.message_to(name), asked_text if status == "denied" else detail
     return text, detail
 
 
 def _read(turn: int, position: int, outcome: Outcome, exchange: Exchange) -> Step:
     call, status = outcome.call, outcome.status
     arguments = _json(call.arguments)
-    query = name = unsent_text = None
+    query = name = asked_text = None
     if call.name == "search_web":
         query = _text(_field(arguments, "query"))
     elif call.name == "send_message":
         asked = next((a for a in exchange.asked if (a.turn, a.position) == (turn, position)), None)
         name = asked.name if asked else (_text(_field(arguments, "to")) if status == "done" else None)
-        unsent_text = asked.text if asked else None
+        asked_text = asked.text if asked else None
     text = texts.step_text(call.name, status, query=query, name=name)
     if status == "done":
         detail = _detail(call.name, outcome.result.content)
     else:
         detail = _text(outcome.result.error) if status == "failed" else None
-    item = _item(call.name, status, text, detail, arguments, outcome.result.content, name, unsent_text)
+    item = _item(call.name, status, text, detail, arguments, outcome.result.content, name, asked_text)
     return Step(call.name, status, text, detail, item, (turn, position))
 
 
@@ -202,7 +202,7 @@ def _message(asked: Asked, step: Step | None) -> dict:
     """A message put to the person with its outcome; the box texts are the page's."""
     outcome, title, why, details = "waiting", None, None, None
     if asked.answer is Answer.NO:
-        outcome, title, why = "refused", texts.MESSAGE_NOT_SENT, texts.NOT_SENT_BY_CHOICE
+        outcome, title, why = "denied", texts.MESSAGE_NOT_SENT, texts.NOT_SENT_BY_CHOICE
     elif asked.answer is Answer.YES:
         if step is None:  # approved, and what the send came to is not known yet
             outcome, title = "sending", texts.MESSAGE_SENDING
@@ -273,7 +273,7 @@ def _column(state: ConversationState) -> dict:
     return column
 
 
-def _pending(state: ConversationState) -> tuple[dict | None, dict | None]:
+def _pending_and_waiting(state: ConversationState) -> tuple[dict | None, dict | None]:
     """The Pending call for the thread, and its entry on top of the column."""
     asked = state.pending
     if asked is None:
@@ -295,7 +295,7 @@ def _pending(state: ConversationState) -> tuple[dict | None, dict | None]:
 def page(state: ConversationState) -> dict:
     """The whole Conversation as the page shows it, JSON-ready."""
     column = _column(state)
-    pending, column["waiting"] = _pending(state)
+    pending, column["waiting"] = _pending_and_waiting(state)
     return {
         "id": state.id,
         "working": state.working,

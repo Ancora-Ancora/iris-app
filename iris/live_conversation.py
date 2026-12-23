@@ -454,11 +454,7 @@ class LiveConversation:
         try:
             if call.name != send_message.SPEC.name:
                 raise ValueError("no effect known for this call")
-            arguments = json.loads(call.arguments)
-            contact = send_message.find_recipient(
-                conversation.store, arguments["to"], arguments.get("channel")
-            )
-            text = arguments["text"].strip()
+            contact, text = send_message.effect(conversation.store, **json.loads(call.arguments))
         except Exception as error:  # the registry checked the call: whatever is left is a doubt
             _log.warning("the effect of a call is not known, call denied: %s", type(error).__name__)
             self._add_step(conversation, denial)

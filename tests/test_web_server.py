@@ -536,7 +536,7 @@ def test_a_no_then_a_yes_on_the_same_number_is_not_open():
     assert (again.status_code, again.json()) == (409, {"error": "not_open"})
     assert_protected(again)
     outcomes = [m["outcome"] for m in client.get(STATE).json()["exchanges"][0]["messages"]]
-    assert outcomes == ["refused"]
+    assert outcomes == ["denied"]
     assert end(live, threads) == []
 
 

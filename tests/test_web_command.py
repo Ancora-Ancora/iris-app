@@ -540,7 +540,7 @@ def test_standard_input_is_not_read_while_a_call_waits(tmp_path):
         assert child.client.get("/api/conversation").json()["pending"] is not None
         decide(child.client, approve=False)
         state = state_at_rest(child.client)
-        assert [m["outcome"] for m in state["exchanges"][0]["messages"]] == ["refused"]
+        assert [m["outcome"] for m in state["exchanges"][0]["messages"]] == ["denied"]
         child.interrupt()
         assert (child.wait(5), child.err()) == (0, "\n[no effects]\n")
         child.process.stdin.close()

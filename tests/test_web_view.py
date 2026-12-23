@@ -56,7 +56,7 @@ def live(provider, *, policy=ContextPolicy(), controller=None) -> LiveConversati
 
 
 def not_sent(turn, position, name, channel, address, text, *, number=1, answer=Answer.NO):
-    """A message put to the person, by default refused."""
+    """A message put to the person, by default denied."""
     return Asked(number, turn, position, name, channel, address, text, answer)
 
 
@@ -242,7 +242,7 @@ def test_a_message_not_sent_names_its_recipient_and_goes_in_messages():
     assert texts(exchange) == ["Ha salvato una nota", "Messaggio a Marta Rossi non inviato"]
     assert exchange["steps"][1]["status"] == "denied"
     (message,) = exchange["messages"]
-    assert message["outcome"] == "refused"
+    assert message["outcome"] == "denied"
     assert {k: message[k] for k in ("name", "channel", "address", "text")} == {
         "name": "Marta Rossi", "channel": "telegram", "address": "@marta_rossi", "text": "Arrivo alle 8",
     }
@@ -549,10 +549,10 @@ def test_a_failed_note_and_reminder_carry_the_error_as_detail():
 
 
 @pytest.mark.parametrize("answer", [Answer.WAITING, Answer.YES])
-def test_a_message_not_refused_is_not_refused(answer):
+def test_a_message_not_denied_is_not_shown_as_denied(answer):
     asked = not_sent(1, 0, "Marta Rossi", "telegram", "@marta_rossi", "Ciao", answer=answer)
     (message,) = by_hand(ok(call("send_message")), asked=[asked])["messages"]
-    assert message["outcome"] != "refused"
+    assert message["outcome"] != "denied"
 
 
 def column_of(*exchanges, working=False):
@@ -718,11 +718,11 @@ def test_a_message_approved_and_not_yet_sent_asks_nothing():
     assert view["pending"] is None and view["column"]["waiting"] is None
 
 
-def test_a_message_refused_by_choice():
+def test_a_message_denied_by_choice():
     view = with_asked(bad(call("send_message"), DENIED), answer=Answer.NO)
     (message,) = view["exchanges"][0]["messages"]
     assert (message["outcome"], message["title"], message["why"]) == (
-        "refused", "Messaggio non inviato", "Hai scelto di non inviarlo.",
+        "denied", "Messaggio non inviato", "Hai scelto di non inviarlo.",
     )
     assert view["column"]["missed"] == [{"title": "Messaggio a Marta Rossi", "text": "Arrivo alle 8", "exchange": 0}]
 

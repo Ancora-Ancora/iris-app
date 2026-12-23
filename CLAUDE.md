@@ -80,7 +80,7 @@ an empty value counts as unset. See `README.md`.
   (`iris/harness/scripted.py`); `LiveConversation` with `.decide`, the refusals `Busy`, `Closed`
   and `NotOpen`, `ConversationState.pending`, `Exchange.asked` and `.current`, `Asked` and `Answer`
   (`iris/live_conversation.py`), on which any channel that approves a Pending call builds;
-  `find_recipient` (`iris/tools/send_message.py`); `page` and its `pending` key (`iris/web/view.py`).
+  `find_recipient` and `effect` (`iris/tools/send_message.py`); `page` and its `pending` key (`iris/web/view.py`).
 - Text rules, kept in one place each: invisible characters are refused and a text with no visible
   character is blank (`iris/schemas/text.py`); a duplicate key in tool arguments is an error, and an
   error text has at most 10 problems of 200 characters, never repeating the received value
@@ -91,8 +91,9 @@ an empty value counts as unset. See `README.md`.
 - Only `handle_calls` (`iris/harness/tool_turn.py`) calls `execute` on the registry it is given;
   `run_turn` and `AgentLoop` reach tools only through it. That registry may be a wrapper that passes
   the call on, as `_Watched` (`iris/live_conversation.py`) does to record each outcome at once. The order of its checks keeps a critical call from
-  running without approval. A critical tool must have a `preview` (what it would really do),
-  which is what the person sees; the registry refuses to register one without.
+  running without approval. A critical tool must have a `preview` (what it would really do); the
+  registry refuses to register one without. At the terminal the person sees the preview; the page
+  shows the same effect in its own words, from `effect` (`iris/tools/send_message.py`).
 - Callers (`iris/llm_hello.py`, `iris/structured_hello.py`, `iris/tools_hello.py`,
   `iris/agent_hello.py`, `iris/chat.py`, `iris/web/__main__.py`, `iris/demo_ciclo.py`) never name a vendor; vendor code and translation stay in
   `iris/providers/`.
