@@ -3,62 +3,122 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light">
+<meta name="color-scheme" content="light dark">
 <title>IRIS</title>
+<script src="/static/theme.js"></script>
 <link rel="stylesheet" href="/static/style.css">
 <script type="module" src="/static/app.js"></script>
 </head>
 <body data-waiting-title="Aspetta te · IRIS" data-waiting-news="aspetta la tua decisione">
-<main>
-  <section class="talk">
-    <header><h1>IRIS</h1><button class="quiet" id="new" type="button" disabled>Nuova conversazione</button></header>
+<nav id="menu" class="menu" aria-label="Menu">
+  <div class="brand"><b>IRIS</b><button class="icon" id="close-menu" type="button" aria-label="Chiudi il menu"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v10H2zM6 3v10"/></svg></button></div>
+  <ul>
+    <li><button class="entry" id="new" type="button" data-closes disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg><span>Nuova conversazione</span></button></li>
+    <li><a class="entry" href="#attesa" data-entry="attesa"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 11V7a4 4 0 018 0v4l1 1H3zM7 14h2"/></svg><span>In attesa</span><span class="badge" id="count" hidden></span></a></li>
+  </ul>
+  <h2 id="menu-lavoro">Lavoro</h2>
+  <ul aria-labelledby="menu-lavoro">
+    <li><span class="entry off" title="Non ancora disponibile"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h3l2-4 2 8 2-4h3"/></svg><span>Attività</span> <span class="sr">Non ancora disponibile</span></span></li>
+    <li><span class="entry off" title="Non ancora disponibile"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10v9H3zM3 7h10M6 2v3M10 2v3"/></svg><span>Pianificazioni</span> <span class="sr">Non ancora disponibile</span></span></li>
+    <li><span class="entry off" title="Non ancora disponibile"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6h9l-2-2M13 10H4l2 2"/></svg><span>Webhook</span> <span class="sr">Non ancora disponibile</span></span></li>
+  </ul>
+  <h2 id="menu-dati">Dati</h2>
+  <ul aria-labelledby="menu-dati">
+    <li><a class="entry" href="#archivio" data-entry="archivio"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v3H2zM3 6v7h10V6M6 9h4"/></svg><span>Archivio</span></a></li>
+    <li><a class="entry" href="#posta" data-entry="posta"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8l12-5-4 11-3-5z"/></svg><span>Posta in uscita</span></a></li>
+    <li><span class="entry off" title="Non ancora disponibile"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2a6 6 0 100 12A6 6 0 008 2zM8 6a2 2 0 100 4 2 2 0 000-4z"/></svg><span>Memoria</span> <span class="sr">Non ancora disponibile</span></span></li>
+    <li><span class="entry off" title="Non ancora disponibile"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h4l1 1 1-1h4v10H9l-1 1-1-1H3zM8 4v9"/></svg><span>Conoscenza</span> <span class="sr">Non ancora disponibile</span></span></li>
+    <li><span class="entry off" title="Non ancora disponibile"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2h5l3 3v9H4zM9 2v3h3"/></svg><span>File</span> <span class="sr">Non ancora disponibile</span></span></li>
+  </ul>
+  <h2 id="menu-controllo">Controllo</h2>
+  <ul aria-labelledby="menu-controllo">
+    <li><span class="entry off" title="Non ancora disponibile"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h10"/></svg><span>Esecuzioni</span> <span class="sr">Non ancora disponibile</span></span></li>
+    <li><span class="entry off" title="Non ancora disponibile"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l5 2v4c0 3-2 5-5 6-3-1-5-3-5-6V4z"/></svg><span>Sicurezza</span> <span class="sr">Non ancora disponibile</span></span></li>
+    <li><span class="entry off" title="Non ancora disponibile"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8l3 4 7-8"/></svg><span>Valutazioni</span> <span class="sr">Non ancora disponibile</span></span></li>
+    <li><span class="entry off" title="Non ancora disponibile"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2h4M7 2v4l-4 7h10L9 6V2"/></svg><span>Laboratorio</span> <span class="sr">Non ancora disponibile</span></span></li>
+  </ul>
+  <ul class="open-one" id="open-one" hidden>
+    <li><a class="entry" href="#" data-entry=""><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h10v8H8l-3 3v-3H3z"/></svg><span id="open-title"></span></a></li>
+  </ul>
+  <p class="unsaved">Le conversazioni non vengono ancora salvate.</p>
+  <ul class="foot">
+    <li><span class="entry off" title="Non ancora disponibile"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 12l8-8M6 4h6v6"/></svg><span>Operatore</span> <span class="sr">Non ancora disponibile</span></span></li>
+    <li><span class="entry off" title="Non ancora disponibile"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 6a2 2 0 100 4 2 2 0 000-4zM8 2v2M8 12v2M2 8h2M12 8h2M4 4l1 1M11 11l1 1M12 4l-1 1M5 11l-1 1"/></svg><span>Impostazioni</span> <span class="sr">Non ancora disponibile</span></span></li>
+    <li><button class="entry" id="theme" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2a6 6 0 100 12zM8 2a6 6 0 010 12"/></svg><span>Tema</span><small id="theme-name" data-system="Sistema" data-light="Chiaro" data-dark="Scuro">Sistema</small></button></li>
+    <li><span class="entry off" title="Non ancora disponibile"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 3H3v10h4M7 8h7l-2-2M14 8l-2 2"/></svg><span>Esci</span> <span class="sr">Non ancora disponibile</span></span></li>
+  </ul>
+</nav>
+<div class="shade" id="shade"></div>
 
-    <div class="thread" id="thread" role="region" aria-label="Conversazione" tabindex="0">
-      <div class="empty" id="empty" hidden>
-        <h2>Cosa ti serve?</h2>
-        <ul class="examples">
-          <li><button type="button">Cerca una ricetta e salvala in una nota</button></li>
-          <li><button type="button">Ricordami di chiamare il dentista</button></li>
-          <li><button type="button">Scrivi a Marta che arrivo alle 8</button></li>
-        </ul>
+<div class="page" id="page">
+  <header class="top">
+    <button class="icon" id="open-menu" type="button" aria-expanded="false" aria-controls="menu" aria-label="Apri il menu" data-marked-label="Apri il menu: qualcosa ti aspetta"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12"/></svg></button>
+    <h1 id="title">Nuova conversazione</h1>
+  </header>
+  <p class="alert" id="offline" hidden>IRIS non risponde. Riprovo da sola.</p>
+  <main>
+    <section class="view talk" data-view="" data-title="Nuova conversazione">
+      <div class="scroll" id="thread" role="region" aria-label="Conversazione" tabindex="0"><div class="column">
+        <div class="empty" id="empty" hidden>
+          <p>Nessun messaggio in questa conversazione. Scrivi a IRIS qui sotto.</p>
+          <ul class="examples">
+            <li><button type="button">Cerca una ricetta e salvala in una nota</button></li>
+            <li><button type="button">Ricordami di chiamare il dentista</button></li>
+            <li><button type="button">Scrivi a Marta che arrivo alle 8</button></li>
+          </ul>
+        </div>
+        <div id="exchanges"></div>
+      </div></div>
+
+      <div class="write">
+        <p class="alert" data-refusal="busy" hidden>Richiesta non inviata: IRIS stava già seguendo un'altra richiesta.</p>
+        <p class="alert" data-refusal="closed" hidden>Richiesta non inviata: la conversazione che vedevi è finita. Qui sopra c'è quella nuova.</p>
+        <p class="alert" data-refusal="silent" hidden>Non so se la richiesta è arrivata: prima di inviarla di nuovo, controlla se compare qui sopra.</p>
+        <p class="alert" data-refusal="other" hidden>Richiesta non inviata: IRIS non può accettare questo testo.</p>
+        <p class="alert" data-refusal="restart-closed" hidden>La conversazione che vedevi era già finita. Qui sopra c'è quella aperta ora.</p>
+        <p class="alert" data-refusal="decide-closed" hidden>Con la tua risposta non è stato inviato niente: la conversazione che vedevi era già finita. Qui sopra c'è quella aperta ora.</p>
+        <p class="alert" data-refusal="restart-silent" hidden>Non so se la nuova conversazione è iniziata: guarda se ci sono ancora i messaggi di prima.</p>
+
+        <form class="composer" id="composer">
+          <label class="sr" for="draft">Richiesta</label>
+          <textarea id="draft" rows="2" placeholder="Scrivi a IRIS. Invio per mandare, Maiusc+Invio per andare a capo" data-working="IRIS sta lavorando" data-pending="Prima decidi sul messaggio in attesa"></textarea>
+          <p class="hold" id="hold" hidden>Prima decidi sul messaggio in attesa</p>
+          <div class="row">
+            <span class="attach off" title="Non ancora disponibile">Allega <span class="sr">Non ancora disponibile</span></span>
+            <label class="keep"><input type="checkbox" id="keep"> Tieni a mente</label>
+            <button class="send" id="send" disabled>Invia</button>
+          </div>
+        </form>
       </div>
-      <div id="exchanges"></div>
-    </div>
+    </section>
 
-    <p class="alert" id="offline" hidden>IRIS non risponde. Riprovo da sola.</p>
-    <p class="alert" data-refusal="busy" hidden>Richiesta non inviata: IRIS stava già seguendo un'altra richiesta.</p>
-    <p class="alert" data-refusal="closed" hidden>Richiesta non inviata: la conversazione che vedevi è finita. Qui sopra c'è quella nuova.</p>
-    <p class="alert" data-refusal="silent" hidden>Non so se la richiesta è arrivata: prima di inviarla di nuovo, controlla se compare qui sopra.</p>
-    <p class="alert" data-refusal="other" hidden>Richiesta non inviata: IRIS non può accettare questo testo.</p>
-    <p class="alert" data-refusal="restart-closed" hidden>La conversazione che vedevi era già finita. Qui sopra c'è quella aperta ora.</p>
-    <p class="alert" data-refusal="decide-closed" hidden>Con la tua risposta non è stato inviato niente: la conversazione che vedevi era già finita. Qui sopra c'è quella aperta ora.</p>
-    <p class="alert" data-refusal="restart-silent" hidden>Non so se la nuova conversazione è iniziata: guarda se ci sono ancora i messaggi di prima.</p>
+    <section class="view" data-view="attesa" data-title="In attesa" hidden>
+      <div class="scroll" tabindex="0" role="region" aria-label="In attesa"><div class="column">
+      <section class="pile waits" id="waiting" hidden><h2>Apri il messaggio per decidere</h2><ul></ul></section>
+      <p class="nothing">Niente ti aspetta</p>
+      </div></div>
+    </section>
 
-    <button class="bar" id="bar" type="button" aria-expanded="false" aria-controls="desk" hidden>
-      <b id="summary"></b><span class="to-open">Apri</span><span class="to-close">Chiudi</span>
-    </button>
+    <section class="view" data-view="archivio" data-title="Archivio" hidden>
+      <div class="scroll" tabindex="0" role="region" aria-label="Archivio"><div class="column">
+      <p class="simulated">Dati simulati, non conservati.</p>
+      <section class="pile" id="reminders" hidden><h2>Promemoria</h2><ul></ul></section>
+      <section class="pile" id="notes" hidden><h2>Note</h2><ul></ul></section>
+      <section class="pile missed" id="not-saved" hidden><h2>Non salvati</h2><ul></ul></section>
+      <p class="nothing">Qui trovi i promemoria e le note di questa conversazione.</p>
+      </div></div>
+    </section>
 
-    <form class="composer" id="composer">
-      <label class="sr" for="draft">Richiesta</label>
-      <textarea id="draft" rows="1" placeholder="Scrivi a IRIS" data-working="IRIS sta lavorando" data-pending="Prima decidi sul messaggio in attesa"></textarea>
-      <p class="hold" id="hold" hidden>Prima decidi sul messaggio in attesa</p>
-      <div class="row">
-        <label class="keep"><input type="checkbox" id="keep"> Tieni a mente</label>
-        <button class="send" id="send" disabled>Chiedi</button>
-      </div>
-    </form>
-  </section>
-
-  <aside class="desk" id="desk" tabindex="-1" aria-labelledby="desk-title">
-    <header><h2 id="desk-title">Questa conversazione</h2><span>Simulato, non conservato</span></header>
-    <section class="pile waiting" id="waiting" hidden><ul></ul></section>
-    <section class="pile" id="messages" hidden><h3>Messaggi inviati</h3><ul></ul></section>
-    <section class="pile" id="reminders" hidden><h3>Promemoria</h3><ul></ul></section>
-    <section class="pile" id="notes" hidden><h3>Note</h3><ul></ul></section>
-    <section class="pile missed" id="missed" hidden><h3>Non fatto</h3><ul></ul></section>
-    <p class="nothing" id="nothing" hidden>Qui trovi note, promemoria e messaggi di questa conversazione.</p>
-  </aside>
-</main>
+    <section class="view" data-view="posta" data-title="Posta in uscita" hidden>
+      <div class="scroll" tabindex="0" role="region" aria-label="Posta in uscita"><div class="column">
+      <p class="simulated">Dati simulati, non conservati.</p>
+      <section class="pile" id="sent" hidden><h2>Inviati</h2><ul></ul></section>
+      <section class="pile missed" id="not-sent" hidden><h2>Non inviati</h2><ul></ul></section>
+      <p class="nothing">Qui trovi i messaggi di questa conversazione.</p>
+      </div></div>
+    </section>
+  </main>
+</div>
 
 <dialog id="restart" aria-labelledby="question">
   <div id="question">

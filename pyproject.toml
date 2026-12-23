@@ -22,7 +22,7 @@ dev = ["pytest>=8", "httpx2"]
 include = ["iris*"]
 
 [tool.setuptools.package-data]
-"iris.web" = ["static/*", "static/fonts/*"]
+"iris.web" = ["static/*"]
 
 [tool.pytest.ini_options]
 markers = ["live: calls the real model"]
