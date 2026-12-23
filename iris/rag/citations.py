@@ -27,6 +27,9 @@ _QUOTED = re.compile(
     r'(?=\(?\[|\([^()\n]{1,500}#\d|【|[^«»“”"()\[\]【】\n]{1,200}\.(?:md|txt)#\d)',
     re.I,
 )
+_WORDS = re.compile(r'(?:«((?:[^«»]|«[^«»]*»)+)»|“([^“”]+)”|"([^"\n]+)")')
+_SAME_SENTENCE = re.compile(r"(?:[^«»“”\"\[\]【】\n.!?;]|[.!?;](?!\s+[A-ZÀ-Þ]))*")
+_FAR = 300  # characters between words and an identifier: beyond, they are not of one citation
 _BRACKETS = re.compile(
     r"\[([^\[\]\n]{1,500}#\d[^\[\]\n]{0,500})\]|\(([^()\[\]\n]{1,500}#\d[^()\[\]\n]{0,500})\)|【([^【】\n]{1,500}#\d[^【】\n]{0,500})】"
 )
@@ -98,25 +101,43 @@ def check(answer: str, found: Found) -> list[Checked]:
         if not names:
             continue
         taken.append((match.start(), end))
-        quoted = " ".join((match[1] or match[2] or match[3]).split())
-        one = Checked(quoted)
-        holding = next(((n, s) for n in names for s in found.get(n, ()) if _holds(quoted, s.text)), None)
-        if holding is not None:
-            name, segment = holding
-            one = Checked(quoted, Citation(name, segment.source_ref, quoted), segment.date)
-        checked.setdefault(one, match.start())
-    holding_names = {one.citation.chunk_id for one in checked if one.citation}
-    for match in _BARE.finditer(answer):  # it names a Segment, but no words to look for
-        if match[1] and ("://" in match[1] or _told(answer, match, holding_names)):
+        checked.setdefault(_checked(match, names, found), match.start())
+    words = {m.end(): m for m in _WORDS.finditer(answer) if not any(start <= m.start() < end for start, end in taken)}
+    alone = []
+    for match in _BARE.finditer(answer):
+        if any(start <= match.start() < end for start, end in taken) or (match[1] and "://" in match[1]):
             continue
-        if not any(start <= match.start() < end for start, end in taken):
+        name = _whole(answer, match, found) if match[1] else match[0]
+        if match[1] and (said := _said(answer, match.end() - len(name), words)):
+            checked.setdefault(_checked(said, [name, *_listed(name)], found), said.start())
+        else:  # it names a Segment, but no words to look for
+            alone.append((name, match))
+    held = {one.citation.chunk_id for one in checked if one.citation}
+    for name, match in alone:
+        if not (match[1] and name in held):
             checked.setdefault(Checked(match[0]), match.start())
     return sorted(checked, key=checked.__getitem__)
 
 
-def _told(answer: str, match: re.Match[str], names: set[str]) -> bool:
-    """Whether the identifier that ends there is one of these; a name may hold spaces."""
-    return any(name.endswith(match[1]) and answer.endswith(name, 0, match.end()) for name in names)
+def _checked(words: re.Match[str], names: list[str], found: Found) -> Checked:
+    quoted = " ".join((words[1] or words[2] or words[3]).split())
+    for name in names:
+        for segment in found.get(name, ()):
+            if _holds(quoted, segment.text):
+                return Checked(quoted, Citation(name, segment.source_ref, quoted), segment.date)
+    return Checked(quoted)
+
+
+def _whole(answer: str, match: re.Match[str], found: Found) -> str:
+    """The identifier without brackets that ends there; the name of a document found may hold spaces."""
+    known = [n for n in found if n.endswith(match[1]) and answer.endswith(n, 0, match.end())]
+    return max(known, key=len, default=match[1])
+
+
+def _said(answer: str, at: int, words: dict[int, re.Match[str]]) -> re.Match[str] | None:
+    """The words quoted before the identifier that begins there, in its sentence; each only once."""
+    end = max(answer.rfind(mark, max(0, at - _FAR), at) for mark in "»”\"") + 1
+    return words.pop(end, None) if end and _SAME_SENTENCE.fullmatch(answer, end, at) else None
 
 
 def _names(answer: str, at: int, found: Found) -> tuple[list[str], int]:
