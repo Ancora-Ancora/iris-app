@@ -144,9 +144,11 @@ def test_page_holds_the_words_of_the_views_and_of_a_new_conversation(start):
         "Promemoria",
         "Note",
         "Non salvati",
-        "Le conversazioni non vengono ancora salvate.",
-        "Ricominciare da zero? I messaggi di questa conversazione andranno persi. Note, promemoria e memoria restano.",
-        "Ricomincia",
+        "Nessuna conversazione salvata: la prima comincia scrivendo a IRIS.",
+        "Lasciare questa conversazione? IRIS sta ancora lavorando all'ultima richiesta, che andrà persa. "
+        "Non sono riuscita a salvarla: i messaggi andranno persi. È salvata: la ritrovi nel menu.",
+        "Non riesco a salvare questa conversazione. Riproverò alla prossima risposta.",
+        "Lascia",
         "Annulla",
     ):
         assert text in words
@@ -167,7 +169,7 @@ def test_menu_has_the_entries_of_the_reference_in_order():
         "Lavoro", "Attività", "Pianificazioni", "Webhook",
         "Dati", "Archivio", "Posta in uscita", "Memoria", "Conoscenza", "File",
         "Controllo", "Esecuzioni", "Sicurezza", "Valutazioni", "Laboratorio",
-        "Le conversazioni non vengono ancora salvate.",
+        "Conversazioni", "Nessuna conversazione salvata: la prima comincia scrivendo a IRIS.",
         "Operatore", "Impostazioni", "Tema", "Esci",
     ]  # fmt: skip
 
@@ -241,10 +243,7 @@ def test_only_the_theme_and_the_menu_are_kept_in_the_browser():
 
 def test_a_new_conversation_with_no_answer_is_told_wherever_the_person_looks(start):
     """The notice stands by itself: it does not say where the messages are."""
-    words = (
-        "Non so se la nuova conversazione è iniziata: guarda se ci sono ancora i messaggi di prima."
-    )
-    assert words in start.texts
+    assert "Non so se la conversazione è cambiata: guarda quale vedi qui sopra." in start.texts
 
 
 def test_dialog_starts_closed_on_the_harmless_choice(start):

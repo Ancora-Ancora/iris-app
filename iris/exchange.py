@@ -10,6 +10,7 @@ from functools import cache
 
 from pydantic import TypeAdapter
 
+from iris.harness.database import DatabaseError
 from iris.harness.problems import one_line
 from iris.harness.tool_turn import Outcome
 from iris.schemas.run import AgentRun, Turn
@@ -81,8 +82,11 @@ def exchanges_as_text(exchanges: Sequence[Exchange]) -> str:
 
 
 def read_exchanges(text: str | None) -> tuple[Exchange, ...]:
-    """The exchanges of a record, none without one; `ValueError` when it cannot be read."""
-    return () if text is None else _exchanges().validate_json(text)
+    """The exchanges of a record, none without one; `DatabaseError` when it cannot be read."""
+    try:
+        return () if text is None else _exchanges().validate_json(text)
+    except ValueError:  # its text would repeat the record
+        raise DatabaseError("cannot use the saved conversation: its record cannot be read") from None
 
 
 @cache

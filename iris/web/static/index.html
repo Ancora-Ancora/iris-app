@@ -37,10 +37,12 @@
     <li><span class="entry off" title="Non ancora disponibile"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8l3 4 7-8"/></svg><span>Valutazioni</span> <span class="sr">Non ancora disponibile</span></span></li>
     <li><span class="entry off" title="Non ancora disponibile"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2h4M7 2v4l-4 7h10L9 6V2"/></svg><span>Laboratorio</span> <span class="sr">Non ancora disponibile</span></span></li>
   </ul>
-  <ul class="open-one" id="open-one" hidden>
+  <h2 id="menu-conversazioni">Conversazioni</h2>
+  <ul id="open-one" aria-labelledby="menu-conversazioni" hidden>
     <li><a class="entry" href="#" data-entry=""><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h10v8H8l-3 3v-3H3z"/></svg><span id="open-title"></span></a></li>
   </ul>
-  <p class="unsaved">Le conversazioni non vengono ancora salvate.</p>
+  <ul id="saved" aria-labelledby="menu-conversazioni" hidden></ul>
+  <p class="no-saved" id="no-saved" hidden>Nessuna conversazione salvata: la prima comincia scrivendo a IRIS.</p>
   <ul class="foot">
     <li><span class="entry off" title="Non ancora disponibile"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 12l8-8M6 4h6v6"/></svg><span>Operatore</span> <span class="sr">Non ancora disponibile</span></span></li>
     <li><span class="entry off" title="Non ancora disponibile"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 6a2 2 0 100 4 2 2 0 000-4zM8 2v2M8 12v2M2 8h2M12 8h2M4 4l1 1M11 11l1 1M12 4l-1 1M5 11l-1 1"/></svg><span>Impostazioni</span> <span class="sr">Non ancora disponibile</span></span></li>
@@ -71,13 +73,16 @@
       </div></div>
 
       <div class="write">
+        <p class="alert" id="unsaved" hidden>Non riesco a salvare questa conversazione. Riproverò alla prossima risposta.</p>
         <p class="alert" data-refusal="busy" hidden>Richiesta non inviata: IRIS stava già seguendo un'altra richiesta.</p>
         <p class="alert" data-refusal="closed" hidden>Richiesta non inviata: la conversazione che vedevi è finita. Qui sopra c'è quella nuova.</p>
         <p class="alert" data-refusal="silent" hidden>Non so se la richiesta è arrivata: prima di inviarla di nuovo, controlla se compare qui sopra.</p>
         <p class="alert" data-refusal="other" hidden>Richiesta non inviata: IRIS non può accettare questo testo.</p>
         <p class="alert" data-refusal="restart-closed" hidden>La conversazione che vedevi era già finita. Qui sopra c'è quella aperta ora.</p>
         <p class="alert" data-refusal="decide-closed" hidden>Con la tua risposta non è stato inviato niente: la conversazione che vedevi era già finita. Qui sopra c'è quella aperta ora.</p>
-        <p class="alert" data-refusal="restart-silent" hidden>Non so se la nuova conversazione è iniziata: guarda se ci sono ancora i messaggi di prima.</p>
+        <p class="alert" data-refusal="restart-silent" hidden>Non so se la conversazione è cambiata: guarda quale vedi qui sopra.</p>
+        <p class="alert" data-refusal="not_saved" hidden>Quella conversazione salvata non si trova più. Sei ancora in quella di prima.</p>
+        <p class="alert" data-refusal="memory" hidden>Non riesco a leggere quello che è salvato. Sei ancora nella conversazione di prima.</p>
 
         <form class="composer" id="composer">
           <label class="sr" for="draft">Richiesta</label>
@@ -136,11 +141,14 @@
 
 <dialog id="restart" aria-labelledby="question">
   <div id="question">
-    <p><strong>Ricominciare da zero?</strong> I messaggi di questa conversazione andranno persi. Note, promemoria e memoria restano.</p>
+    <p><strong>Lasciare questa conversazione?</strong>
+      <span class="busy" hidden>IRIS sta ancora lavorando all'ultima richiesta, che andrà persa.</span>
+      <span class="lost" hidden>Non sono riuscita a salvarla: i messaggi andranno persi.</span>
+      <span class="safe" hidden>È salvata: la ritrovi nel menu.</span></p>
     <p class="leaving" hidden>Il messaggio a <span class="name"></span> in attesa non verrà inviato.</p>
   </div>
   <div class="decide">
-    <button class="yes" id="confirm" type="button">Ricomincia</button>
+    <button class="yes" id="confirm" type="button">Lascia</button>
     <button id="cancel" type="button" autofocus>Annulla</button>
   </div>
 </dialog>
@@ -176,6 +184,10 @@
 
 <template id="thing">
   <li><button class="thing" type="button"><b class="title"></b><span class="more"></span></button></li>
+</template>
+
+<template id="saved-one">
+  <li><button class="entry" type="button" data-closes><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h10v8H8l-3 3v-3H3z"/></svg><span></span></button></li>
 </template>
 
 <template id="still">

@@ -27,6 +27,7 @@ const needServer = document.querySelectorAll("#send, .examples button");
 const refusals = document.querySelectorAll("[data-refusal]");
 const hold = byId("hold");
 const leavingLine = dialog.querySelector(".leaving");
+const savedList = byId("saved");
 const placeholder = draft.placeholder;
 const pageTitle = document.title;
 const things = new WeakMap(); // the entry each item of a view or box was drawn from, as text
@@ -35,6 +36,7 @@ let shown = null; // the last state drawn, as the text it came in
 let conversation = null; // its id
 let drawn = []; // the text of each of its exchanges
 let working = false; // a Run is in progress
+let unsaved = false; // what it says would be lost
 let pending = null; // the message waiting for the person, as the state gives it
 let told = null; // the last one held and told to a screen reader: its Conversation and number
 let noticing = null; // the timer of NOTICING: while it runs, no message can be answered
@@ -46,6 +48,7 @@ let atEnd = true; // the person is looking at the end of the thread
 let place = 0; // where the thread was scrolled to: hidden by another view, it forgets
 let outdated = false; // the state is wanted again at once
 let leaving = null; // the id of the Conversation the open dialog is about
+let wanted = null; // the id of the saved one to open in its place, null for a new one
 let endPause = () => {};
 
 // The keyboard
@@ -219,6 +222,29 @@ function drawName(first) {
   byId("open-one").hidden = !first;
 }
 
+/** The other saved Conversations; null, when they cannot be read, leaves those shown before. */
+function drawSaved(saved, first) {
+  if (saved !== null && things.get(savedList) !== JSON.stringify(saved)) {
+    const focused = document.activeElement.dataset.saved;
+    things.set(savedList, JSON.stringify(saved));
+    savedList.replaceChildren(
+      ...saved.map(({ id, title, date }) => {
+        const item = copy("saved-one");
+        const button = item.querySelector("button");
+        button.dataset.saved = id;
+        button.title = date;
+        button.querySelector("span").textContent = title;
+        return item;
+      }),
+    );
+    if (focused !== undefined) savedButtons().find((button) => button.dataset.saved === focused)?.focus();
+  }
+  savedList.hidden = savedList.children.length === 0;
+  byId("no-saved").hidden = !savedList.hidden || Boolean(first) || saved === null;
+}
+
+const savedButtons = () => [...savedList.querySelectorAll("button")];
+
 /** Mark the request an item came from, and bring the person there. */
 function goTo(position) {
   showView("");
@@ -273,6 +299,9 @@ function draw(state, text) {
   });
   drawViews(state);
   drawName(state.exchanges[0]);
+  drawSaved(state.saved, state.exchanges[0]);
+  unsaved = state.unsaved;
+  byId("unsaved").hidden = !unsaved;
   byId("empty").hidden = state.exchanges.length > 0;
   working = state.working;
   drawPending(state.waiting[0]);
@@ -320,8 +349,12 @@ function holdAnswers() {
   drawControls();
 }
 
-/** The confirmation of a new Conversation says that the message waiting in the one it ends will not be sent. */
+/** The confirmation says what is lost with the Conversation it ends, also when that changes while it is open. */
 function drawLeaving() {
+  const open = conversation === leaving;
+  dialog.querySelector(".busy").hidden = !open || !working;
+  dialog.querySelector(".lost").hidden = !open || !unsaved;
+  dialog.querySelector(".safe").hidden = !open || working || unsaved;
   leavingLine.hidden = !pending || conversation !== leaving;
   leavingLine.querySelector(".name").textContent = pending?.name ?? "";
 }
@@ -334,6 +367,7 @@ function drawControls() {
     for (const button of needServer) button.disabled = !ready;
     restartButton.disabled = !online && drawn.length > 0; // an empty one is only shown
     confirmButton.disabled = !online || sending;
+    for (const button of savedButtons()) button.disabled = !online || sending;
     for (const button of thread.querySelectorAll(".decide button")) button.disabled = !canDecide();
   });
   draft.placeholder = pending ? draft.dataset.pending : working ? draft.dataset.working : placeholder;
@@ -448,14 +482,15 @@ async function decide(number, approve) {
   updateNow();
 }
 
-/** End the Conversation `id` and start a new one; the text being written stays. */
-async function restart(id) {
+/** Leave the Conversation `id` for the saved one, or for a new one; the text being written stays. */
+async function restart(id, saved) {
   if (!online || sending) return;
-  const code = await act("/api/conversation", { conversation: id });
+  const code = await act("/api/conversation", { conversation: id, saved });
   if (code === null) {
-    announce(byId("empty").querySelector("p").textContent);
+    announce(saved === null ? byId("empty").querySelector("p").textContent : byId("title").textContent);
   } else {
-    drawRefusal(code === "closed" ? "restart-closed" : "restart-silent");
+    const own = { closed: "restart-closed", [SILENT]: "restart-silent" };
+    drawRefusal(own[code] ?? code);
     updateNow();
   }
 }
@@ -512,11 +547,26 @@ for (const view of views) {
   });
 }
 
-restartButton.addEventListener("click", () => {
-  if (drawn.length === 0) return showView(""); // nothing to lose
+/** Leave the open Conversation, asking first when something would be lost. */
+function leave(saved) {
   leaving = conversation; // if another page starts a new one meanwhile, that one is not lost
-  drawLeaving();
-  dialog.showModal();
+  wanted = saved;
+  if (working || unsaved) {
+    drawLeaving();
+    dialog.showModal();
+  } else {
+    showView("");
+    restart(leaving, wanted);
+  }
+}
+
+restartButton.addEventListener("click", () => {
+  if (drawn.length === 0) return showView(""); // it is new already
+  leave(null);
+});
+savedList.addEventListener("click", (event) => {
+  const button = event.target.closest("button");
+  if (button) leave(button.dataset.saved);
 });
 // The browser gives the focus back to the button that opened the dialog, unless it is disabled.
 dialog.addEventListener("close", () => {
@@ -528,7 +578,7 @@ cancelButton.addEventListener("click", () => dialog.close());
 confirmButton.addEventListener("click", () => {
   dialog.close();
   showView("");
-  restart(leaving);
+  restart(leaving, wanted);
 });
 
 const look = () => {

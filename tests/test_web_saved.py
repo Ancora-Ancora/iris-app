@@ -1,0 +1,198 @@
+"""Saved Conversations in the page: saved by itself, listed, opened again."""
+
+import sqlite3
+
+import pytest
+from fastapi.testclient import TestClient
+
+from iris.harness.database import Database
+from iris.harness.memory import MemoryStore
+from iris.harness.scripted import ScriptedProvider, answer, calls
+from iris.harness.state_manager import StateManager
+from iris.harness.turn_controller import TurnController
+from iris.kept import Kept
+from iris.live_conversation import LiveConversation, NotSaved
+from iris.mock_backend.sqlite_store import SqliteStore
+from iris.schemas.context import ContextPolicy
+from iris.web.server import create_app
+from iris.web.view import page
+from tests.fakes import Answering
+
+HERE = "http://localhost:8700"
+NOTE = ("save_note", {"content": "Risotto"})
+MESSAGE = ("send_message", {"to": "Marta Rossi", "text": "Arrivo"})
+
+
+@pytest.fixture
+def path(tmp_path):
+    return tmp_path / "iris.sqlite3"
+
+
+def opened(path, *steps, approve=True, controller=None):
+    db = Database(path)
+    spawn = Answering(approve=approve, timeout=10)
+    provider = ScriptedProvider(steps or [answer("Ciao.")])
+    spawn.live = LiveConversation(
+        provider,
+        "You are IRIS.",
+        policy=ContextPolicy(),
+        controller=controller or TurnController(),
+        kept=Kept(SqliteStore(db, "local"), MemoryStore(db), StateManager(db)),
+        spawn=spawn,
+    )
+    spawn.live.provider = provider
+    return spawn.live
+
+
+def ask(live, text):
+    live.ask(live.state().id, text)
+    return seen(live)
+
+
+def seen(live):
+    return page(live.state(), live.known())
+
+
+def without_numbers(exchanges):
+    return [{**e, "messages": [{**m, "number": 0} for m in e["messages"]]} for e in exchanges]
+
+
+@pytest.mark.parametrize("approve", [True, False])
+def test_found_again_after_the_server(path, approve):
+    first = opened(path, calls(NOTE, MESSAGE), answer("Fatto."), answer("Prego."), approve=approve)
+    ask(first, "Avvisa Marta")
+    before = ask(first, "Grazie")
+    again = opened(path)
+    [saved] = seen(again)["saved"]
+    assert saved["title"] == "Avvisa Marta" and "202" in saved["date"]
+    again.restart(again.state().id, saved["id"])
+    view = seen(again)
+    assert view["id"] == before["id"] and not view["unsaved"] and view["saved"] == []
+    assert without_numbers(view["exchanges"]) == without_numbers(before["exchanges"])
+    for name in ("records", "outbox"):
+        assert view[name] == before[name]
+
+
+def test_going_on_with_a_saved_one(path):
+    first = opened(path, answer("Lo tengo a mente."))
+    ask(first, "Il codice è 4471")
+    again = opened(path, answer("Altro."), answer("4471"), answer("Ciao."))
+    ask(again, "Cose di oggi")
+    other = again.state().id
+    again.restart(other, seen(again)["saved"][0]["id"])
+    ask(again, "Che codice era?")
+    contents = [m["content"] for m in again.provider.requests[-1][0]]
+    assert any("4471" in c for c in contents) and not any("Cose di oggi" in c for c in contents)
+    assert [s["title"] for s in seen(again)["saved"]] == ["Cose di oggi"]
+    again.restart(again.state().id)
+    ask(again, "Nuova")
+    assert not any("4471" in m["content"] for m in again.provider.requests[-1][0])
+    assert [s["title"] for s in seen(again)["saved"]] == ["Il codice è 4471", "Cose di oggi"]
+
+
+def test_numbers_of_the_messages_are_new(path):
+    first = opened(path, calls(MESSAGE), answer("Fatto."))
+    ask(first, "Avvisa Marta")
+    again = opened(path, calls(MESSAGE), answer("Fatto."), calls(MESSAGE), answer("Fatto."))
+    ask(again, "Avvisa anche tu")
+    again.restart(again.state().id, first.state().id)
+    ask(again, "Ancora")
+    numbers = [m["number"] for e in seen(again)["exchanges"] for m in e["messages"]]
+    assert len(set(numbers)) == 2 and 1 not in numbers
+
+
+def test_limit_of_another_program_is_not_told_as_the_one_of_now(path):
+    first = opened(path, calls(NOTE), controller=TurnController(1))
+    assert "1 turno" in ask(first, "Nota")["exchanges"][0]["answer"]
+    again = opened(path, controller=TurnController(5))
+    again.restart(again.state().id, first.state().id)
+    assert seen(again)["exchanges"][0]["answer"] == "Mi sono fermata prima di finire."
+
+
+def block(path):
+    other = sqlite3.connect(path)
+    other.execute("CREATE TRIGGER full BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT, 'x'); END")
+    other.commit()
+    return other
+
+
+def test_a_save_that_fails_is_told_until_one_succeeds(path):
+    live = opened(path)
+    other = block(path)
+    view = ask(live, "Uno")
+    assert view["unsaved"] and view["exchanges"][0]["answer"] == "Ciao."
+    other.execute("DROP TRIGGER full")
+    other.commit()
+    assert not ask(live, "Due")["unsaved"]
+    assert len(StateManager(Database(path)).load(live.state().id).messages) == 4
+
+
+def test_a_request_without_a_run_is_not_saved(path):
+    live = opened(path, answer("Ciao."), RuntimeError("x"))
+    ask(live, "Uno")
+    live._open.loop.run = lambda request: 1 / 0
+    assert not ask(live, "Due")["unsaved"]
+    again = opened(path)
+    again.restart(again.state().id, live.state().id)
+    assert [e["request"] for e in seen(again)["exchanges"]] == ["Uno"]
+
+
+def test_one_abandoned_while_working_is_not_saved(path):
+    live = opened(path)
+    jobs = []
+    live._spawn = jobs.append
+    live.ask(live.state().id, "Uno")
+    live.restart(live.state().id)
+    jobs[0]()
+    assert seen(live)["saved"] == [] and seen(live)["exchanges"] == []
+
+
+def test_not_there_any_more(path):
+    live = opened(path)
+    ask(live, "Uno")
+    before = seen(live)
+    with pytest.raises(NotSaved):
+        live.restart(live.state().id, "niente")
+    client = TestClient(create_app(live, 8700), base_url=HERE, headers={"origin": HERE})
+    body = {"conversation": live.state().id, "saved": "niente"}
+    response = client.post("/api/conversation", json=body)
+    assert (response.status_code, response.json()) == (404, {"error": "not_saved"})
+    assert seen(live) == before
+
+
+def test_opened_through_the_server(path):
+    first = opened(path)
+    ask(first, "Uno")
+    live = opened(path)
+    client = TestClient(create_app(live, 8700), base_url=HERE, headers={"origin": HERE})
+    body = {"conversation": live.state().id, "saved": first.state().id}
+    state = client.post("/api/conversation", json=body).json()
+    assert state["id"] == first.state().id and state["exchanges"][0]["request"] == "Uno"
+
+
+@pytest.mark.parametrize("change", ["record = '{'", "messages = '{'"])
+def test_one_that_cannot_be_read(path, change):
+    first = opened(path)
+    ask(first, "Uno")
+    other = sqlite3.connect(path)
+    other.execute(f"UPDATE sessions SET {change}")
+    other.commit()
+    live = opened(path)
+    before = live.state().id
+    client = TestClient(create_app(live, 8700), base_url=HERE, headers={"origin": HERE})
+    response = client.post("/api/conversation", json={"conversation": before, "saved": first.state().id})
+    assert (response.status_code, response.json()) == (503, {"error": "memory"}) and live.state().id == before
+
+
+def test_the_open_one_chosen_again_changes_nothing(path):
+    live = opened(path)
+    ask(live, "Uno")
+    before = live.state()
+    live.restart(before.id, before.id)
+    assert live.state() is before
+
+
+def test_list_unknown_when_the_file_cannot_be_read(path):
+    live = opened(path)
+    live._kept.memory._db.close()
+    assert seen(live)["saved"] is None

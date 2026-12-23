@@ -91,7 +91,7 @@ class _Conversation:
         self._archive = archive
         self._name = None if found is None else found.state.session_id
         self._title = None if found is None else found.title
-        self._exchanges = [] if found is None else list(_read_record(found))
+        self._exchanges = [] if found is None else list(read_exchanges(found.record))
 
     def add(self, exchange: Exchange) -> None:
         self._exchanges.append(exchange)
@@ -124,13 +124,6 @@ class _Conversation:
         except DatabaseError as error:
             return [f"iris: {one_line(str(error))}"]
         return lines or ["no saved conversations"]
-
-
-def _read_record(found: Checkpoint) -> tuple[Exchange, ...]:
-    try:
-        return read_exchanges(found.record)
-    except ValueError:
-        raise DatabaseError("cannot use the saved conversation: its record cannot be read") from None
 
 
 def _resumed(kept: Kept, name: str, max_read_tokens: int) -> Checkpoint:

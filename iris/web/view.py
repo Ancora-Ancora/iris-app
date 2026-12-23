@@ -20,6 +20,7 @@ _LIMIT_UNITS = {
     StopReason.MAX_TIME: "seconds",
     StopReason.MAX_COST: "tokens",
 }
+_UNKNOWN = Limits(None, None, None)  # of a Run saved by another program
 
 
 @dataclass(frozen=True)
@@ -337,6 +338,19 @@ def _memory(known: Known | None) -> dict:
     return {"readable": known is None or profile is not None, **lists}
 
 
+def _saved(state: ConversationState, known: Known | None) -> list[dict] | None:
+    """The saved Conversations but for the open one; None when they cannot be read."""
+    if known is None:
+        return []
+    if known.profile is None:
+        return None
+    return [
+        {"id": s.session_id, "title": visible_only(s.title), "date": texts.date_text(s.updated_at)}
+        for s in known.saved
+        if s.session_id != state.id
+    ]
+
+
 def _pending_and_waiting(state: ConversationState) -> tuple[dict | None, list[dict]]:
     """The Pending call for the thread, and the list of what waits for the person."""
     asked = state.pending
@@ -365,7 +379,11 @@ def page(state: ConversationState, known: Known | None = None) -> dict:
     return {
         "id": state.id,
         "working": state.working,
-        "exchanges": [_exchange(e, state.limits) for e in state.exchanges],
+        "unsaved": state.unsaved,
+        "exchanges": [
+            _exchange(e, _UNKNOWN if i < state.resumed else state.limits) for i, e in enumerate(state.exchanges)
+        ],
+        "saved": _saved(state, known),
         "pending": pending,
         "waiting": waiting,
         "records": {**views["records"], "earlier": earlier["records"]},

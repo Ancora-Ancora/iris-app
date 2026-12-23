@@ -38,9 +38,9 @@ svg { flex:none; width:17px; height:17px; fill:none; stroke:currentColor; stroke
 .entry:disabled { color:var(--dim); background:none; }
 .badge { margin-left:auto; min-width:20px; padding:1px 6px; border-radius:10px; background:var(--wait); color:var(--on-wait); font-size:12px; font-weight:700; text-align:center; }
 .menu h2 { padding:14px 10px 4px; font-size:12px; font-weight:400; color:var(--soft); }
-.open-one { margin-top:14px; }
-#open-title { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-.unsaved { padding:12px 10px 16px; font-size:13px; color:var(--soft); }
+#open-title,#saved span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+#saved { padding-bottom:12px; }
+.no-saved { padding:12px 10px 16px; font-size:13px; color:var(--soft); }
 .foot { margin-top:auto; padding-top:8px; border-top:1px solid var(--line); }
 .shade { display:none; }
 .menu-closed body { grid-template-columns:minmax(0,1fr); }
@@ -87,7 +87,7 @@ button.thing:hover { border-color:var(--iris); }
 .kept { margin:-4px 0 8px; text-align:right; font-size:13px; color:var(--soft); }
 .stopped { color:var(--bad); font-weight:600; }
 .working { color:var(--soft); }
-summary { cursor:pointer; width:fit-content; margin:-3px 0; padding:9px 0; font-size:14px; color:var(--soft); }
+summary { cursor:pointer; width:fit-content; margin:-4px 0; padding:10px 0; font-size:14px; color:var(--soft); }
 .details { font-size:14px; color:var(--soft); }
 .steps { display:grid; gap:10px; padding:8px 0; }
 .steps li { display:flex; gap:10px; }

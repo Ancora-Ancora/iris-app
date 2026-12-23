@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import pytest
 
 from iris.exchange import Answer, Asked, Exchange, Failure, Fault, exchanges_as_text, read_exchanges, title_of
+from iris.harness.database import DatabaseError
 from iris.schemas.llm import ToolCall, Usage
 from iris.schemas.run import AgentRun, StopReason, Turn
 from iris.schemas.tools import ToolResult
@@ -27,7 +28,7 @@ def test_a_request_without_a_run_is_left_out():
 
 @pytest.mark.parametrize("text", ["", "{", "[{}]", "3"])
 def test_a_record_that_cannot_be_read(text):
-    with pytest.raises(ValueError):
+    with pytest.raises(DatabaseError):
         read_exchanges(text)
 
 
