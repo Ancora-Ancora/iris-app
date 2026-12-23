@@ -131,15 +131,55 @@ def test_only_one_message_of_the_person(messages):
         built(ScriptedProvider([answer("x")]), registry([])).invoke(messages)
 
 
-def test_claude_in_the_loop():
-    from iris.providers.anthropic_provider import AnthropicProvider
-    from tests.test_anthropic_provider import FakeClient, make_response, make_settings
+def test_claude_in_the_loop(monkeypatch):
+    from iris.config import load_settings
+    from iris.harness.gateway import create_provider
+    from tests.test_anthropic_provider import FakeClient, make_response
 
     client = FakeClient(make_response())
-    run = ask(built(AnthropicProvider(make_settings(), client=client), registry([])))
+    monkeypatch.setattr("anthropic.Anthropic", lambda **options: client)
+    monkeypatch.setenv("IRIS_PROVIDER", "anthropic"), monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    run = ask(built(create_provider(load_settings()), registry([])))
     assert run.stop_reason is StopReason.COMPLETED and run.final_message
     [request] = client.calls
     assert request["system"] == "Sei IRIS." and [t["name"] for t in request["tools"]] == ["act"]
+
+
+@pytest.mark.parametrize("name", ["LANGCHAIN_TRACING", "LANGCHAIN_HANDLER"])
+def test_the_old_variables_of_the_framework_change_nothing(monkeypatch, name):
+    monkeypatch.setenv(name, "true")
+    assert ask(built(ScriptedProvider([answer("ok")]), registry([]))).final_message == "ok"
+
+
+def test_the_framework_is_imported_whatever_the_environment():
+    import os
+    import subprocess
+    import sys
+
+    odd = os.environ | {"LANGGRAPH_DEFAULT_RECURSION_LIMIT": "abc"}
+    assert subprocess.run([sys.executable, "-c", "import iris.harness.agent"], env=odd, capture_output=True).returncode == 0
+
+
+def test_memory_does_not_grow_with_the_square_of_the_turns():
+    import tracemalloc
+
+    from iris.harness.turn_controller import TurnController
+
+    class Forgetful(ScriptedProvider):
+        def complete(self, messages, tools=None):
+            self.requests.clear()  # or what grows is the record of this double
+            return super().complete(messages, tools)
+
+    def peak(turns):
+        agent = built(Forgetful([calls(("act", {"x": 1}))]), registry([]), controller=TurnController(turns))
+        tracemalloc.start()
+        assert len(ask(agent).turns) == turns
+        used = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        return used
+
+    peak(5)  # what is loaded once
+    assert peak(120) < 8 * peak(30)
 
 
 def test_calls_without_content():

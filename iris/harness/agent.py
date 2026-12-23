@@ -7,10 +7,22 @@ through `handle_calls`, and each request is the Context built by the `ContextMan
 from __future__ import annotations
 
 import logging
+import os
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
+
+# Variables of the framework that break it, at import or at each Run; none of them is for IRIS.
+_IGNORED = ("LANGGRAPH_DEFAULT_RECURSION_LIMIT", "LANGCHAIN_TRACING", "LANGCHAIN_HANDLER")
+
+
+def _ignore_environment() -> None:
+    for name in _IGNORED:
+        os.environ.pop(name, None)
+
+
+_ignore_environment()
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import AgentMiddleware, hook_config
@@ -19,7 +31,6 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.tools import StructuredTool
 from langgraph.checkpoint.base import BaseCheckpointSaver
-from langgraph.checkpoint.memory import InMemorySaver
 from langsmith import tracing_context
 from pydantic import PrivateAttr
 
@@ -278,13 +289,14 @@ class Agent:
             _Bridge(run),
             tools,
             middleware=[_RunMiddleware(run)],
-            checkpointer=self._checkpointer or InMemorySaver(),
+            checkpointer=self._checkpointer,
         )
         config = {
             "configurable": {"thread_id": run.id},
             # Above what the limit of Turns allows: ours is the one that ends a Run.
             "recursion_limit": _STEPS_PER_TURN * (self._parts.controller.max_turns + 2),
         }
+        _ignore_environment()
         try:
             with tracing_context(enabled=False):  # nothing goes to a tracing service, ever
                 graph.invoke({"messages": [HumanMessage(text)]}, config)
@@ -313,8 +325,8 @@ def build_agent(
     """An Agent on the framework.
 
     With a `context` the system prompt is the one it holds, and the caller keeps each finished Run
-    in it; without, the Agent has its own. `checkpointer` holds the steps of the Run in progress,
-    in memory unless given: never the Conversation, which is the Context's.
+    in it; without, the Agent has its own. `checkpointer`, when given, holds the steps of
+    the Run in progress: never the Conversation, which is the Context's.
     """
     own = context is None
     parts = _Parts(
