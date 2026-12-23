@@ -16,6 +16,7 @@ except ImportError:  # e.g. Windows, whose terminal edits the line itself
     pass
 
 from iris.config import ConfigError, Settings, context_policy, load_settings
+from iris.exchange import Exchange, exchanges_as_text, read_exchanges, title_of
 from iris.gates.approval import ApprovalGate, ask_on_terminal, deny_all
 from iris.harness.context_archive import ContextArchive
 from iris.harness.context_manager import ContextManager
@@ -24,10 +25,12 @@ from iris.harness.gateway import ProviderError, create_provider
 from iris.harness.loop import AgentLoop
 from iris.harness.problems import one_line
 from iris.harness.prompt_loader import load_system_prompt
+from iris.harness.state_manager import Checkpoint, StateManager
 from iris.harness.turn_controller import TurnController
 from iris.kept import Kept, memory_lines, open_kept, print_kept_effects
 from iris.run_output import context_log, limits_warning, measures_line, print_turn, stop_line
 from iris.schemas.context import BUDGET_EXCEEDED
+from iris.schemas.memory import SessionState
 from iris.schemas.run import AgentRun, StopReason
 from iris.schemas.text import is_blank, visible_only
 from iris.tools import build_registry
@@ -37,6 +40,9 @@ _PROTECT = "!"
 _EXIT = "/exit"
 _MEASURES = "/context"
 _MEMORY = "/memory"
+_SAVE = "/save"
+_SAVED = "/saved"
+_KNOWN = f"{_MEASURES}, {_MEMORY}, {_SAVE} name, {_SAVED} or {_EXIT}"
 _COMMAND = re.compile(r"/[^\s/]*")  # `/etc/hosts what is it?` is a message
 _SURROGATES = re.compile("[\ud800-\udfff]")
 _CONTEXT_FULL = "[the context is full: write a shorter message or open a new chat]"
@@ -47,7 +53,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         prog="iris.chat",
         description="Talk with IRIS, one message per line (actions are simulated; notes, reminders and memory are kept on this computer).",
         epilog=f"{_PROTECT}text keeps a message in the context for the whole chat; "
-        f"{_MEASURES} shows the measures of the context, {_MEMORY} what IRIS remembers; {_EXIT} or Ctrl-C ends.",
+        f"{_MEASURES} shows the measures of the context, {_MEMORY} what IRIS remembers; "
+        f"{_SAVE} name saves the conversation, {_SAVED} lists the saved ones; {_EXIT} or Ctrl-C ends.",
     )
     parser.add_argument("--model", help="model name (overrides IRIS_MODEL)")
     parser.add_argument("--identity", help="identity file (overrides IRIS_IDENTITY)")
@@ -69,10 +76,71 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--budget", help="most tokens of one request (overrides IRIS_CONTEXT_MAX_TOKENS)"
     )
+    parser.add_argument("--resume", metavar="NAME", help="go on with a saved conversation")
     return parser.parse_args(argv)
 
 
-def _open(args: argparse.Namespace) -> tuple[Settings, Kept, ContextManager, AgentLoop]:
+class _Conversation:
+    """What the chat needs to save its Conversation: the name it has, and what the person saw."""
+
+    def __init__(
+        self, states: StateManager, context: ContextManager, archive: ContextArchive, found: Checkpoint | None
+    ) -> None:
+        self._states = states
+        self._context = context
+        self._archive = archive
+        self._name = None if found is None else found.state.session_id
+        self._title = None if found is None else found.title
+        self._exchanges = [] if found is None else list(_read_record(found))
+
+    def add(self, exchange: Exchange) -> None:
+        self._exchanges.append(exchange)
+
+    def save(self, name: str) -> str:
+        """Save under the name, or under the one it has when blank; the line to show."""
+        name = name or self._name or ""
+        if not name:
+            return f"iris: not saved: write {_SAVE} and a name"
+        messages = self._context.conversation()
+        if not messages:
+            return "iris: not saved: the conversation is empty"
+        try:
+            if name != self._name and self._states.load(name) is not None:
+                return f"iris: not saved: another conversation is saved as {one_line(name)}"
+            title = self._title or title_of(self._exchanges)
+            record = exchanges_as_text(self._exchanges)
+            self._states.write(Checkpoint(SessionState(name, messages), self._archive, title, record))
+        except (ValueError, DatabaseError) as error:
+            return f"iris: not saved: {one_line(str(error))}"
+        self._name, self._title = name, title
+        return f"[saved as {one_line(name)}: go on with --resume]"
+
+    def saved(self) -> list[str]:
+        try:
+            lines = [
+                one_line(f"{s.updated_at.astimezone():%Y-%m-%d %H:%M} {s.session_id}: {s.title}")
+                for s in self._states.saved()
+            ]
+        except DatabaseError as error:
+            return [f"iris: {one_line(str(error))}"]
+        return lines or ["no saved conversations"]
+
+
+def _read_record(found: Checkpoint) -> tuple[Exchange, ...]:
+    try:
+        return read_exchanges(found.record)
+    except ValueError:
+        raise DatabaseError("cannot use the saved conversation: its record cannot be read") from None
+
+
+def _resumed(kept: Kept, name: str, max_read_tokens: int) -> Checkpoint:
+    found = kept.states.read(name, max_read_tokens)
+    if found is None:
+        raise ConfigError(f"no conversation is saved as {name}")
+    return found
+
+
+def _open(args: argparse.Namespace) -> tuple[Settings, Kept, ContextManager, AgentLoop, _Conversation]:
     """What the whole chat shares, from the options and the environment."""
     settings = load_settings(
         {
@@ -87,7 +155,9 @@ def _open(args: argparse.Namespace) -> tuple[Settings, Kept, ContextManager, Age
     provider = create_provider(settings)
     identity = load_system_prompt(str(settings.identity_path))
     kept = open_kept(settings)
-    archive = ContextArchive(settings.max_tool_result_tokens)
+    limit = settings.max_tool_result_tokens
+    found = None if args.resume is None else _resumed(kept, args.resume, limit)
+    archive = ContextArchive(limit) if found is None else found.archive
     registry = build_registry(kept.store, archive, kept.memory)
     gate = ApprovalGate(registry, deny_all if args.nega else ask_on_terminal)
     context = ContextManager(
@@ -98,9 +168,12 @@ def _open(args: argparse.Namespace) -> tuple[Settings, Kept, ContextManager, Age
         risk=registry.risk,
         profile=kept.memory.profile_text,
     )
+    if found is not None:
+        context.resume(found.state.messages)
+    conversation = _Conversation(kept.states, context, archive, found)
     controller = TurnController(settings.max_turns, settings.max_seconds, settings.max_tokens)
     loop = AgentLoop(provider, registry, gate, context, controller=controller, on_turn=print_turn)
-    return settings, kept, context, loop
+    return settings, kept, context, loop, conversation
 
 
 def _ask_line() -> str:
@@ -138,7 +211,9 @@ def _show(run: AgentRun, context: ContextManager, verbose: bool) -> None:
         print(_CONTEXT_FULL, file=sys.stderr)
 
 
-def _converse(kept: Kept, context: ContextManager, loop: AgentLoop, verbose: bool) -> None:
+def _converse(
+    kept: Kept, context: ContextManager, loop: AgentLoop, conversation: _Conversation, verbose: bool
+) -> None:
     """Pursue each line as a request of one Conversation, until `/exit` or the end of the input."""
     while (line := _next_line()) is not None:
         if line == _EXIT:
@@ -150,9 +225,16 @@ def _converse(kept: Kept, context: ContextManager, loop: AgentLoop, verbose: boo
             for shown in memory_lines(kept.memory):
                 print(shown, file=sys.stderr)
             continue
+        if line == _SAVED:
+            for shown in conversation.saved():
+                print(shown, file=sys.stderr)
+            continue
+        if line.split(maxsplit=1)[:1] == [_SAVE]:
+            print(conversation.save(line.removeprefix(_SAVE).strip()), file=sys.stderr)
+            continue
         if _COMMAND.fullmatch(line):
             print(
-                f"unknown command {one_line(line)}: use {_MEASURES}, {_MEMORY} or {_EXIT}",
+                f"unknown command {one_line(line)}: use {_KNOWN}",
                 file=sys.stderr,
             )
             continue
@@ -164,6 +246,7 @@ def _converse(kept: Kept, context: ContextManager, loop: AgentLoop, verbose: boo
             print("[protected]", file=sys.stderr)
         run = loop.run(request)
         context.keep(run, protected=protected)
+        conversation.add(Exchange(request, protected, tuple(run.turns), run))
         _show(run, context, verbose)
 
 
@@ -182,7 +265,7 @@ def _discard_output() -> None:
 
 def _chat(args: argparse.Namespace) -> int:
     try:
-        settings, kept, context, loop = _open(args)
+        settings, kept, context, loop, conversation = _open(args)
         before = kept.snapshot()
     except (ConfigError, FileNotFoundError, ValueError, ProviderError, DatabaseError) as error:
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
@@ -202,11 +285,13 @@ def _chat(args: argparse.Namespace) -> int:
                     f"identity={settings.identity_label}]",
                     file=sys.stderr,
                 )
+            if args.resume is not None:
+                print(f"[resumed {one_line(args.resume)}]", file=sys.stderr)
             warning = limits_warning(settings)
             if warning:
                 print(warning, file=sys.stderr)
             with context_log(args.verbose):
-                _converse(kept, context, loop, args.verbose)
+                _converse(kept, context, loop, conversation, args.verbose)
         finally:
             _ignore_interruptions()
     except KeyboardInterrupt:

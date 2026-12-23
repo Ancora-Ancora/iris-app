@@ -1,0 +1,90 @@
+"""What the person saw of each request, and its record as text, to be saved with the Conversation."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+from functools import cache
+
+from pydantic import TypeAdapter
+
+from iris.harness.problems import one_line
+from iris.harness.tool_turn import Outcome
+from iris.schemas.run import AgentRun, Turn
+
+_MAX_TITLE = 200
+
+
+class Fault(StrEnum):
+    ACCESS = "access"  # the model cannot be used as configured, e.g. no sign-in
+    UNEXPECTED = "unexpected"
+
+
+@dataclass(frozen=True)
+class Failure:
+    """Why a request ended without a Run."""
+
+    fault: Fault
+    detail: str
+
+
+class Answer(StrEnum):
+    WAITING = "waiting"
+    YES = "yes"
+    NO = "no"
+
+
+@dataclass(frozen=True)
+class Asked:
+    """A critical message put to the person, as the Outbox would keep it, and their answer."""
+
+    number: int  # given by the server, never repeated while it runs
+    turn: int  # the index of its Turn
+    position: int  # of the call in its Turn, from 0
+    name: str
+    channel: str
+    address: str
+    text: str
+    answer: Answer
+
+
+@dataclass(frozen=True)
+class Exchange:
+    """One request and what came of it so far."""
+
+    request: str
+    protected: bool = False
+    turns: tuple[Turn, ...] = ()
+    run: AgentRun | None = None  # None until it ends, and for good after a failure
+    failure: Failure | None = None
+    compacted: bool = False  # the Context was compacted to pursue this request
+    restarted: bool = False
+    asked: tuple[Asked, ...] = ()
+    current: tuple[Outcome, ...] = ()  # the Turn in progress, in call order
+
+    @property
+    def ended(self) -> bool:
+        return self.run is not None or self.failure is not None
+
+
+def title_of(exchanges: Sequence[Exchange]) -> str:
+    """How a Conversation is called: its first request, on one line of at most 200 characters."""
+    return one_line(exchanges[0].request)[:_MAX_TITLE]
+
+
+def exchanges_as_text(exchanges: Sequence[Exchange]) -> str:
+    """JSON of the exchanges whose Run ended: the others are not part of the Conversation."""
+    kept = tuple(e for e in exchanges if e.run is not None)
+    return json.dumps(_exchanges().dump_python(kept, mode="json"), ensure_ascii=False)
+
+
+def read_exchanges(text: str | None) -> tuple[Exchange, ...]:
+    """The exchanges of a record, none without one; `ValueError` when it cannot be read."""
+    return () if text is None else _exchanges().validate_json(text)
+
+
+@cache
+def _exchanges() -> TypeAdapter[tuple[Exchange, ...]]:
+    return TypeAdapter(tuple[Exchange, ...])

@@ -1,4 +1,4 @@
-"""What the commands keep for the Owner across programs: the store and the memory, in one file."""
+"""What the commands keep for the Owner across programs: the store, the memory, the saved Conversations."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from iris.effects import print_effects
 from iris.harness.database import Database, DatabaseError
 from iris.harness.memory import MemoryStore
 from iris.harness.problems import one_line
+from iris.harness.state_manager import StateManager
 from iris.mock_backend.sqlite_store import SqliteStore
 
 _LATEST = 10
@@ -19,6 +20,7 @@ _LATEST = 10
 class Kept:
     store: SqliteStore
     memory: MemoryStore
+    states: StateManager
 
     def snapshot(self) -> dict:
         """Everything kept, for `print_effects`."""
@@ -29,7 +31,7 @@ class Kept:
 def open_kept(settings: Settings) -> Kept:
     """The file and the Owner the settings name; `DatabaseError` when it cannot be used."""
     db = Database(settings.db_path)
-    return Kept(SqliteStore(db, settings.user), MemoryStore(db, settings.user))
+    return Kept(SqliteStore(db, settings.user), MemoryStore(db, settings.user), StateManager(db, settings.user))
 
 
 def print_kept_effects(kept: Kept, before: dict) -> None:

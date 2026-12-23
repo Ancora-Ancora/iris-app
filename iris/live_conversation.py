@@ -16,10 +16,10 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import timedelta
-from enum import StrEnum
 from typing import Any
 
 from iris.config import ConfigError
+from iris.exchange import Answer, Asked, Exchange, Failure, Fault
 from iris.gates.approval import ApprovalGate
 from iris.harness.context_archive import ContextArchive
 from iris.harness.context_manager import ContextManager
@@ -66,39 +66,6 @@ class _Abandoned(BaseException):
     """
 
 
-class Fault(StrEnum):
-    ACCESS = "access"  # the model cannot be used as configured, e.g. no sign-in
-    UNEXPECTED = "unexpected"
-
-
-@dataclass(frozen=True)
-class Failure:
-    """Why a request ended without a Run."""
-
-    fault: Fault
-    detail: str
-
-
-class Answer(StrEnum):
-    WAITING = "waiting"
-    YES = "yes"
-    NO = "no"
-
-
-@dataclass(frozen=True)
-class Asked:
-    """A critical message put to the person, as the Outbox would keep it, and their answer."""
-
-    number: int  # given by the server, never repeated while it runs
-    turn: int  # the index of its Turn
-    position: int  # of the call in its Turn, from 0
-    name: str
-    channel: str
-    address: str
-    text: str
-    answer: Answer
-
-
 @dataclass(frozen=True)
 class Limits:
     """The limits of each Run; None is no limit."""
@@ -106,25 +73,6 @@ class Limits:
     turns: int
     seconds: int | None
     tokens: int | None
-
-
-@dataclass(frozen=True)
-class Exchange:
-    """One request and what came of it so far."""
-
-    request: str
-    protected: bool = False
-    turns: tuple[Turn, ...] = ()
-    run: AgentRun | None = None  # None until it ends, and for good after a failure
-    failure: Failure | None = None
-    compacted: bool = False  # the Context was compacted to pursue this request
-    restarted: bool = False
-    asked: tuple[Asked, ...] = ()
-    current: tuple[Outcome, ...] = ()  # the Turn in progress, in call order
-
-    @property
-    def ended(self) -> bool:
-        return self.run is not None or self.failure is not None
 
 
 @dataclass(frozen=True)

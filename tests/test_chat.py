@@ -284,7 +284,7 @@ def test_unknown_command(script, pipe, capsys, line, shown):
     pipe(f"{line}\n")
     assert main([]) == 0
     err = capsys.readouterr().err
-    assert err.splitlines()[0] == f"unknown command {shown}: use /context, /memory or /exit"
+    assert err.splitlines()[0] == f"unknown command {shown}: use /context, /memory, /save name, /saved or /exit"
     assert provider.requests == []
 
 
@@ -488,7 +488,7 @@ def test_no_option_approves(capsys):
     assert exit_info.value.code == 0
     options = set(re.findall(r"--[a-z-]+", capsys.readouterr().out))
     assert options == {
-        "--help", "--model", "--identity", "--nega", "--verbose",
+        "--help", "--model", "--identity", "--nega", "--verbose", "--resume",
         "--max-turns", "--max-seconds", "--max-tokens", "--budget",
     }
 

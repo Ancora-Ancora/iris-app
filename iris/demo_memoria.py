@@ -3,6 +3,7 @@
     python -m iris.demo_memoria            # three Conversations, each as a new program
     python -m iris.demo_memoria selettiva  # forty Memories, and what a limit saves
     python -m iris.demo_memoria utenti     # two Owners who do not see each other
+    python -m iris.demo_memoria ripresa    # a Conversation saved, and taken up again after a restart
 """
 
 from __future__ import annotations
@@ -25,14 +26,16 @@ from iris.harness.loop import AgentLoop
 from iris.harness.memory import MemoryStore
 from iris.harness.now import local_now
 from iris.harness.scripted import answer, calls
+from iris.harness.state_manager import StateManager
 from iris.harness.tokens import estimate
 from iris.mock_backend.sqlite_store import SqliteStore
-from iris.schemas.context import PROFILE_MARK, ContextPolicy
+from iris.schemas.context import PROFILE_MARK, ContextPolicy, Message
 from iris.schemas.llm import LLMResponse
-from iris.schemas.memory import MemoryEntry
-from iris.tools import build_registry
+from iris.schemas.memory import MemoryEntry, SessionState
+from iris.schemas.tools import ToolError
+from iris.tools import build_registry, read_archive
 
-_MODES = ("selettiva", "utenti")
+_MODES = ("selettiva", "utenti", "ripresa")
 _Messages = list[dict[str, Any]]
 
 
@@ -142,19 +145,44 @@ def _two_owners(path: Path) -> None:
         print(f"B asks for A's profile: PermissionError: {error}")
 
 
+def _resumed(path: Path) -> None:
+    before = StateManager(Database(path))
+    listing = "\n".join(f"aisle {n}: nothing of interest" for n in range(60)) + "\nthe code is 4471"
+    ref = before.archive("spesa").save(listing, "tool_result")
+    messages = [
+        Message("user", "Che codice ha il magazzino?"),
+        Message("assistant", f"È in fondo all'elenco che ho messo da parte ({ref})."),
+    ]
+    before.save(SessionState("spesa", messages))
+    print(f"saved as spesa: {len(messages)} messages, 1 archived text ({ref})")
+
+    print("\n=== the program starts again")
+    after = StateManager(Database(path))
+    for message in after.load("spesa").messages:
+        print(f"{message.role}: {message.content}")
+    print(f"read_archive({ref}, offset=60): {read_archive.make(after.archive('spesa'))(ref, 60, 5)}")
+
+    print("\n=== a new Conversation")
+    print(f"messages: {after.load('nuova') or 'none'}")
+    try:
+        read_archive.make(after.archive("nuova"))(ref)
+    except ToolError as error:
+        print(f"read_archive({ref}): {error}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="iris.demo_memoria", description="Demo of the memory.")
     parser.add_argument(
         "mode",
         nargs="?",
         choices=_MODES,
-        help="selettiva: what a limit saves; utenti: two Owners; nothing: three Conversations",
+        help="selettiva: what a limit saves; utenti: two Owners; ripresa: a saved Conversation; nothing: three Conversations",
     )
     args = parser.parse_args(argv)
     path = Path(tempfile.mkdtemp(prefix="iris-demo-")) / "iris.sqlite3"
     print("The model is simulated: no key and no network.")
     print(f"file: {path}")
-    scenario = {"selettiva": _selective, "utenti": _two_owners}.get(args.mode, _three_conversations)
+    scenario = {"selettiva": _selective, "utenti": _two_owners, "ripresa": _resumed}.get(args.mode, _three_conversations)
     scenario(path)
     return 0
 
