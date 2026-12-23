@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from langchain.agents import create_agent
@@ -41,28 +42,18 @@ _NOT_APPROVED = "The action was not performed: it was not approved."
 _STEPS_PER_TURN = 4  # of the framework: before the model, the model, after it, the tools
 
 
+@dataclass(frozen=True)
 class _Parts:
-    """What a Run is made with; `budget` may be replaced between two Runs."""
+    """What the Runs of an Agent are made with."""
 
-    def __init__(
-        self,
-        provider: LLMProvider,
-        registry: ToolRegistry,
-        gate: ApprovalGate,
-        context: ContextManager,
-        controller: TurnController,
-        on_turn: Callable[[Turn], None] | None,
-        budget: RunBudget | None,
-        model: str,
-    ) -> None:
-        self.provider = provider
-        self.registry = registry
-        self.gate = gate
-        self.context = context
-        self.controller = controller
-        self.on_turn = on_turn
-        self.budget = budget
-        self.model = model
+    provider: LLMProvider
+    registry: ToolRegistry
+    gate: ApprovalGate
+    context: ContextManager
+    controller: TurnController
+    on_turn: Callable[[Turn], None] | None
+    budget: RunBudget | None
+    model: str
 
 
 class _RunInProgress:

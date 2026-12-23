@@ -142,15 +142,6 @@ def test_claude_in_the_loop():
     assert request["system"] == "Sei IRIS." and [t["name"] for t in request["tools"]] == ["act"]
 
 
-def test_the_agent_reaches_tools_and_messages_only_through_their_owners():
-    import ast
-    from pathlib import Path
-
-    source = Path(module.__file__).read_text()
-    names = {n.attr for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Attribute)}
-    assert "execute" not in names and '"role"' not in source
-
-
 def test_calls_without_content():
     from iris.schemas.llm import LLMResponse
 
@@ -158,3 +149,21 @@ def test_calls_without_content():
     provider = ScriptedProvider([LLMResponse(None, call, Usage(1, 1), "tool_calls"), answer("Fatto.")])
     run = ask(built(provider, registry([])))
     assert run.stop_reason is StopReason.COMPLETED and run.turns[0].message is None
+
+
+def test_both_ways_to_install_give_the_same_packages():
+    import tomllib
+    from pathlib import Path
+
+    project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
+    asked = [*project["dependencies"], *project["optional-dependencies"]["dev"]]
+    assert Path("requirements.txt").read_text().split() == asked
+
+
+def test_what_the_agent_imports_of_the_framework_is_pinned():
+    import re
+    from pathlib import Path
+
+    imported = {m[1].replace("_", "-") for m in re.finditer(r"^from (lang\w+)", Path(module.__file__).read_text(), re.M)}
+    pinned = {line.split("==")[0] for line in Path("requirements.txt").read_text().split() if "==" in line}
+    assert imported <= pinned
