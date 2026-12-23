@@ -2,6 +2,7 @@
 
 import io
 import json
+import time
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -179,8 +180,9 @@ def searched(monkeypatch, answer, provider="openai"):
 def test_each_statement_with_its_address(monkeypatch):
     text = "Ecco quello che ho trovato.\n\n- Apre alle **9**. ([comune](u1)) Chiude alle 19. ([news](u2))\nForse domani piove."
     marks = (("([comune](u1))", "Comune", A.url), ("([news](u2))", "News", B.url))
+    line = "Apre alle **9**. Chiude alle 19."
     result, _ = searched(monkeypatch, cited(text, *marks))
-    assert result.passages == (Passage("Comune", A.url, "Apre alle **9**."), Passage("News", B.url, "Chiude alle 19."))
+    assert result.passages == (Passage("Comune", A.url, line), Passage("News", B.url, line))
 
 
 def test_two_addresses_for_one_statement_and_one_address_twice(monkeypatch):
@@ -188,7 +190,7 @@ def test_two_addresses_for_one_statement_and_one_address_twice(monkeypatch):
     marks = (("[1]", "Comune", A.url), ("[2]", "News", B.url), ("[1]", "Comune", f"{A.url}?utm_source=openai"))
     result, _ = searched(monkeypatch, cited(text, *marks))
     assert [(p.url, p.text) for p in result.passages] == [
-        (A.url, "Apre alle 9. Chiude alle 19."), (B.url, "Apre alle 9.")
+        (A.url, "Apre alle 9. Chiude alle 19."), (B.url, "Apre alle 9. Chiude alle 19.")
     ]  # fmt: skip
 
 
@@ -300,11 +302,18 @@ def marked(*names):
         ("[Uno](https://a.it) e poi\n[Due](https://b.it)\n[Tre](https://c.it)", [("Uno", "a"), ("Due", "b"), ("Tre", "c")],
          {"a": "Uno e poi", "b": "Due", "c": "Tre"}),
         ("Apre alle 9. [Comune](https://a.it) Chiude alle 19. [News](https://b.it)", [("Comune", "a"), ("News", "b")],
-         {"a": "Apre alle 9.", "b": "Chiude alle 19."}),
+         dict.fromkeys("ab", "Apre alle 9. Comune Chiude alle 19. News")),
         ("Secondo [Comune](https://a.it) apre alle 9.", [("Comune", "a")], {"a": "Secondo Comune apre alle 9."}),
         ("Apre alle 9.\n([a](https://a.it))\nForse piove.", [("a", "a")], {"a": "Apre alle 9."}),
         ("[Comune](https://a.it) dice che apre alle 9 ([b](https://b.it)).", [("Comune", "a"), ("b", "b")],
-         {"a": "Comune dice che apre alle 9", "b": "dice che apre alle 9"}),
+         dict.fromkeys("ab", "Comune dice che apre alle 9.")),
+        ("Secondo [Comune](https://a.it), apre alle 9.", [("Comune", "a")], {"a": "Secondo Comune, apre alle 9."}),
+        ("Secondo [Comune](https://a.it) apre alle 9, mentre [News](https://b.it) dice alle 10.", [("Comune", "a"), ("News", "b")],
+         dict.fromkeys("ab", "Secondo Comune apre alle 9, mentre News dice alle 10.")),
+        ("Apre alle 9 (vedi [Comune](https://a.it)), non alle 10.", [("Comune", "a")],
+         {"a": "Apre alle 9 (vedi Comune), non alle 10."}),
+        ("Secondo [Comune](https://a.it), apre alle 9.\n([b](https://b.it))", [("Comune", "a"), ("b", "b")],
+         dict.fromkeys("ab", "Secondo Comune, apre alle 9.")),
     ],
 )  # fmt: skip
 def test_each_address_has_the_text_beside_it(monkeypatch, text, names, expected):
@@ -318,8 +327,8 @@ def test_each_address_has_the_text_beside_it(monkeypatch, text, names, expected)
         ("- [a](https://a.it), [b](https://b.it) e [c](https://c.it): apre alle 9", "abc", "a, b e c: apre alle 9"),
         ("Secondo [a](https://a.it) e [b](https://b.it) apre alle 9.", "ab", "Secondo a e b apre alle 9."),
         ("Fonte ([a](https://a.it)) e ([b](https://b.it)): apre alle 9", "ab", "Fonte: apre alle 9"),
-        ("Apre alle 9 [a](https://a.it) e [b](https://b.it)", "ab", "Apre alle 9"),
-        ("Apre alle 9 ([a](https://a.it), [b](https://b.it)). Forse piove.", "ab", "Apre alle 9"),
+        ("Apre alle 9 [a](https://a.it) e [b](https://b.it)", "ab", "Apre alle 9 a e b"),
+        ("Apre alle 9 ([a](https://a.it), [b](https://b.it)).\nForse piove.", "ab", "Apre alle 9."),
     ],
 )  # fmt: skip
 def test_sources_named_together_have_the_same_text(monkeypatch, text, names, expected):
@@ -337,9 +346,28 @@ def test_reference_marks_named_together(monkeypatch, text, expected):
 
 def test_sources_named_together_and_another_after_the_text(monkeypatch):
     text = "Fonte [a](https://a.it) e [b](https://b.it): apre alle 9 ([c](https://c.it))."
-    together = "Fonte a e b: apre alle 9"
-    texts = read(monkeypatch, text, *marked(*zip("abc", "abc")))
-    assert texts["a"] == texts["b"] == together and "apre alle 9" in texts["c"]
+    assert read(monkeypatch, text, *marked(*zip("abc", "abc"))) == dict.fromkeys("abc", "Fonte a e b: apre alle 9.")
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [("Fonte [1]: apre alle 9", "Fonte: apre alle 9"), ("Secondo [1] apre alle 9 (d'estate).", "Secondo apre alle 9 (d'estate)."),
+     ("(Forse) apre alle 9 【1】, dice print()", "(Forse) apre alle 9, dice print()")],
+)  # fmt: skip
+def test_a_reference_mark_inside_a_line(monkeypatch, text, expected):
+    mark = "【1】" if "【" in text else "[1]"
+    assert read(monkeypatch, text, (mark, "a", "https://a.it")) == {"a": expected}
+
+
+@pytest.mark.parametrize("text", ["[1] e " * 3000, "[1]\n" * 3000, "[1]" + " " * 30_000 + "x", "(" * 30_000 + "[1]"])
+def test_a_long_answer_is_read_at_once(monkeypatch, text):
+    begun = time.process_time()
+    searched(monkeypatch, cited(text, *[("[1]", "a", "https://a.it")] * text.count("[1]")))
+    assert time.process_time() - begun < 2
+
+
+def test_a_line_with_no_words_says_nothing(monkeypatch):
+    assert read(monkeypatch, "** [1] **\nApre alle 9.", ("[1]", "a", "https://a.it")) == {}
 
 
 def test_an_address_with_parentheses(monkeypatch):
