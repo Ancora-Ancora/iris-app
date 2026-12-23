@@ -13,6 +13,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager, redirect_stderr
 from dataclasses import replace
 
+from iris.accounts import open_accounts
 from iris.config import ConfigError, context_policy, load_settings
 from iris.effects import print_effects
 from iris.harness.database import DatabaseError
@@ -140,6 +141,7 @@ def _run(args: argparse.Namespace) -> int:
         provider = create_provider(settings)
         identity = load_system_prompt(str(settings.identity_path))
         port = parse_port(args.port)
+        kept = open_kept(settings)
         live = LiveConversation(
             provider,
             identity,
@@ -147,7 +149,8 @@ def _run(args: argparse.Namespace) -> int:
             controller=TurnController(
                 settings.max_turns, settings.max_seconds, settings.max_tokens
             ),
-            kept=open_kept(settings),
+            kept=kept,
+            accounts=open_accounts(settings, kept),
             on_run=report.run_ended if args.verbose else None,
         )
         listener = open_socket(port)

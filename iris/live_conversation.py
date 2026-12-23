@@ -18,8 +18,10 @@ from datetime import timedelta
 from typing import Any
 
 from iris.config import ConfigError
+from iris.accounts import Accounts
 from iris.exchange import Answer, Asked, Exchange, Failure, Fault, Limits, read_exchanges
 from iris.gates.approval import ApprovalGate
+from iris.harness.budget import Meter
 from iris.harness.context_archive import ContextArchive
 from iris.harness.context_manager import ContextManager
 from iris.harness.database import DatabaseError
@@ -240,6 +242,7 @@ class _Conversation:
         on_step: Callable[[_Conversation, Outcome], None],
         ask_and_wait: Callable[[_Conversation, ToolCall], bool],
         kept: Kept | None,
+        model: str,
         found: Checkpoint | None = None,
         exchanges: tuple[Exchange, ...] = (),
     ) -> None:
@@ -249,6 +252,7 @@ class _Conversation:
         self.snapshot = self.store.snapshot if kept is None else kept.snapshot
         self.at_start = self.snapshot()
         self.provider = _AbandonableProvider(provider)
+        self.meter = Meter(self.provider, model)
         archive = ContextArchive(policy.max_tool_result_tokens) if found is None else found.archive
         self.archive = archive
         self.title = None if found is None else found.title
@@ -262,7 +266,7 @@ class _Conversation:
             identity,
             policy,
             archive,
-            complete=self.provider.complete,
+            complete=self.meter.complete,
             risk=registry.risk,
             profile=None if memory is None else memory.profile_text,
         )
@@ -275,6 +279,7 @@ class _Conversation:
             self.context,
             controller=controller,
             on_turn=lambda turn: on_turn(self, turn),
+            model=model,
         )
         # The measures at the last Run kept: those of a Run not kept are dropped by the next one.
         self.last_measures = self.context.measures
@@ -330,6 +335,7 @@ class LiveConversation:
         policy: ContextPolicy,
         controller: TurnController,
         kept: Kept | None = None,
+        accounts: Accounts | None = None,
         on_run: Callable[[AgentRun, ContextMeasures], None] | None = None,
         spawn: Callable[[Callable[[], None]], None] = _start_thread,
     ) -> None:
@@ -340,6 +346,7 @@ class LiveConversation:
         self._saving = threading.Lock()  # held to save, and to replace the open one; taken before `_lock`
         self._numbers = itertools.count(1)  # of the Pending calls, taken with the lock held
         self._kept = kept
+        self._accounts = accounts
         self._max_read_tokens = policy.max_tool_result_tokens
         self._new = lambda found=None, exchanges=(): _Conversation(
             provider,
@@ -350,6 +357,7 @@ class LiveConversation:
             self._add_step,
             self._ask_and_wait,
             kept,
+            "" if accounts is None else accounts.model,
             found,
             exchanges,
         )
@@ -448,6 +456,13 @@ class LiveConversation:
         conversation.title, conversation.saved_at = now.title, at
         return now.state.session_id
 
+    def _record(self, conversation: _Conversation, run: AgentRun, request: str) -> None:
+        """Before the page shows the end of the Run, which it then finds among the others."""
+        if self._accounts is None:
+            return
+        if self._accounts.record(run, request, conversation.meter.budget) is not None:
+            _log.warning("a run could not be recorded")
+
     def close(self) -> tuple[dict, dict]:
         """Abandon the Run in progress and refuse any later action.
 
@@ -490,6 +505,8 @@ class LiveConversation:
     def _pursue(self, conversation: _Conversation, request: str, protected: bool) -> None:
         conversation.controller.waited = timedelta(0)
         try:
+            if self._accounts is not None:
+                conversation.loop.budget = conversation.meter.budget = self._accounts.budget()
             run = conversation.loop.run(request)
             conversation.context.keep(run, protected=protected)
         except _Abandoned:
@@ -505,6 +522,7 @@ class LiveConversation:
         with self._saving:
             if conversation.provider.abandoned:
                 return
+            self._record(conversation, run, request)
             saved = self._save(conversation, replace(conversation.state.exchanges[-1], **ended))
             shown = self._update(conversation, working=False, saved=saved, **ended)
         if not shown or self._on_run is None:
