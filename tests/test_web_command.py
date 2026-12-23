@@ -331,7 +331,7 @@ CHILD = textwrap.dedent(
         signal.signal = restored
     if "--broken" in sys.argv:
         sys.argv.remove("--broken")
-        def broken(state):
+        def broken(*args):
             raise ValueError("".join(["SEC", "RET"]))
         server.page = broken
     gateway.create_provider = lambda settings: Model()

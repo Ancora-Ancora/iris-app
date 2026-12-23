@@ -510,7 +510,7 @@ def test_the_page_is_json():
     shown(conversation, "Uno", "Due")
     view = page(conversation.state())
     assert json.loads(json.dumps(view)) == view
-    assert set(view) == {"id", "working", "exchanges", "pending", "waiting", "records", "outbox"}
+    assert set(view) == {"id", "working", "exchanges", "pending", "waiting", "records", "outbox", "memory"}
     assert set(view["exchanges"][0]) == {
         "request", "kept", "notice", "steps", "steps_title", "messages", "stopped", "answer",
         "details", "ended",
@@ -591,7 +591,7 @@ def test_a_search_a_note_and_a_reminder(monkeypatch):
     assert view["records"]["reminders"] == [
         {"title": "Chiamare", "text": "domenica 20 dicembre 2026, 17:00", "exchange": 0}
     ]
-    assert view["records"]["missed"] == [] and view["outbox"] == {"sent": [], "missed": []}
+    assert view["records"]["missed"] == [] and view["outbox"] == {"sent": [], "missed": [], "earlier": []}
 
 
 def test_a_note_of_one_line_has_no_text():
@@ -602,8 +602,8 @@ def test_a_note_of_one_line_has_no_text():
 def test_a_new_conversation_lists_nothing_though_the_seed_has_notes():
     conversation = live(Model())
     view = page(conversation.state())
-    assert view["records"] == {"reminders": [], "notes": [], "missed": []}
-    assert view["outbox"] == {"sent": [], "missed": []} and view["waiting"] == []
+    assert view["records"] == {"reminders": [], "notes": [], "missed": [], "earlier": []}
+    assert view["outbox"] == {"sent": [], "missed": [], "earlier": []} and view["waiting"] == []
 
 
 def test_a_failed_reminder_then_set_is_not_missed_alone_it_is():
@@ -707,7 +707,7 @@ def test_a_waiting_call_is_pending_and_among_what_waits():
     assert message["outcome"] == "waiting" and message["name"] == "Marta Rossi"
     assert message["title"] is None
     assert view["waiting"] == [{"title": "Messaggio a Marta Rossi", "text": "Arrivo alle 8", "exchange": 0}]
-    assert view["outbox"] == {"sent": [], "missed": []}
+    assert view["outbox"] == {"sent": [], "missed": [], "earlier": []}
     assert view["exchanges"][0]["steps"] == []
 
 

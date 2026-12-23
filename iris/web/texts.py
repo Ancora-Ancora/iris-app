@@ -33,6 +33,8 @@ SEND_FAILED = "L'invio non è riuscito."
 NO_RESULTS = "Nessun risultato"
 NO_MEMORIES = "Nessun ricordo"
 
+_KINDS = {"event": "Evento", "decision": "Decisione", "person": "Persona", "detail": "Dettaglio"}
+
 _WEEKDAYS = ("lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica")
 _MONTHS = (
     "gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno",
@@ -52,6 +54,10 @@ def date_text(moment: datetime) -> str:
             pass
     day = _WEEKDAYS[moment.weekday()]
     return f"{day} {moment.day} {_MONTHS[moment.month - 1]} {moment.year}, {moment:%H:%M}"
+
+
+def memory_text(kind: str, moment: datetime) -> str:
+    return f"{_KINDS.get(kind, kind)}, {date_text(moment)}"
 
 
 def limit_answer(unit: str | None, value: int | None) -> str:
@@ -83,6 +89,8 @@ def step_text(tool: str, status: str, *, query: str | None = None, name: str | N
     fixed = {
         "save_note": ("Ha salvato una nota", "Nota non salvata"),
         "set_reminder": ("Ha creato un promemoria", "Promemoria non creato"),
+        "remember": ("Ha aggiunto un ricordo", "Ricordo non salvato"),
+        "update_profile": ("Ha aggiornato quello che sa di te", "Profilo non aggiornato"),
         "recall": ("Ha cercato tra i ricordi", "Ricerca tra i ricordi non riuscita"),
         "read_archive": ("Ha riletto una parte messa da parte", "Rilettura non riuscita"),
     }

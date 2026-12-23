@@ -8,7 +8,16 @@ from datetime import datetime
 from typing import Any
 
 from iris.harness.tool_turn import Outcome
-from iris.live_conversation import Answer, Asked, ConversationState, Exchange, Fault, Limits
+from iris.live_conversation import (
+    Answer,
+    Asked,
+    ConversationState,
+    Earlier,
+    Exchange,
+    Fault,
+    Known,
+    Limits,
+)
 from iris.schemas.context import BUDGET_EXCEEDED
 from iris.schemas.run import AgentRun, StopReason
 from iris.schemas.text import is_blank, visible_only
@@ -55,6 +64,17 @@ def _moment(value: Any) -> datetime | None:
         return None
 
 
+def _changes(patch: Any) -> str | None:
+    """What a change of the Profile added or replaced, one entry a line."""
+    lines = []
+    for field in ("preferences", "known_people"):
+        pairs = _field(patch, field)
+        lines += [f"{name}: {value}" for name, value in pairs.items()] if isinstance(pairs, dict) else []
+    facts = _field(patch, "stable_facts")
+    lines += [fact for fact in facts if _text(fact)] if isinstance(facts, list) else []
+    return "\n".join(lines) or None
+
+
 def _detail(tool: str, content: str) -> str | None:
     """The useful part of a successful outcome."""
     data = _json(content)
@@ -71,7 +91,14 @@ def _detail(tool: str, content: str) -> str | None:
         parts = [_text(_field(data, "text")), texts.date_text(moment) if moment else None]
         return ", ".join(p for p in parts if p) or None
     if tool == "recall":
-        return texts.NO_MEMORIES if data == [] else None
+        if data == []:
+            return texts.NO_MEMORIES
+        found = data if isinstance(data, list) else []
+        return "\n".join(t for m in found if (t := _text(_field(m, "content")))) or None
+    if tool == "remember":
+        return _text(_field(data, "content"))
+    if tool == "update_profile":
+        return _changes(_field(data, "updated"))
     return None
 
 
@@ -285,6 +312,39 @@ def _came_of(state: ConversationState) -> dict[str, dict[str, list[dict]]]:
     return views
 
 
+def _still(title: str, text: str | None = None) -> dict:
+    """An item of a view that leads to no request."""
+    return {"title": visible_only(title), "text": _clean(text), "exchange": None}
+
+
+def _earlier(earlier: Earlier) -> dict[str, list[dict]]:
+    """What was kept before the Conversation, by view; the last written first, reminders by date."""
+    reminders = [_still(r.text, texts.date_text(r.due_at)) for r in earlier.reminders]
+    notes = []
+    for note in reversed(earlier.notes):
+        title, rest = _first_line(note.content, note.content)
+        notes.append(_still(title, rest or texts.date_text(note.created_at)))
+    return {
+        "records": [*reminders, *notes],
+        "outbox": [_still(m.name, m.text) for m in reversed(earlier.messages)],
+    }
+
+
+def _memory(known: Known | None) -> dict:
+    profile = known.profile if known is not None else None
+    lists: dict[str, list[dict]] = {"preferences": [], "people": [], "facts": [], "memories": []}
+    if profile is not None:
+        lists = {
+            "preferences": [_still(name, value) for name, value in profile.preferences.items()],
+            "people": [_still(name, value) for name, value in profile.known_people.items()],
+            "facts": [_still(fact) for fact in profile.stable_facts],
+            "memories": [
+                _still(e.content, texts.memory_text(e.kind, e.created_at)) for e in known.memories
+            ],
+        }
+    return {"readable": known is None or profile is not None, **lists}
+
+
 def _pending_and_waiting(state: ConversationState) -> tuple[dict | None, list[dict]]:
     """The Pending call for the thread, and the list of what waits for the person."""
     asked = state.pending
@@ -306,8 +366,9 @@ def _pending_and_waiting(state: ConversationState) -> tuple[dict | None, list[di
     )
 
 
-def page(state: ConversationState) -> dict:
-    """The whole Conversation as the page shows it, JSON-ready."""
+def page(state: ConversationState, known: Known | None = None) -> dict:
+    """The whole Conversation, and what IRIS knows of the person, as the page shows them, JSON-ready."""
+    views, earlier = _came_of(state), _earlier(state.earlier)
     pending, waiting = _pending_and_waiting(state)
     return {
         "id": state.id,
@@ -315,5 +376,7 @@ def page(state: ConversationState) -> dict:
         "exchanges": [_exchange(e, state.limits) for e in state.exchanges],
         "pending": pending,
         "waiting": waiting,
-        **_came_of(state),
+        "records": {**views["records"], "earlier": earlier["records"]},
+        "outbox": {**views["outbox"], "earlier": earlier["outbox"]},
+        "memory": _memory(known),
     }

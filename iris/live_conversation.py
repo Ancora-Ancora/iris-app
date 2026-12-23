@@ -23,15 +23,19 @@ from iris.config import ConfigError
 from iris.gates.approval import ApprovalGate
 from iris.harness.context_archive import ContextArchive
 from iris.harness.context_manager import ContextManager
+from iris.harness.database import DatabaseError
 from iris.harness.gateway import LLMProvider
 from iris.harness.loop import AgentLoop
 from iris.harness.problems import one_line
 from iris.harness.tool_turn import DENIED, Outcome
 from iris.harness.turn_controller import Stop, TurnController
 from iris.kept import Kept
+from iris.mock_backend.sqlite_store import SqliteStore
 from iris.mock_backend.store import Store
 from iris.schemas.context import ContextMeasures, ContextPolicy
+from iris.schemas.domain import Message, Note, Reminder
 from iris.schemas.llm import LLMResponse, ToolCall
+from iris.schemas.memory import MemoryEntry, UserProfile
 from iris.schemas.run import AgentRun, Turn
 from iris.schemas.text import is_blank
 from iris.schemas.tools import RiskLevel, ToolResult, ToolSpec
@@ -39,6 +43,7 @@ from iris.tools import build_registry, send_message
 from iris.tools.registry import ToolRegistry
 
 _SURROGATES = re.compile("[\ud800-\udfff]")
+_LATEST = 50  # Memories shown
 _log = logging.getLogger(__name__)
 
 
@@ -123,11 +128,29 @@ class Exchange:
 
 
 @dataclass(frozen=True)
+class Earlier:
+    """What was already kept when the Conversation started, the initial content of the store left out."""
+
+    notes: tuple[Note, ...] = ()
+    reminders: tuple[Reminder, ...] = ()
+    messages: tuple[Message, ...] = ()
+
+
+@dataclass(frozen=True)
+class Known:
+    """What IRIS knows of the person now; None when it cannot be read."""
+
+    profile: UserProfile | None
+    memories: tuple[MemoryEntry, ...] = ()
+
+
+@dataclass(frozen=True)
 class ConversationState:
     id: str
     working: bool
     limits: Limits
     exchanges: tuple[Exchange, ...]
+    earlier: Earlier = Earlier()
 
     @property
     def pending(self) -> Asked | None:
@@ -233,6 +256,15 @@ class _PageGate(ApprovalGate):
         return self._ask_and_wait(call)
 
 
+def _earlier(store: SqliteStore) -> Earlier:
+    initial = {item["id"] for items in Store().snapshot().values() for item in items}
+
+    def added(items: list) -> tuple:
+        return tuple(item for item in items if item.id not in initial)
+
+    return Earlier(added(store.list_notes()), added(store.list_reminders()), added(store.list_messages()))
+
+
 class _Conversation:
     """Everything that belongs to one Conversation, so that it can be replaced whole."""
 
@@ -278,7 +310,8 @@ class _Conversation:
         # The measures at the last Run kept: those of a Run not kept are dropped by the next one.
         self.kept = self.context.measures
         limits = Limits(controller.max_turns, controller.max_seconds, controller.max_tokens)
-        self.state = ConversationState(str(uuid.uuid4()), False, limits, ())
+        earlier = Earlier() if kept is None else _earlier(kept.store)
+        self.state = ConversationState(str(uuid.uuid4()), False, limits, (), earlier)
         self.pending: _Pending | None = None  # the open one, while its Run waits for it
 
     def abandon(self) -> None:
@@ -346,10 +379,22 @@ class LiveConversation:
         )
         self._open = self._new()
         self._effects: tuple[dict, dict] | None = None  # set once closed
+        self._memory = None if kept is None else kept.memory
 
     def state(self) -> ConversationState:
         with self._lock:
             return self._open.state
+
+    def known(self) -> Known:
+        """What IRIS knows of the person, read now: another program may have changed it."""
+        if self._memory is None:
+            return Known(UserProfile(user_id="nobody"))
+        try:
+            profile = self._memory.get_profile(self._memory.user_id)
+            return Known(profile, tuple(self._memory.latest(_LATEST)))
+        except DatabaseError as error:
+            _log.debug("the memory could not be read: %s", type(error).__name__)
+            return Known(None)
 
     def ask(self, conversation: str, text: str, *, protected: bool = False) -> None:
         """Open an exchange for the request and return at once; its Run goes on by itself.

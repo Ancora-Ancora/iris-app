@@ -26,7 +26,7 @@
   <ul aria-labelledby="menu-dati">
     <li><a class="entry" href="#archivio" data-entry="archivio"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v3H2zM3 6v7h10V6M6 9h4"/></svg><span>Archivio</span></a></li>
     <li><a class="entry" href="#posta" data-entry="posta"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8l12-5-4 11-3-5z"/></svg><span>Posta in uscita</span></a></li>
-    <li><span class="entry off" title="Non ancora disponibile"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2a6 6 0 100 12A6 6 0 008 2zM8 6a2 2 0 100 4 2 2 0 000-4z"/></svg><span>Memoria</span> <span class="sr">Non ancora disponibile</span></span></li>
+    <li><a class="entry" href="#memoria" data-entry="memoria"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2a6 6 0 100 12A6 6 0 008 2zM8 6a2 2 0 100 4 2 2 0 000-4z"/></svg><span>Memoria</span></a></li>
     <li><span class="entry off" title="Non ancora disponibile"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h4l1 1 1-1h4v10H9l-1 1-1-1H3zM8 4v9"/></svg><span>Conoscenza</span> <span class="sr">Non ancora disponibile</span></span></li>
     <li><span class="entry off" title="Non ancora disponibile"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2h5l3 3v9H4zM9 2v3h3"/></svg><span>File</span> <span class="sr">Non ancora disponibile</span></span></li>
   </ul>
@@ -101,20 +101,34 @@
 
     <section class="view" data-view="archivio" data-title="Archivio" hidden>
       <div class="scroll" tabindex="0" role="region" aria-label="Archivio"><div class="column">
-      <p class="simulated">Dati simulati, non conservati.</p>
+      <p class="simulated">Note e promemoria sono salvati su questo computer.</p>
       <section class="pile" id="reminders" hidden><h2>Promemoria</h2><ul></ul></section>
       <section class="pile" id="notes" hidden><h2>Note</h2><ul></ul></section>
       <section class="pile missed" id="not-saved" hidden><h2>Non salvati</h2><ul></ul></section>
-      <p class="nothing" hidden>Qui trovi i promemoria e le note di questa conversazione.</p>
+      <section class="pile" id="earlier-records" hidden><h2>Prima di questa conversazione</h2><ul></ul></section>
+      <p class="nothing" hidden>Qui trovi i promemoria e le note.</p>
       </div></div>
     </section>
 
     <section class="view" data-view="posta" data-title="Posta in uscita" hidden>
       <div class="scroll" tabindex="0" role="region" aria-label="Posta in uscita"><div class="column">
-      <p class="simulated">Dati simulati, non conservati.</p>
+      <p class="simulated">L'invio è simulato: nessun messaggio parte davvero.</p>
       <section class="pile" id="sent" hidden><h2>Inviati</h2><ul></ul></section>
       <section class="pile missed" id="not-sent" hidden><h2>Non inviati</h2><ul></ul></section>
-      <p class="nothing" hidden>Qui trovi i messaggi di questa conversazione.</p>
+      <section class="pile" id="earlier-sent" hidden><h2>Prima di questa conversazione</h2><ul></ul></section>
+      <p class="nothing" hidden>Qui trovi i messaggi inviati e quelli non inviati.</p>
+      </div></div>
+    </section>
+
+    <section class="view" data-view="memoria" data-title="Memoria" hidden>
+      <div class="scroll" tabindex="0" role="region" aria-label="Memoria"><div class="column">
+      <p class="simulated">Quello che IRIS sa di te è salvato su questo computer. Quando serve a risponderti, arriva anche al modello.</p>
+      <p class="alert" id="unreadable" hidden>Non riesco a leggere la memoria.</p>
+      <section class="pile" id="preferences" hidden><h2>Preferenze</h2><ul></ul></section>
+      <section class="pile" id="people" hidden><h2>Persone</h2><ul></ul></section>
+      <section class="pile" id="facts" hidden><h2>Cose che so di te</h2><ul></ul></section>
+      <section class="pile" id="memories" hidden><h2>Ultimi ricordi</h2><ul></ul></section>
+      <p class="nothing" hidden>Qui troverai quello che IRIS ricorda di te.</p>
       </div></div>
     </section>
   </main>
@@ -122,7 +136,7 @@
 
 <dialog id="restart" aria-labelledby="question">
   <div id="question">
-    <p><strong>Ricominciare da zero?</strong> Messaggi, note e promemoria di questa conversazione andranno persi.</p>
+    <p><strong>Ricominciare da zero?</strong> I messaggi di questa conversazione andranno persi. Note, promemoria e memoria restano.</p>
     <p class="leaving" hidden>Il messaggio a <span class="name"></span> in attesa non verrà inviato.</p>
   </div>
   <div class="decide">
@@ -162,6 +176,10 @@
 
 <template id="thing">
   <li><button class="thing" type="button"><b class="title"></b><span class="more"></span></button></li>
+</template>
+
+<template id="still">
+  <li><div class="thing"><b class="title"></b><span class="more"></span></div></li>
 </template>
 
 <template id="message">

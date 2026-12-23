@@ -262,7 +262,7 @@ def test_only_handle_calls_executes_tools():
     root = pathlib.Path(__file__).resolve().parent.parent / "iris"
     users = set()
     for path in root.rglob("*.py"):
-        if "from iris.harness.database import" in path.read_text() or path.name == "database.py":
+        if path.name in ("database.py", "memory.py", "sqlite_store.py"):
             continue  # what they execute is SQL
         for func in ast.walk(ast.parse(path.read_text())):
             if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):

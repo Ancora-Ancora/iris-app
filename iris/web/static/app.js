@@ -180,10 +180,10 @@ function drawPile(name, entries) {
   entries.forEach(({ title, text, exchange }, i) => {
     const there = list.children[i];
     if (there && things.get(there) === texts[i]) return;
-    const item = copy("thing");
+    const item = copy(exchange === null ? "still" : "thing");
     put(item, "title", title);
     put(item, "more", text);
-    item.firstElementChild.dataset.exchange = exchange;
+    if (exchange !== null) item.firstElementChild.dataset.exchange = exchange;
     things.set(item, texts[i]);
     list.insertBefore(item, there ?? null);
   });
@@ -192,15 +192,19 @@ function drawPile(name, entries) {
 }
 
 /** Draw the views beside the Conversation, and what the menu says of them. */
-function drawViews({ waiting, records, outbox }) {
+function drawViews({ waiting, records, outbox, memory }) {
   drawPile("waiting", waiting);
   drawPile("reminders", records.reminders);
   drawPile("notes", records.notes);
   drawPile("not-saved", records.missed);
   drawPile("sent", outbox.sent);
   drawPile("not-sent", outbox.missed);
+  drawPile("earlier-records", records.earlier);
+  drawPile("earlier-sent", outbox.earlier);
+  for (const name of ["preferences", "people", "facts", "memories"]) drawPile(name, memory[name]);
+  byId("unreadable").hidden = memory.readable;
   for (const nothing of document.querySelectorAll(".nothing")) {
-    nothing.hidden = nothing.closest("[data-view]").querySelector(".thing") !== null;
+    nothing.hidden = nothing.closest("[data-view]").querySelector(".thing, .alert:not([hidden])") !== null;
   }
   const count = byId("count");
   count.textContent = waiting.length;
@@ -503,7 +507,7 @@ document.querySelector(".examples").addEventListener("click", (event) => {
 
 for (const view of views) {
   view.addEventListener("click", (event) => {
-    const thing = event.target.closest(".thing");
+    const thing = event.target.closest("button.thing");
     if (thing) goTo(Number(thing.dataset.exchange));
   });
 }

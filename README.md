@@ -262,6 +262,7 @@ sqlite3 data/iris.sqlite3 'SELECT * FROM memories'               # any SQLite cl
   only when needed with `recall`, which matches words. The messages of a conversation are not kept.
 - `/memory` in the chat shows the Profile and the latest ten Memories. The effects at the end list
   what was added, under `[effects, simulated and kept on this computer]`.
+- The Profile goes to the model's provider with every request, and a Memory when `recall` finds it.
 - The file is not encrypted. To forget everything, stop IRIS and delete it.
 - A file that cannot be opened, or is not one of IRIS, prints one `iris: ...` line and exits 1; the
   file is not touched. A write that fails during a Run is told to the model as an error.
@@ -292,12 +293,13 @@ provider and its key, as the chat does.
 - The command prints the address once the page can be opened, opens no browser and stays up until
   Ctrl-C. The conversation lives in the command, not in the page: reloading the page, closing it or
   opening a second one changes nothing.
-- Nothing is kept: when the command ends, or a new conversation is started from the page, its
-  messages, notes and reminders are gone. The actions are simulated, on a mock store.
+- When the command ends, or a new conversation is started from the page, the messages are gone;
+  notes, reminders, sent messages and the memory stay in `IRIS_DB`. The actions are simulated.
 - The menu shows every feature IRIS will have; those not built yet are dimmed and do nothing. `In
   attesa` holds the message waiting for your answer, `Archivio` the reminders and notes of the
-  conversation, `Posta in uscita` its messages, sent and not sent. Each has its own address
-  (`#attesa`, `#archivio`, `#posta`), so Back works. On a phone the menu opens from the button at
+  conversation, `Posta in uscita` its messages, sent and not sent; both list also
+  what was kept before this conversation. `Memoria` shows the Profile and the latest fifty Memories,
+  read only. Each has its own address (`#attesa`, `#archivio`, `#posta`, `#memoria`), so Back works. On a phone the menu opens from the button at
   the top.
 - `Tema` goes from the system's theme to the light one and to the dark one. The theme and the closed
   menu are the only things the browser keeps.
@@ -341,7 +343,7 @@ the answer to the approval question is simulated and shown (`simulated answer: n
 .venv/bin/python -m iris.demo_strumenti approva     # the same message, approved: 1 message sent
 .venv/bin/python -m iris.demo_strumenti lettura     # a search: read-only, nobody is asked
 .venv/bin/python -m iris.demo_strumenti errore      # a reminder due "domani": the tool's error
-.venv/bin/python -m iris.demo_strumenti segnaposto  # recall, the placeholder: []
+.venv/bin/python -m iris.demo_strumenti segnaposto  # recall with nothing to find: []
 .venv/bin/python -m iris.demo_strumenti chiedi      # you are really asked on the terminal (s/y)
 .venv/bin/python -m iris.demo_ciclo               # a task of two steps: search, note, 3 Turns, completed
 .venv/bin/python -m iris.demo_ciclo limite        # a model that never stops: max_turns after 3 Turns
@@ -433,7 +435,7 @@ Course spec: `spec-02_tools_approval.md` (change `02-tools-approval`).
 | AC3 | a critical tool never runs without explicit approval | `iris/harness/tool_turn.py`, `iris/gates/approval.py` | `tests/test_tool_turn.py` (`test_denied_message`, `test_ambiguous_recipient_is_not_asked`, `test_only_handle_calls_executes_tools`), `tests/test_approval.py::test_request_denies_without_asking_when_the_preview_fails` |
 | AC4 | after a denial the agent completes the Turn saying the action was not done | `iris/harness/tool_turn.py` | `tests/test_tool_turn.py::test_denied_message`, `tests/test_tools_hello.py::test_message_denied`; live: `tests/live/test_live.py::test_denied_message` (not yet run) |
 | AC5 | an error while running a tool returns to the model as an outcome and does not stop the Turn | `iris/harness/tool_turn.py`, `iris/tools/registry.py` | `tests/test_tool_turn.py::test_raising_tool_goes_to_the_model`, `tests/test_registry.py::test_failing_function` |
-| AC6 | `recall` is registered, can be called and returns an empty result: a declared placeholder | `iris/tools/recall.py` | `tests/test_tools.py::test_recall_returns_nothing_even_when_a_note_matches` |
+| AC6 | `recall` is registered, can be called and returns an empty result when there is nothing to find | `iris/tools/recall.py` | `tests/test_tools.py::test_recall_returns_nothing_even_when_a_note_matches` |
 | tools command | `iris.tools_hello` runs one Turn and shows the effects | `iris/tools_hello.py`, `iris/harness/now.py` | `tests/test_tools_hello.py` |
 | tools demo | `iris.demo_strumenti` shows a Turn with a scripted model: denied, approved, read-only, error, placeholder, asked | `iris/demo_strumenti.py` | `tests/test_demo_strumenti.py` |
 
@@ -497,4 +499,5 @@ yet run.
 | 05-memory R5, R9 / AC6, AC9, AC10 | Memories only through `recall`; the Profile in every request, changed by `update_profile` | `iris/tools/`, `iris/harness/context_manager.py` | `tests/test_memory_tools.py`, `tests/test_kept.py` |
 | 05-memory R7 / AC5 | one file, readable with a SQLite client | `iris/harness/database.py` | `tests/test_memory.py` (`test_file_is_readable_with_a_client`) |
 | 05-memory R8 / AC7 | each Owner apart, the filter before the limit; `PermissionError` for another's Profile | `iris/harness/memory.py` | `tests/test_memory.py` (`test_owner_filter_comes_before_the_limit`, `test_profile_of_someone_else_is_refused`) |
+| 05-memory-a, page | view `Memoria`, what was kept before the conversation | `iris/web/view.py`, `iris/web/static/` | `tests/test_web_memory.py` |
 | 05-memory R10 / AC11 | notes, reminders, contacts and messages survive the program | `iris/mock_backend/sqlite_store.py`, `iris/kept.py` | `tests/test_store.py`, `tests/test_sqlite_store.py` |

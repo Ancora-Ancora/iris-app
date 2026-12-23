@@ -150,7 +150,7 @@ def create_app(live: LiveConversation, port: int) -> FastAPI:
 
     @app.get("/api/conversation")
     def state() -> JSONResponse:
-        return JSONResponse(page(live.state()))
+        return JSONResponse(page(live.state(), live.known()))
 
     @app.post("/api/requests")
     def ask(body: _NewRequest) -> JSONResponse:

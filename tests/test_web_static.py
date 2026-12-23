@@ -134,14 +134,18 @@ def test_page_holds_the_words_of_the_views_and_of_a_new_conversation(start):
     words = " ".join(start.texts)
     for text in (
         "Niente ti aspetta",
-        "Dati simulati, non conservati.",
+        "Note e promemoria sono salvati su questo computer.",
+        "L'invio è simulato: nessun messaggio parte davvero.",
+        "Prima di questa conversazione",
+        "Quello che IRIS sa di te è salvato su questo computer. Quando serve a risponderti, arriva anche al modello.",
+        "Qui troverai quello che IRIS ricorda di te.",
         "Inviati",
         "Non inviati",
         "Promemoria",
         "Note",
         "Non salvati",
         "Le conversazioni non vengono ancora salvate.",
-        "Ricominciare da zero? Messaggi, note e promemoria di questa conversazione andranno persi.",
+        "Ricominciare da zero? I messaggi di questa conversazione andranno persi. Note, promemoria e memoria restano.",
         "Ricomincia",
         "Annulla",
     ):
@@ -171,7 +175,7 @@ def test_menu_has_the_entries_of_the_reference_in_order():
 def test_entries_not_yet_available_say_so_and_cannot_be_chosen():
     document = (STATIC / "index.html").read_text(encoding="utf-8")
     off = re.findall(r'<span class="([^"]*\boff\b[^"]*)" title="([^"]*)">(.*?)</span></span>', document)
-    assert len(off) == 14  # thirteen of the menu, and `Allega`
+    assert len(off) == 13  # twelve of the menu, and `Allega`
     assert {title for _, title, _ in off} == {"Non ancora disponibile"}
     for _, _, inside in off:
         assert '<span class="sr">Non ancora disponibile' in inside
@@ -181,7 +185,7 @@ def test_entries_not_yet_available_say_so_and_cannot_be_chosen():
 def test_every_entry_that_leads_to_a_view_has_one(start):
     views = [attrs["data-view"] for _, attrs in start.tags if "data-view" in attrs]
     entries = [(attrs["data-entry"], attrs["href"]) for _, attrs in start.tags if "data-entry" in attrs]
-    assert views == ["", "attesa", "archivio", "posta"]
+    assert views == ["", "attesa", "archivio", "posta", "memoria"]
     assert sorted(name for name, _ in entries) == sorted(views)
     assert all(href == f"#{name}" for name, href in entries)
     assert all(attrs.get("data-title") for _, attrs in start.tags if "data-view" in attrs)
@@ -388,4 +392,4 @@ def test_every_colour_is_named_in_the_themes():
 
 def test_views_say_nothing_before_the_state_is_known(start):
     words = [attrs for _, attrs in start.tags if attrs.get("class") == "nothing"]
-    assert len(words) == 3 and all("hidden" in attrs for attrs in words)
+    assert len(words) == 4 and all("hidden" in attrs for attrs in words)
