@@ -96,7 +96,7 @@ dialog::backdrop { background:rgb(28 36 33 / .45); }
 .decide button:hover { background:var(--ground); }
 .decide .yes { background:var(--iris); border-color:var(--iris); color:#fff; }
 .decide .yes:hover { background:#392b86; }
-.decide .yes:disabled { background:var(--line); border-color:var(--line); color:var(--soft); }
+.decide button:disabled, .decide .yes:disabled { background:var(--line); border-color:var(--line); color:var(--soft); }
 
 @media (max-width:760px) {
   /* one column, whose first two rows are the thread or, when it is open, the sheet */

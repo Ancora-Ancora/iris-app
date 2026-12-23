@@ -273,3 +273,10 @@ def test_a_message_uncovered_cannot_be_answered_yet():
     assert "if (closing) holdAnswers();" in sheet
     closed = re.search(r'dialog\.addEventListener\("close", \(\) => \{(.*?)\n\}\);', script, re.DOTALL).group(1)
     assert "holdAnswers();" in closed
+
+
+def test_both_answers_look_disabled_while_they_are():
+    style = (STATIC / "style.css").read_text(encoding="utf-8")
+    rule = re.search(r"\.decide button:disabled[^{]*\{(.*?)\}", style)
+    assert rule and "color:var(--soft);" in rule.group(1)
+    assert rule.start() > style.index(".decide button:hover")  # the pointer on it does not light it up
