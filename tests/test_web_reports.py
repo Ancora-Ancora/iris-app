@@ -29,11 +29,11 @@ def test_reports_newest_first(client, tmp_path, capsys):
     assert first["title"] == "6 casi superati su 6" and last["title"] == "0 casi superati su 1"
     assert first["more"] == "Modello simulato, 195 token, meno di 1 s" and "202" in first["when"]
     [seen] = client.get(f"/api/reports/{last['id']}").json()["cases"]
-    assert seen["title"] == "a" and seen["passed"] is False
+    assert seen["title"] == "a"
     assert seen["outcome"] == "Non superato, punteggio 0,50: risultato non superato, percorso superato"
-    assert seen["notes"] == ["contains: not in the answer: 'z'"] and seen["run"]
+    assert seen["notes"] == ["contains: not in the answer: 'z'"]
     six = client.get(f"/api/reports/{first['id']}").json()["cases"]
-    assert [c["outcome"] for c in six] == ["Superato"] * 6 and six[1]["title"] == "02-memoria-tra-conversazioni"
+    assert [c["outcome"] for c in six] [:2] == ["Superato, punteggio 1,00: risultato superato, percorso superato"] * 2 and six[1]["title"] == "02-memoria-tra-conversazioni"
 
 
 def test_live_and_interrupted(client):
@@ -61,3 +61,14 @@ def test_twenty_at_most(client):
 @pytest.mark.parametrize("name", ["niente", "..%2Fpyproject", "%2e%2e"])
 def test_report_not_there(client, name):
     assert client.get(f"/api/reports/{name}").status_code == 404
+
+
+def test_right_result_by_the_wrong_path(client, tmp_path, capsys):
+    verification.main(folder(tmp_path, expectations={"contains": ["y"], "tools_used": ["recall"]}, kind="both"))
+    [seen] = client.get(f"/api/reports/{listed(client)[0]['id']}").json()["cases"]
+    assert seen["outcome"] == "Non superato, punteggio 0,50: risultato superato, percorso non superato"
+    assert "recall" in seen["notes"][0]
+
+
+def test_the_page_says_how_to_run_the_suite(client):
+    assert "<code>python -m iris.runtime.verification</code>" in client.get("/").text

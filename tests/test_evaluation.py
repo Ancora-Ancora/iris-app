@@ -9,8 +9,8 @@ import pytest
 from iris.config import load_settings
 from iris.harness.scripted import ScriptedProvider, answer
 from iris.runtime import reports
-from iris.runtime.cases import CASES, CaseError, CaseRunner, read_cases, simulated_judge
-from iris.runtime.verification import Evaluator, EvalSuite
+from iris.runtime.cases import CASES, CaseError, CaseRunner, read_cases
+from iris.runtime.verification import CaseEvaluator, Evaluator, EvalSuite
 from iris.schemas.eval import EvalCase
 from iris.schemas.llm import Usage
 from iris.schemas.run import StopReason
@@ -133,14 +133,14 @@ def files():
 
 def suite(files):
     runner = CaseRunner(files, "Sei IRIS.", load_settings(env_file=None))
-    return runner, EvalSuite(runner, Evaluator(RubricJudge(simulated_judge(files))))
+    return runner, EvalSuite(runner, CaseEvaluator(runner))
 
 
 def test_the_cases_of_the_project_pass(files):
     runner, evals = suite(files)
     report = evals.run([f.case for f in files])
     assert report.passed == report.total >= 5, report.results
-    assert runner.other_usage == Usage(20, 10)
+    assert runner.spent() == 130 + 65 + 45  # the Runs; an earlier Conversation and the judge
     assert any(f.content.before for f in files) and any("tools_not_used" in f.case.expectations for f in files)
 
 
@@ -208,3 +208,55 @@ def test_a_report_that_cannot_be_read_hides_no_other(tmp_path):
     reports.write(report(), tmp_path)
     (tmp_path / "99999999.json").write_text("{")
     assert len(reports.latest(tmp_path)) == 1 and reports.latest(tmp_path / "none") == []
+
+
+@pytest.mark.parametrize("change", [
+    {"seconds": float("inf")}, {"seconds": float("nan")}, {"seconds": 1e300}, {"input_tokens": -1}, {"total": "x"},
+])  # fmt: skip
+def test_a_damaged_report_is_skipped(tmp_path, change):
+    path = reports.write(report(), tmp_path)
+    path.write_text(json.dumps(json.loads(path.read_text()) | change))
+    assert reports.latest(tmp_path) == []
+
+
+def test_a_report_with_a_run_in_progress_is_damaged(tmp_path):
+    done = run()
+    attempt = reports.Attempt(case=GOOD, result=evaluated("result", done, contains=["fatto"]), run=done)
+    path = reports.write(report(attempt), tmp_path)
+    data = json.loads(path.read_text())
+    data["attempts"][0]["run"]["ended_at"] = None
+    path.write_text(json.dumps(data))
+    assert reports.latest(tmp_path) == []
+
+
+def test_the_versions_name_iris():
+    assert "iris" in reports.versions()
+
+
+def test_the_outcomes_are_those_of_a_verification():
+    from iris.schemas import eval as schemas
+    from iris.verification.goal import Outcome
+
+    assert schemas._OUTCOMES == tuple(Outcome)
+
+
+JUDGED = GOOD | {"expectations": {"judge": "È gentile"}}
+
+
+def written_cases(folder, *cases):
+    for number, content in enumerate(cases):
+        (folder / f"{number}.json").write_text(json.dumps(JUDGED | {"id": f"c{number}"} | content))
+    return read_cases(folder)
+
+
+def test_a_verdict_serves_only_its_case(tmp_path):
+    yes, no = {"passed": True, "reason": "sì"}, {"passed": False, "reason": "no"}
+    broken = {"before": [{"input": "x", "script": [[{"tool": "x", "arguments": {}}]]}], "verdicts": [yes]}
+    files = written_cases(tmp_path, broken, {"verdicts": [no]}, {"verdicts": [yes]}, {})
+    assert [r.passed for r in suite(files)[1].run([f.case for f in files]).results] == [False, False, True, False]
+
+
+@pytest.mark.parametrize("name", ["tools_used", "tools_not_used", "tools_order"])
+def test_a_tool_that_does_not_exist(tmp_path, name):
+    with pytest.raises(CaseError, match="0.json: .*save_notes"):
+        written_cases(tmp_path, {"expectations": {name: ["save_notes"]}, "kind": "path"})

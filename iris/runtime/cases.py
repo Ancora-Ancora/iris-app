@@ -17,19 +17,23 @@ from iris.harness.context_manager import ContextManager
 from iris.harness.database import Database
 from iris.harness.gateway import LLMProvider
 from iris.harness.loop import AgentLoop
+from iris.harness.memory import MemoryStore
 from iris.harness.output_parser import parse
 from iris.harness.problems import one_line
 from iris.harness.scripted import ScriptedProvider, answer, calls
 from iris.harness.turn_controller import TurnController
 from iris.kept import kept_in
+from iris.mock_backend.store import Store
 from iris.schemas.domain import Schema
 from iris.schemas.eval import EvalCase, Kind
-from iris.schemas.llm import LLMResponse, Usage
+from iris.schemas.llm import LLMResponse
 from iris.schemas.run import AgentRun, StopReason
 from iris.tools import build_registry
 from iris.verification.goal import with_marker
+from iris.verification.verifier import RubricJudge
 
 CASES = PROJECT_ROOT / "evals"
+_TOOLS = ("tools_used", "tools_not_used", "tools_order")  # expectations that name Tools
 
 
 class CaseError(Exception):
@@ -77,6 +81,7 @@ class CaseFile:
 def read_cases(folder: Path) -> list[CaseFile]:
     """The cases of a folder, by file name; `CaseError` names the file that cannot be read."""
     found: dict[str, CaseFile] = {}
+    tools = _known_tools()
     paths = sorted(folder.glob("*.json"))
     if not paths:
         raise CaseError(f"no cases in {folder}")
@@ -89,6 +94,9 @@ def read_cases(folder: Path) -> list[CaseFile]:
             if not content.script or any(not earlier.script for earlier in content.before):
                 raise ValueError("a script needs at least one step")
             case = EvalCase(content.id, content.input, content.expectations, content.kind)
+            unknown = {t for name in _TOOLS for t in case.expectations.get(name, [])} - tools
+            if unknown:
+                raise ValueError(f"no such tool: {', '.join(sorted(unknown))}")
             if case.id in found:
                 raise ValueError(f"the id {case.id!r} is that of another case")
         except (OSError, ValueError) as error:
@@ -105,14 +113,18 @@ def simulated(script: _Script) -> LLMProvider:
     return ScriptedProvider([_step(step) for step in script])
 
 
-def simulated_judge(files: list[CaseFile]) -> LLMProvider:
-    """The verdicts written in the cases, in the order of the cases: for a suite without a model."""
+def _simulated_judge(content: _Content) -> LLMProvider:
+    """The verdicts written in the case; without any it gives no judgement."""
     given = [
         answer(json.dumps({"verdicts": [{"criterion": "judge", "passed": v.passed, "reason": v.reason}]}))
-        for file in files
-        for v in file.content.verdicts
+        for v in content.verdicts
     ]
-    return ScriptedProvider(given or [answer("no verdict in the cases")])
+    return ScriptedProvider(given or [answer("no verdict in the case")])
+
+
+def _known_tools() -> set[str]:
+    db = Database()
+    return {spec.name for spec in build_registry(Store(), ContextArchive(), MemoryStore(db)).specs()}
 
 
 class CaseRunner:
@@ -126,7 +138,7 @@ class CaseRunner:
         self._identity = with_marker(identity)
         self._settings = settings
         self._provider = provider
-        self.other_usage = Usage(0, 0)  # of the earlier Conversations, which are not evaluated
+        self._budgets: list[RunBudget] = []  # one for each Run, the last one last
 
     def __call__(self, case: EvalCase) -> AgentRun:
         content = self._files[case.id]
@@ -134,13 +146,18 @@ class CaseRunner:
             path = Path(folder) / "iris.sqlite3"
             for earlier in content.before:
                 run = self._converse(path, earlier.input, earlier.script, content.approve)
-                spent = self.other_usage
-                self.other_usage = Usage(
-                    spent.input_tokens + run.usage.input_tokens, spent.output_tokens + run.usage.output_tokens
-                )
                 if run.stop_reason is not StopReason.COMPLETED:
                     raise CaseError(f"the earlier conversation ended as {run.stop_reason}: {run.stop_detail}")
             return self._converse(path, content.input, content.script, content.approve)
+
+    def judge(self, case: EvalCase) -> RubricJudge:
+        """The one for the case just run: it spends the budget of that Run."""
+        provider = self._provider or _simulated_judge(self._files[case.id])
+        return RubricJudge(provider, self._budgets[-1], self._settings.model)
+
+    def spent(self) -> int:
+        """Every token asked so far: Runs, earlier Conversations, summaries of the Context, judges."""
+        return sum(budget.snapshot().tokens_used for budget in self._budgets)
 
     def _converse(self, path: Path, request: str, script: _Script, approve: bool) -> AgentRun:
         """One request in a program that starts now: only the file comes from the others."""
@@ -152,6 +169,7 @@ class CaseRunner:
             meter = Meter(provider, settings.model)
             # A simulated model spends nothing.
             meter.budget = budget = RunBudget() if self._provider is None else new_budget(settings)
+            self._budgets.append(budget)
             archive = ContextArchive(settings.max_tool_result_tokens)
             registry = build_registry(kept.store, archive, kept.memory)
             context = ContextManager(

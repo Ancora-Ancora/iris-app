@@ -1,6 +1,8 @@
 """The suite command, `agent_hello --verify` and the demos of the verification."""
 
+import io
 import json
+from datetime import datetime, timezone
 
 import pytest
 
@@ -88,6 +90,60 @@ def test_interrupted(model, tmp_path, capsys):
     assert verification.main(["--dir", str(tmp_path), "--live"]) == 1
     [report] = written()
     assert not report.complete and report.total == 1
+
+
+def test_interrupted_inside_the_judge(model, tmp_path, capsys):
+    class Interrupted(ScriptedProvider):
+        def complete(self, messages, tools=None):
+            if self.requests:
+                raise KeyboardInterrupt
+            return super().complete(messages, tools)
+
+    model()
+    gateway.register_provider("scripted", lambda settings: Interrupted([answer("y")]))
+    assert verification.main([*folder(tmp_path, expectations={"judge": "x"}), "--live"]) == 1
+    [report] = written()
+    assert not report.complete and report.attempts[0].run is not None and report.input_tokens == 10
+    assert not report.attempts[0].result.passed and "interrupted" in report.attempts[0].result.notes[0]
+
+
+def test_each_judgement_spends_the_budget_of_its_run(model, monkeypatch, tmp_path, capsys):
+    verdict = json.dumps({"verdicts": [{"criterion": "judge", "passed": True, "reason": "sì"}]})
+    model(*[answer("y"), answer(verdict)] * 3)
+    monkeypatch.setenv("IRIS_BUDGET_MAX_TOKENS", "31")
+    for number in range(3):
+        case = GOOD | {"id": f"c{number}", "expectations": {"judge": "x"}}
+        (tmp_path / f"{number}.json").write_text(json.dumps(case))
+    assert verification.main(["--dir", str(tmp_path), "--live"]) == 0
+    assert written()[0].other_tokens == 45
+    monkeypatch.setenv("IRIS_BUDGET_MAX_TOKENS", "15")
+    model(*[answer("y"), answer(verdict)] * 3)
+    assert verification.main(["--dir", str(tmp_path), "--live"]) == 1
+
+
+def test_summaries_are_in_the_tokens(model, monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("IRIS_COMPACT_THRESHOLD", "0"), monkeypatch.setenv("IRIS_KEEP_RECENT", "0")
+    provider = model(calls(("save_note", {"content": "Latte"})), answer("Breve."), answer("y"))
+    verification.main([*folder(tmp_path), "--live"])
+    [report] = written()
+    assert report.input_tokens + report.output_tokens + report.other_tokens == 15 * len(provider.requests) == 45
+
+
+def test_the_output_is_closed(monkeypatch):
+    class Closed(io.StringIO):
+        def write(self, text):
+            raise BrokenPipeError
+
+    monkeypatch.setattr("sys.stdout", Closed())
+    assert verification.main([]) == 0
+    assert written()[0].passed == 6
+
+
+def test_the_last_to_end_is_the_first(monkeypatch, capsys):
+    ends = iter([datetime(2026, 12, 23, 13, tzinfo=timezone.utc)])
+    monkeypatch.setattr(verification, "local_now", lambda: next(ends))
+    verification.main([])  # asks the time once, at its end
+    assert written()[0].at.hour == 13
 
 
 def test_one_run_of_the_reports(capsys):

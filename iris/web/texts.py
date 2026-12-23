@@ -153,11 +153,9 @@ def _passed(ok: bool) -> str:
 
 def case_outcome(passed: bool, score: float, on_result: bool | None, on_path: bool | None) -> str:
     """`Non superato, punteggio 0,50: risultato superato, percorso non superato`"""
-    if passed:
-        return "Superato"
     sides = [f"{name} {_passed(ok)}" for name, ok in (("risultato", on_result), ("percorso", on_path)) if ok is not None]
     share = f"{score:.2f}".replace(".", ",")
-    return f"Non superato, punteggio {share}" + (f": {', '.join(sides)}" if sides else "")
+    return f"{_passed(passed).capitalize()}, punteggio {share}" + (f": {', '.join(sides)}" if sides else "")
 
 
 STATUS_LINES = {"done": "Riuscita", "denied": "Negata", "failed": "Non riuscita"}

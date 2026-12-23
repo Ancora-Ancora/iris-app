@@ -10,15 +10,15 @@ from __future__ import annotations
 
 import argparse
 import io
+import os
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 
-from iris.accounts import new_budget
 from iris.config import ConfigError, Settings, load_settings
-from iris.harness.budget import BudgetExhausted, RunBudget
+from iris.harness.budget import BudgetExhausted
 from iris.harness.gateway import LLMProvider, ProviderError, create_provider
 from iris.harness.now import local_now
 from iris.harness.output_parser import OutputValidationError
@@ -26,7 +26,7 @@ from iris.harness.problems import one_line
 from iris.harness.prompt_loader import load_system_prompt
 from iris.harness.tool_turn import Outcome
 from iris.runtime import reports
-from iris.runtime.cases import CASES, CaseError, CaseFile, CaseRunner, read_cases, simulated_judge
+from iris.runtime.cases import CASES, CaseError, CaseFile, CaseRunner, read_cases
 from iris.runtime.telemetry import recorded, trace_lines
 from iris.schemas.eval import PATH, EvalCase, EvalResult, SuiteReport
 from iris.schemas.llm import Usage
@@ -128,6 +128,17 @@ def _some(what: str, texts: list[str]) -> str | None:
     return f"{what}: {', '.join(map(repr, texts))}" if texts else None
 
 
+class CaseEvaluator(Evaluator):
+    """For the cases of a `CaseRunner`: each is judged by its own judge, on the budget of its Run."""
+
+    def __init__(self, runner: CaseRunner) -> None:
+        super().__init__()
+        self._runner = runner
+
+    def evaluate(self, case: EvalCase, run: AgentRun) -> EvalResult:
+        return Evaluator(self._runner.judge(case)).evaluate(case, run)
+
+
 class EvalSuite:
     """Runs the cases one after the other. `run_case` is all it knows of how a Run is made.
 
@@ -154,12 +165,19 @@ class EvalSuite:
                 runs.append(run)
                 result = self._evaluator.evaluate(case, run)
             except Exception as error:  # the other cases go on
-                notes = [one_line(f"the case could not be run: {type(error).__name__}: {error}")]
-                result = EvalResult(case.id, False, 0.0, notes, None if run is None else run.run_id)
+                result = _broken(case, run, f"the case could not be run: {type(error).__name__}: {error}")
+            except KeyboardInterrupt:  # what was paid for stays: the Run is there, its judgement is not
+                if run is not None and self._on_case is not None:
+                    self._on_case(case, _broken(case, run, "interrupted before its evaluation ended"), run)
+                raise
             results.append(result)
             if self._on_case is not None:
                 self._on_case(case, result, run)
         return summed(results, runs)
+
+
+def _broken(case: EvalCase, run: AgentRun | None, why: str) -> EvalResult:
+    return EvalResult(case.id, False, 0.0, [one_line(why)], None if run is None else run.run_id)
 
 
 def summed(results: Sequence[EvalResult], runs: Sequence[AgentRun]) -> SuiteReport:
@@ -175,6 +193,19 @@ def summed(results: Sequence[EvalResult], runs: Sequence[AgentRun]) -> SuiteRepo
 
 
 # The command
+
+
+def _say(*lines: str) -> None:
+    """Print at once; when nobody reads any more, e.g. `| head -1`, the suite goes on to its report."""
+    try:
+        print("\n".join(lines), flush=True)
+    except BrokenPipeError:
+        nowhere = open(os.devnull, "w", encoding="utf-8")
+        try:
+            os.dup2(nowhere.fileno(), sys.stdout.fileno())  # or the flush at exit fails too
+        except (OSError, ValueError):
+            pass
+        sys.stdout = nowhere
 
 
 def _verdict(passed: bool | None) -> str:
@@ -197,35 +228,27 @@ def _case_lines(result: EvalResult, run: AgentRun | None) -> list[str]:
 
 def _suite(files: list[CaseFile], settings: Settings, provider: LLMProvider | None) -> int:
     """Run the cases and write the report, also of a suite cut short by Ctrl-C."""
-    at = local_now()
     model = reports.SIMULATED if provider is None else settings.model
-    budget = RunBudget() if provider is None else new_budget(settings)
-    judge = RubricJudge(provider or simulated_judge(files), budget, settings.model)
     runner = CaseRunner(files, load_system_prompt(str(settings.identity_path)), settings, provider)
     sources = {file.case.id: file.source for file in files}
     attempts: list[reports.Attempt] = []
 
     def on_case(case: EvalCase, result: EvalResult, run: AgentRun | None) -> None:
         attempts.append(reports.Attempt(case=sources[case.id], result=result, run=run))
-        print("\n".join(_case_lines(result, run)), flush=True)
+        _say(*_case_lines(result, run))
 
-    print(f"model {one_line(model)}, {len(files)} cases", flush=True)
+    _say(f"model {one_line(model)}, {len(files)} cases")
     complete = False
     try:
-        EvalSuite(runner, Evaluator(judge), on_case).run([file.case for file in files])
+        EvalSuite(runner, CaseEvaluator(runner), on_case).run([file.case for file in files])
         complete = True
     except KeyboardInterrupt:
         print("iris: interrupted, the cases left were not run", file=sys.stderr)
     done = summed([a.result for a in attempts], [a.run for a in attempts if a.run is not None])
-    other = runner.other_usage.input_tokens + runner.other_usage.output_tokens + budget.snapshot().tokens_used
     usage, seconds = done.usage, done.duration.total_seconds()
-    more = f" (and {other} for earlier conversations and the judge)" if other else ""
-    print(
-        f"\n{done.passed} of {done.total} cases passed; tokens: {usage.input_tokens} input, "
-        f"{usage.output_tokens} output{more}; duration: {seconds:.0f} s"
-    )
+    other = max(0, runner.spent() - usage.input_tokens - usage.output_tokens)
     report = reports.Report(
-        at=at,
+        at=local_now(),
         model=model,
         versions=reports.versions(),
         complete=complete,
@@ -237,7 +260,13 @@ def _suite(files: list[CaseFile], settings: Settings, provider: LLMProvider | No
         seconds=seconds,
         attempts=tuple(attempts),
     )
-    print(f"report: {reports.write(report, reports.REPORTS)}")
+    path = reports.write(report, reports.REPORTS)
+    more = f" (and {other} for earlier conversations, summaries and the judge)" if other else ""
+    _say(
+        f"\n{done.passed} of {done.total} cases passed; tokens: {usage.input_tokens} input, "
+        f"{usage.output_tokens} output{more}; duration: {seconds:.0f} s",
+        f"report: {path}",
+    )
     return 0 if complete and done.failed == 0 else 1
 
 

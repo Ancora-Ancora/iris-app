@@ -432,10 +432,8 @@ def report_cases(report: Report) -> dict:
         "cases": [
             {
                 "title": visible_only(result.case_id),
-                "passed": result.passed,
                 "outcome": texts.case_outcome(result.passed, result.score, result.result_passed, result.path_passed),
                 "notes": [visible_only(note) for note in result.notes],
-                "run": result.run_ref,
             }
             for result in (attempt.result for attempt in report.attempts)
         ]

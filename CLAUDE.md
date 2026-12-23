@@ -3,7 +3,8 @@
 Python code repo of IRIS. Specs, ADRs and the roadmap live in the orchestrator repo, not here.
 Everything written here (code, comments, docs, commits) is in English. Italian, what the person
 reads in the page, is written only in `iris/web/texts.py`, `iris/web/static/index.html` and the
-demo of the page (`iris/demo_pagina.py`).
+demo of the page (`iris/demo_pagina.py`); the evaluation cases (`evals/`) and the example data of the
+demos and tests are in Italian too, as the person's requests are.
 
 ## Commands
 
@@ -109,9 +110,11 @@ an empty value counts as unset. See `README.md`.
   limiting. Only the commands open the kept file, with `open_kept` (`iris/kept.py`); demos and tests
   use `Database()` or a temporary one: `tests/conftest.py` points `IRIS_DB` away from the real file.
 - Whoever asks the model for a Run charges its `RunBudget`: the loop its own requests, `Meter` those of the
-  summaries. A budget used up never opens again, so each Run gets a new one from `Accounts`
-  (`iris/accounts.py`), which also records the Run. Prices are never written in the code.
-- An answer is shown only through `without_marker`; `final_message` keeps the marker. `Verifier` judges and
+  summaries. A budget used up never opens again, so each Run gets a new one: from `Accounts`
+  (`iris/accounts.py`), which also records the Run, or in the suite from `new_budget`; the judge of a Run
+  spends that of the Run. Prices are never written in the code.
+- An answer is shown only through `without_marker`; `final_message` keeps the marker,
+  and so does a Trace, which is the record. `Verifier` judges and
   nothing else, and `RubricJudge` is the only judge. `EvalSuite` knows only a function from a case to its
   Run. Never change IRIS just to make a case pass, nor repeat a live case until it does.
 - A saved Conversation is written whole with `StateManager.write` (ADR-0011): by the page after each

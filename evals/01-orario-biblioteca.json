@@ -4,7 +4,7 @@
   "kind": "both",
   "expectations": {
     "contains": [
-      "9"
+      "alle 9"
     ],
     "stop_reason": "completed",
     "tools_used": [

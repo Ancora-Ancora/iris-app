@@ -9,8 +9,9 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
 from iris.config import PROJECT_ROOT
 from iris.schemas.eval import EvalResult
@@ -19,8 +20,11 @@ from iris.schemas.text import writable
 
 REPORTS = PROJECT_ROOT / "reports"
 SIMULATED = "simulated"
-_PACKAGES = ("iris-app", "openai", "anthropic")
+_PACKAGES = ("iris", "openai", "anthropic")
 _log = logging.getLogger(__name__)
+
+
+_Count = Annotated[int, Field(ge=0)]
 
 
 class _Part(BaseModel):
@@ -34,18 +38,25 @@ class Attempt(_Part):
     result: EvalResult
     run: AgentRun | None
 
+    @field_validator("run")
+    @classmethod
+    def _finished(cls, run: AgentRun | None) -> AgentRun | None:
+        if run is not None and (run.ended_at is None or run.stop_reason is None):
+            raise ValueError("a run in progress")
+        return run
+
 
 class Report(_Part):
-    at: datetime
+    at: datetime  # when the suite ended
     model: str  # `simulated`, or the one asked
     versions: dict[str, str]
     complete: bool  # False when the suite was interrupted
-    total: int
-    passed: int
-    input_tokens: int
-    output_tokens: int
-    other_tokens: int  # of earlier Conversations and of the judge, not in the two above
-    seconds: float
+    total: _Count
+    passed: _Count
+    input_tokens: _Count
+    output_tokens: _Count
+    other_tokens: _Count  # of earlier Conversations, summaries and the judge, not in the two above
+    seconds: Annotated[float, Field(ge=0, le=1e9, allow_inf_nan=False)]
     attempts: tuple[Attempt, ...]
 
 
@@ -72,7 +83,7 @@ def write(report: Report, folder: Path) -> Path:
     ]
     text = writable(json.dumps(data, ensure_ascii=False, indent=1))
     folder.mkdir(parents=True, exist_ok=True)
-    kind = "simulated" if report.model == SIMULATED else "live"
+    kind = SIMULATED if report.model == SIMULATED else "live"
     stem = f"{report.at.astimezone(timezone.utc):%Y%m%d-%H%M%S}"
     number = 1
     while True:

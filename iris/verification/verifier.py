@@ -13,6 +13,7 @@ from iris.harness.problems import one_line
 from iris.harness.tool_turn import Outcome as CallOutcome
 from iris.schemas.domain import Schema
 from iris.schemas.run import AgentRun, StopReason, run_as_dict
+from iris.schemas.text import writable
 from iris.verification.goal import (
     GOAL_COMPLETE,
     CriterionVerdict,
@@ -72,7 +73,7 @@ class RubricJudge:
         }
         messages = [
             {"role": "system", "content": _JUDGE + schema_instructions(schema)},
-            {"role": "user", "content": json.dumps(document, ensure_ascii=False)},
+            {"role": "user", "content": writable(json.dumps(document, ensure_ascii=False))},
         ]
         given = {v.criterion: v for v in parse_with_retry(self._meter, messages, schema).verdicts}
         verdicts = [CriterionVerdict(name, given[name].passed, given[name].reason) for name in goal.rubric]
@@ -134,7 +135,7 @@ def _failed_checks(goal: Goal, run: AgentRun) -> list[str]:
         except Exception as error:  # a check that cannot tell has not passed
             passed, message = False, f"a check could not be made: {type(error).__name__}: {error}"
         if not passed:
-            failures.append(one_line(message))
+            failures.append(one_line(str(message or "a registered check failed, without saying why")))
     return failures
 
 

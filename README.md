@@ -323,7 +323,7 @@ Is it done, and is it right (`06-verification-b`):
 
 - With `--verify` the model is asked to end a finished task with `[GOAL_COMPLETE]`. It is believed only when no
   call was left failed or denied; a goal can add checks in code and a rubric for a judge model. The
-  marker is never shown, and everyday requests do not ask for it.
+  marker is never shown in an answer, only in the trace of a run, and everyday requests do not ask for it.
 - A case is a file of `evals/`: `id`, `input`, `kind` (`result`, `path` or `both`), `expectations`, `script`
   (the answers of the simulated model, not read with `--live`), and if needed `before` (earlier conversations),
   `approve` and `verdicts` (of the simulated judge). Expectations on the result: `contains`, `not_contains`,
@@ -332,7 +332,7 @@ Is it done, and is it right (`06-verification-b`):
 - With the simulated model the suite proves the program, not the model: only `--live` does that. A case that
   fails is not to be repeated until it passes: decide whether the case or IRIS is wrong.
 - In the page `Valutazioni` shows the latest twenty reports, read only.
-- Every time it writes a new report in `reports/` (git-ignored), with the runs whole. They are not among the
+- Every time the suite writes a new report in `reports/` (git-ignored), with the runs whole. They are not among the
   runs of `iris.runtime.telemetry`, nor is what they cost.
 
 Demo of the page: the same page with a simulated model, so it needs no key and no network.

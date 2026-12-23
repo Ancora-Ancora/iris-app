@@ -6,7 +6,6 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from iris import agent_hello, chat
-from iris.exchange import Exchange, Limits
 from iris.harness import gateway
 from iris.harness.budget import RunBudget
 from iris.harness.gateway import ProviderError
@@ -156,6 +155,7 @@ def test_the_budget_is_used_up():
 @pytest.mark.parametrize("text,shown", [
     (DONE, "Fatto."), (f"Uno\n\n{GOAL_COMPLETE}\n", "Uno"), (f"{GOAL_COMPLETE} Fatto.", "Fatto."),
     ("Fatto. ", "Fatto. "), (GOAL_COMPLETE, ""), (f"a {GOAL_COMPLETE} b", "a  b"),
+    ("Fatto. [GOAL_[GOAL_COMPLETE]COMPLETE]", "Fatto."), (f"Fatto.\n**{GOAL_COMPLETE}**", "Fatto."), (f"**Fatto {GOAL_COMPLETE}**", "**Fatto **"),
 ])  # fmt: skip
 def test_marker_taken_away(text, shown):
     assert without_marker(text) == shown
@@ -177,7 +177,19 @@ def test_the_marker_is_never_shown(monkeypatch, capsys, registry_snapshot, comma
 
 
 def test_the_marker_is_never_in_the_page():
-    from iris.web.view import _outcome
+    from tests.test_web_runs import ask, opened
 
-    ended = Exchange(1, "Uno", run=run())
-    assert _outcome(ended, Limits(8, None, None), False)[1] == "Fatto." and ended.run.final_message == DONE
+    live = opened(answer(DONE))
+    assert ask(live)["exchanges"][0]["answer"] == "Fatto."
+    assert live.state().exchanges[0].run.final_message == DONE
+
+
+def test_a_check_without_a_message():
+    seen = Verifier().verify(Goal("x", [lambda run: (False, None), lambda run: None]), run())
+    assert seen.outcome is Outcome.VERIFICATION_FAILED and len(seen.failures) == 2 and all(seen.failures)
+
+
+def test_what_reaches_the_judge_can_be_sent():
+    provider, verifier = judge()
+    assert verifier.verify(Goal("x", rubric=RUBRIC), run(f"a\ud800 {GOAL_COMPLETE}")).outcome is Outcome.COMPLETED
+    provider.requests[0][0][1]["content"].encode()
