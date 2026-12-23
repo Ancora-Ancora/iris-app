@@ -702,7 +702,7 @@ def with_asked(*steps, answer=Answer.WAITING, name="Marta Rossi"):
 
 def test_a_waiting_call_is_pending_and_among_what_waits():
     view = with_asked()
-    assert view["pending"] == {"number": 1, "exchange": 0, "name": "Marta Rossi", "button": "Invia a Marta"}
+    assert view["pending"] == {"number": 1, "name": "Marta Rossi", "button": "Invia a Marta"}
     (message,) = view["exchanges"][0]["messages"]
     assert message["outcome"] == "waiting" and message["name"] == "Marta Rossi"
     assert message["title"] is None

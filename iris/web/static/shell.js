@@ -14,6 +14,7 @@ const views = [...document.querySelectorAll("[data-view]")];
 const entries = [...document.querySelectorAll("[data-entry]")];
 
 let current = null; // the name of the view shown; the Conversation is ""
+let focused = null; // the last part that had the focus: what the width hides has lost it already when it is told
 let onShow = () => {};
 let onUncover = () => {};
 
@@ -47,14 +48,14 @@ const isOpen = () => (narrow.matches ? root.classList.contains("drawer") : !root
 /** Open or close the menu: a drawer over the page on a narrow screen, a column kept as it was on a wide one. */
 function setMenu(open) {
   const closing = isOpen() && !open;
-  const focused = document.activeElement;
-  const focusLeaves = menu.contains(focused) || focused === document.body; // past the last entry it is nowhere
+  const active = document.activeElement;
+  const focusLeaves = menu.contains(active) || active === document.body; // past the last entry it is nowhere
   if (narrow.matches) {
     root.classList.toggle("drawer", open);
     page.inert = open;
   } else {
     root.classList.toggle("menu-closed", !open);
-    globalThis.look.keepMenu(open);
+    globalThis.kept.keepMenu(open);
   }
   openButton.setAttribute("aria-expanded", open);
   if (open) closeButton.focus();
@@ -65,15 +66,21 @@ function setMenu(open) {
 /** The drawer does not outlive the width it is made for: a rotated phone would keep the page out of reach. */
 function crossWidth() {
   const drawer = root.classList.contains("drawer");
+  const focusInMenu = menu.contains(document.activeElement === document.body ? focused : document.activeElement);
   root.classList.remove("drawer");
   page.inert = false;
   openButton.setAttribute("aria-expanded", isOpen());
+  if (focusInMenu && !isOpen()) openButton.focus();
   if (drawer) onUncover();
 }
 
+const closeDrawer = () => {
+  if (narrow.matches && isOpen()) setMenu(false);
+};
+
 function drawTheme() {
   const name = byId("theme-name");
-  name.textContent = name.dataset[globalThis.look.theme()];
+  name.textContent = name.dataset[globalThis.kept.theme()];
 }
 
 /** Start the shell, once. `onShow(name)` is called after a view is shown, the first one included; `onUncover()`
@@ -81,21 +88,26 @@ function drawTheme() {
  */
 export function openShell(calls) {
   ({ onShow, onUncover } = calls);
-  addEventListener("popstate", show);
+  addEventListener("popstate", () => {
+    closeDrawer(); // the browser's Back shows a view as an entry does
+    show();
+  });
   addEventListener("hashchange", show);
   openButton.addEventListener("click", () => setMenu(true));
   closeButton.addEventListener("click", () => setMenu(false));
   byId("shade").addEventListener("click", () => setMenu(false));
   narrow.addEventListener("change", crossWidth);
+  document.addEventListener("focusin", (event) => {
+    focused = event.target;
+  });
   menu.addEventListener("click", (event) => {
-    const leads = event.target.closest("a, [data-closes]");
-    if (leads && narrow.matches) setMenu(false);
+    if (event.target.closest("a, [data-closes]")) closeDrawer();
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && narrow.matches && isOpen()) setMenu(false);
+    if (event.key === "Escape") closeDrawer();
   });
   byId("theme").addEventListener("click", () => {
-    globalThis.look.nextTheme();
+    globalThis.kept.nextTheme();
     drawTheme();
   });
   openButton.setAttribute("aria-expanded", isOpen());

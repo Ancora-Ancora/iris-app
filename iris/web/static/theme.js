@@ -6,7 +6,7 @@
   const themes = ["system", "light", "dark"]; // in the order `Tema` goes through them
 
   /** What was kept under the name, or null: also when the browser keeps nothing. */
-  const kept = (name) => {
+  const read = (name) => {
     try {
       return localStorage.getItem(`iris-${name}`);
     } catch {
@@ -21,15 +21,15 @@
     }
   };
 
-  let theme = themes.includes(kept("theme")) ? kept("theme") : themes[0];
+  let theme = themes.includes(read("theme")) ? read("theme") : themes[0];
   const paint = () => {
     root.dataset.theme = theme === "system" ? (system.matches ? "dark" : "light") : theme;
   };
   system.addEventListener("change", paint);
   paint();
-  root.classList.toggle("menu-closed", kept("menu") === "closed"); // for a wide screen
+  root.classList.toggle("menu-closed", read("menu") === "closed"); // for a wide screen
 
-  globalThis.look = {
+  globalThis.kept = {
     theme: () => theme,
     nextTheme() {
       theme = themes[(themes.indexOf(theme) + 1) % themes.length];

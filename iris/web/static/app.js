@@ -328,7 +328,7 @@ function drawControls() {
   const ready = online && !working && !sending;
   keepingFocus(() => {
     for (const button of needServer) button.disabled = !ready;
-    restartButton.disabled = !online;
+    restartButton.disabled = !online && drawn.length > 0; // an empty one is only shown
     confirmButton.disabled = !online || sending;
     for (const button of thread.querySelectorAll(".decide button")) button.disabled = !canDecide();
   });

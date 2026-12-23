@@ -295,7 +295,7 @@ def _pending_and_waiting(state: ConversationState) -> tuple[dict | None, list[di
     words = name.split()
     button = texts.send_button(words[0] if words else None)
     return (
-        {"number": asked.number, "exchange": exchange, "name": name, "button": button},
+        {"number": asked.number, "name": name, "button": button},
         [
             {
                 "title": visible_only(texts.message_to(asked.name)),

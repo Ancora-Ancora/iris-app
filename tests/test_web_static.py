@@ -378,3 +378,14 @@ def test_the_drawer_closes_where_the_page_stops_showing_it():
     [narrow] = re.findall(r"@media (\(max-width:\d+px\)) \{", style)
     assert f'const narrow = matchMedia("{narrow}");' in shell
     assert 'narrow.addEventListener("change", ' in shell
+
+
+def test_every_colour_is_named_in_the_themes():
+    style = (STATIC / "style.css").read_text(encoding="utf-8")
+    rules = re.sub(r"^:root.*?\}", "", style, flags=re.DOTALL | re.MULTILINE)
+    assert re.findall(r":[^;{]*(#[0-9a-fA-F]{3,8}\b|\brgb\(|\bhsl\()", rules) == []
+
+
+def test_views_say_nothing_before_the_state_is_known(start):
+    words = [attrs for _, attrs in start.tags if attrs.get("class") == "nothing"]
+    assert len(words) == 3 and all("hidden" in attrs for attrs in words)
