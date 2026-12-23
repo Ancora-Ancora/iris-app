@@ -1,6 +1,7 @@
 """Canonical, vendor-neutral LLM response schemas."""
 
 from dataclasses import dataclass
+from decimal import Decimal
 
 FINISH_REASONS: tuple[str, ...] = ("stop", "length", "tool_calls", "content_filter", "other")
 
@@ -9,6 +10,14 @@ FINISH_REASONS: tuple[str, ...] = ("stop", "length", "tool_calls", "content_filt
 class Usage:
     input_tokens: int
     output_tokens: int
+
+
+@dataclass(frozen=True)
+class Price:
+    """What a model costs, in dollars per million tokens."""
+
+    input: Decimal
+    output: Decimal
 
 
 @dataclass(frozen=True)
