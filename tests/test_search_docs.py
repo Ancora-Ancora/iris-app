@@ -159,7 +159,6 @@ def test_a_citation_that_does_not_hold(versions, text):
         "«tre giorni» 【a2025.md#0】",
         "«tre giorni» — a2025.md#0",
         "«tre giorni» – [a2025.md#0]",
-        "Come dice a2025.md#0, sono «tre giorni» [a2025.md#0]",
         "«tre giorni» [a2025.md#0], vedi https://x.it/altro.md#3 e altro.md",
     ],
 )
@@ -217,8 +216,19 @@ def test_words_and_an_identifier_in_the_same_sentence_are_one_citation(versions,
     "Sono «tre giorni» [a2025.md#0]. La «Cresta» è su https://x.it/a.md#3",
 ])  # fmt: skip
 def test_words_of_another_sentence_are_not_of_the_identifier(versions, text):
-    [one] = checked(text)
-    assert (one.quoted, one.citation.chunk_id) == ("tre giorni", "a2025.md#0")
+    held = [c for c in checked(text) if c.citation]
+    assert [(c.quoted, c.citation.chunk_id) for c in held] == [("tre giorni", "a2025.md#0")]
+    assert "Cresta" not in [c.quoted for c in checked(text)]
+
+
+@pytest.mark.parametrize("made_up", [
+    "a2025.md#0: «quattro giorni»", "Secondo a2025.md#0 «quattro giorni»", "«quattro giorni». Vedi a2025.md#0",
+    "'quattro giorni' a2025.md#0", "Sono quattro, a2025.md#0", "«quattro giorni» come detto\na2025.md#0", "«quattro giorni» [1] a2025.md#0",
+])  # fmt: skip
+def test_a_good_citation_hides_nothing(versions, made_up):
+    [shown] = checked(made_up)
+    held, still = checked(f"«tre giorni» [a2025.md#0]. {made_up}")
+    assert held.citation and still == shown and still.citation is None
 
 
 def test_a_document_of_another_folder_is_not_the_one_cited(versions):

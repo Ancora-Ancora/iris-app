@@ -103,7 +103,6 @@ def check(answer: str, found: Found) -> list[Checked]:
         taken.append((match.start(), end))
         checked.setdefault(_checked(match, names, found), match.start())
     words = {m.end(): m for m in _WORDS.finditer(answer) if not any(start <= m.start() < end for start, end in taken)}
-    alone = []
     for match in _BARE.finditer(answer):
         if any(start <= match.start() < end for start, end in taken) or (match[1] and "://" in match[1]):
             continue
@@ -111,11 +110,7 @@ def check(answer: str, found: Found) -> list[Checked]:
         if match[1] and (said := _said(answer, match.end() - len(name), words)):
             checked.setdefault(_checked(said, [name, *_listed(name)], found), said.start())
         else:  # it names a Segment, but no words to look for
-            alone.append((name, match))
-    held = {one.citation.chunk_id for one in checked if one.citation}
-    for name, match in alone:
-        if not (match[1] and name in held):
-            checked.setdefault(Checked(match[0]), match.start())
+            checked.setdefault(Checked(name), match.start())
     return sorted(checked, key=checked.__getitem__)
 
 
