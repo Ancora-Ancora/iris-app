@@ -66,7 +66,7 @@ collector, with or without IRIS code); the same suite on 3.13 does not.
 As an alternative to the editable install, `pip install -r requirements.txt` installs the
 dependencies (`openai`, `anthropic`, `pydantic`, `jsonschema`, `fastapi`, `uvicorn`, `langchain`, `langgraph`, `chromadb`, `pytest`, `httpx2`).
 
-Runtime dependencies: `openai`, `anthropic`, `pydantic`, `jsonschema`, `fastapi`, `uvicorn`, `langchain`, `langgraph` and `chromadb` (exact versions, like the first two's `langchain-core`, `langgraph-checkpoint` and `langsmith`). Dev
+Runtime dependencies: `openai`, `anthropic`, `pydantic`, `jsonschema`, `fastapi`, `uvicorn`, `langchain`, `langgraph` and `chromadb` (exact versions, like LangChain's own `langchain-core`, `langgraph-checkpoint` and `langsmith`). Dev
 dependencies: `pytest`, `httpx2`. Nothing else.
 
 ## Configuration
@@ -256,6 +256,7 @@ Documents (`07-framework-rag-b`): IRIS searches your `.md` and `.txt` files and 
 mkdir -p documenti                               # put the files here, in subfolders too
 .venv/bin/python -m iris.rag.ingest              # index the whole folder; again after any change
 .venv/bin/python -m iris.rag.ingest documenti/a.md   # these files only
+.venv/bin/python -m iris.rag.ingest --anew       # everything again, e.g. when a search misses what is there
 .venv/bin/python -m iris.agent_hello "Quanti giorni posso lavorare da casa?"
 .venv/bin/python -m iris.demo_conoscenza         # no key, no network; also: citazione, assente, versioni
 ```
@@ -265,16 +266,19 @@ mkdir -p documenti                               # put the files here, in subfol
   `IRIS_BUDGET_MAX_COST`. A file that did not change is not sent again.
 - A file may begin with a header that holds its date: `---`, `date: 2025-03-10`, `---`. An invalid date is an
   error of that file. Without one the date is unknown: that of the file on disk is never used.
-- The whole-folder command also drops the documents that are no longer there. A file with an error is not indexed.
+- The whole-folder command also drops the documents that are no longer there. A file with an error is not indexed;
+  one whose embeddings failed stays as it was. A file outside the folder is refused.
+- With another `IRIS_EMBEDDING_MODEL`, or a damaged index, the whole-folder command makes a new index, which takes
+  the place of the old one only when it is finished.
 - An answer cites as `«words» [name.md#3]`. The program looks for those words in that passage, among those the
-  conversation found, and prints `[source: ...]` or `[citation not verified: ...]` on standard error; the page
+  conversation found (bold, italics, the shape of quotation marks and of spaces do not count), and prints `[source: ...]` or `[citation not verified: ...]` on standard error; the page
   shows them under the answer. A citation that holds proves the words, not the sentence built on them.
 - Of two versions with different values IRIS is told to use the latest date. Nothing above the threshold means it is
   told to say that the documents do not say; a passage above it may still not hold the answer.
 - `document_recall` and `document_reciprocal_rank` (`iris/rag/retriever.py`) measure whether the right *document* was
   found, not whether the passage holds the answer.
-- A program already open sees changed documents at once; for the first index ever made open a new conversation in
-  the page, or start the command again.
+- A program already open searches the documents indexed again meanwhile. It must be started again for another
+  embedding model; for the first index ever made, open a new conversation in the page or start the command again.
 
 Memory (`05-memory-a`): `iris.chat`, `iris.web` and `iris.agent_hello` keep, in the file `IRIS_DB`,
 the notes, reminders and messages of the simulated actions and what IRIS remembers of you. The
@@ -398,7 +402,7 @@ provider and its key, as the chat does.
   attesa` holds the message waiting for your answer, `Archivio` the reminders and notes of the
   conversation, `Posta in uscita` its messages, sent and not sent; both list also
   what was kept before this conversation. `Memoria` shows the Profile and the latest fifty Memories,
-  read only. Each has its own address (`#attesa`, `#archivio`, `#posta`, `#memoria`, `#esecuzioni`, `#valutazioni`), so Back works. On a phone the menu opens from the button at
+  `Conoscenza` the indexed documents with their dates, both read only. Each has its own address (`#attesa`, `#archivio`, `#posta`, `#memoria`, `#conoscenza`, `#esecuzioni`, `#valutazioni`), so Back works. On a phone the menu opens from the button at
   the top.
 - `Tema` goes from the system's theme to the light one and to the dark one. The theme and the closed
   menu are the only things the browser keeps.

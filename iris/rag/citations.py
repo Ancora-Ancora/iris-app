@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import date
@@ -17,9 +18,14 @@ from iris.schemas.run import AgentRun
 
 TOOL = "search_docs"
 UNDATED = "data non indicata"
-_QUOTED = re.compile(r"«((?:[^«»]|«[^«»]*»)+)»\s*\[([^\n]{1,500}?#\d+)\]")
+# The words, then what may stand between them and the identifier.
+_QUOTED = re.compile(r'(?:«((?:[^«»]|«[^«»]*»)+)»|“([^“”]+)”|"([^"\n]+)")[\s.,;:*_(]*(?=\[)')
+_SEVERAL = re.compile(r"\[([^\[\]\n]{1,500}#\d+)\]")
 _BARE = re.compile(r"\[([^\[\]\n]+\.(?:md|txt)#\d+)\]", re.IGNORECASE)
-_MARKS = str.maketrans({"“": '"', "”": '"', "«": '"', "»": '"', "’": "'", "‘": "'", "*": None, "`": None})
+_MARKS = str.maketrans(
+    {"“": '"', "”": '"', "«": '"', "»": '"', "’": "'", "‘": "'", "*": None, "`": None, "\u00ad": None, "\u2060": None}
+)
+_UNDERSCORES = re.compile(r"(?<![^\W_])_+|_+(?![^\W_])")  # around words, not inside a name
 
 
 @dataclass(frozen=True)
@@ -68,22 +74,42 @@ def check(answer: str, found: Found) -> list[Checked]:
     """Every Citation in the answer, in order, each once.
 
     One holds when its Segment was found and its words are there, whole; spaces, the shape of
-    quotation marks and the marks of bold and code do not count.
+    quotation marks and the marks of bold, italics and code do not count.
     """
     checked: dict[Checked, int] = {}
     taken = []
     for match in _QUOTED.finditer(answer):
-        taken.append(match.span())
-        quoted, name = " ".join(match[1].split()), match[2]
-        holding = next((s for s in found.get(name, ()) if _holds(quoted, s.text)), None)
+        names, end = _names(answer, match.end(), found)
+        if not names:
+            continue
+        taken.append((match.start(), end))
+        quoted = " ".join((match[1] or match[2] or match[3]).split())
         one = Checked(quoted)
+        holding = next(((n, s) for n in names for s in found.get(n, ()) if _holds(quoted, s.text)), None)
         if holding is not None:
-            one = Checked(quoted, Citation(name, holding.source_ref, quoted), holding.date)
+            name, segment = holding
+            one = Checked(quoted, Citation(name, segment.source_ref, quoted), segment.date)
         checked.setdefault(one, match.start())
     for match in _BARE.finditer(answer):  # it names a Segment, but no words to look for
         if not any(start <= match.start() < end for start, end in taken):
             checked.setdefault(Checked(match[0]), match.start())
     return sorted(checked, key=checked.__getitem__)
+
+
+def _names(answer: str, at: int, found: Found) -> tuple[list[str], int]:
+    """The identifiers in the brackets that begin here, and where they end."""
+    names: list[str] = []
+    while answer.startswith("[", at):
+        known = next((n for n in found if answer.startswith(f"[{n}]", at)), None)  # a name may hold any character
+        if known is not None:
+            names.append(known)
+            at += len(known) + 2
+        elif match := _SEVERAL.match(answer, at):
+            names += [match[1], *re.split(r"\s*[,;]\s*", match[1])]
+            at = match.end()
+        else:
+            break
+    return names, at
 
 
 def _holds(quoted: str, text: str) -> bool:
@@ -94,7 +120,8 @@ def _holds(quoted: str, text: str) -> bool:
 
 
 def _plain(text: str) -> str:
-    return " ".join(text.translate(_MARKS).split())
+    text = unicodedata.normalize("NFC", text).translate(_MARKS)
+    return " ".join(_UNDERSCORES.sub("", text).split())
 
 
 def source_lines(answer: str, runs: Iterable[AgentRun]) -> list[str]:

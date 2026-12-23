@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import threading
 from dataclasses import dataclass
-from pathlib import Path
 
 from iris.config import ConfigError, Settings
 from iris.rag.embeddings import Embeddings, embedding_name, embeddings_from_config
-from iris.rag.index import DocumentIndex, IndexedDocument, IndexUnusable, is_there, stamp
+from iris.rag.index import DocumentIndex, IndexedDocument, IndexUnusable, marker
 from iris.rag.retriever import Retriever
 
 
@@ -33,14 +32,16 @@ class Documents:
 
     def now(self) -> Indexed:
         """What is indexed; read again only when the index on disk changed."""
-        folder = self._settings.index_path
         with self._lock:
-            if not is_there(folder):
-                return Indexed()
-            at = stamp(folder)
-            if self._read is None or self._read[0] != at:
-                self._read = (at, self._look(folder))
-            return self._read[1]
+            try:
+                at = marker(self._settings.index_path)
+                if at is None:
+                    return Indexed()
+                if self._read is None or self._read[0] != at:
+                    self._read = (at, self._look())
+                return self._read[1]
+            except IndexUnusable as error:
+                return Indexed(problem=error)
 
     def close(self) -> None:
         with self._lock:
@@ -48,11 +49,12 @@ class Documents:
                 self._index.close()
                 self._index = self._read = None
 
-    def _look(self, folder: Path) -> Indexed:
-        try:
-            documents = self._listed(folder)
-        except IndexUnusable as error:
-            return Indexed(problem=error)
+    def _look(self) -> Indexed:
+        given = self._embeddings
+        if self._index is None:
+            model = self._settings.embedding_model if given is None else embedding_name(given)
+            self._index = DocumentIndex(self._settings.index_path, model)
+        documents = tuple(self._index.documents())
         if not documents:
             return Indexed()
         try:
@@ -61,13 +63,3 @@ class Documents:
             return Indexed(documents, Retriever(self._index, self._embeddings, self._settings.retrieval_min_score))
         except ConfigError as error:
             return Indexed(documents, problem=error)
-
-    def _listed(self, folder: Path) -> tuple[IndexedDocument, ...]:
-        if self._index is not None:
-            try:
-                return tuple(self._index.documents())
-            except IndexUnusable:  # made again with another model
-                self._index = None
-        given = self._embeddings
-        self._index = DocumentIndex(folder, self._settings.embedding_model if given is None else embedding_name(given))
-        return tuple(self._index.documents())

@@ -7,7 +7,6 @@ import pytest
 from iris.config import ConfigError, load_settings
 from iris.providers.openai_embeddings import OpenAIEmbeddings
 from iris.rag import ingest as module
-from iris.rag.embeddings import EmbeddingError
 from iris.rag.index import DocumentIndex, EmbeddingMismatch, IndexUnusable
 from iris.rag.ingest import chunk, ingest, main
 from iris.schemas.knowledge import ChunkPolicy, IngestReport
@@ -137,8 +136,7 @@ def test_a_service_that_fails_leaves_the_document_as_it_was(index, docs):
     path = write(docs, "a.md", "Ciao")
     run(index, docs, path)
     write(docs, "a.md", "Addio")
-    with pytest.raises(EmbeddingError):
-        run(index, docs, path, embeddings=WordEmbeddings(fails=True))
+    assert list(run(index, docs, path, embeddings=WordEmbeddings(fails=True)).errors) == [path]
     assert index.nearest(WordEmbeddings().embed_query("Ciao"), 1)[0].content == "Ciao"
 
 
@@ -150,14 +148,15 @@ def test_the_index_stays_and_belongs_to_its_model(tmp_path, docs, index):
     with pytest.raises(EmbeddingMismatch, match="indexed with words, not with other"):
         DocumentIndex(tmp_path / "index", "other")
     assert len(DocumentIndex(tmp_path / "index", "other", anew=True)) == 0
+    assert len(DocumentIndex(tmp_path / "index", "words")) == 1  # nothing took its place
 
 
 def test_an_empty_index_takes_the_new_model(tmp_path):
     DocumentIndex(tmp_path / "i", "a")
     DocumentIndex(tmp_path / "i", "b")
+    (tmp_path / "file").write_text("x")
     with pytest.raises(IndexUnusable):
-        (tmp_path / "file").write_text("x")
-        DocumentIndex(tmp_path / "file", "a")
+        DocumentIndex(tmp_path / "file", "a", anew=True)
 
 
 @pytest.fixture

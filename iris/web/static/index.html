@@ -138,8 +138,8 @@
     </section>
     <section class="view" data-view="conoscenza" data-title="Conoscenza" hidden>
       <div class="scroll" tabindex="0" role="region" aria-label="Conoscenza"><div class="column">
-      <p class="simulated">Metti i documenti, in formato .md o .txt, nella cartella <code>documenti</code> e avvia dal terminale: <code>python -m iris.rag.ingest</code>. I testi vengono inviati a OpenAI per essere indicizzati, e così le domande con cui IRIS li cerca.</p>
-      <p class="alert" id="not-searched" hidden></p>
+      <p class="simulated">Metti i documenti, in formato .md o .txt, nella cartella <code>documenti</code> (o in quella indicata da <code>IRIS_DOCS</code>) e avvia dal terminale: <code>python -m iris.rag.ingest</code>. I testi vengono inviati a OpenAI per essere indicizzati, e così le domande con cui IRIS li cerca.</p>
+      <p class="alert" id="not-searched" role="status" hidden></p>
       <section class="pile" id="documents" hidden><h2>Documenti</h2><ul></ul></section>
       <p class="nothing" hidden>Qui troverai i documenti che IRIS può consultare.</p>
       </div></div>

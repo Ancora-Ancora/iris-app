@@ -45,7 +45,7 @@ def index(tmp_path, words):
             path = folder / f"{name}.md"
             path.write_text(f"---\ndate: {day}\n---\n{text}" if day else text)
             paths.append(str(path))
-        into = DocumentIndex(load_settings().index_path, "words", anew=True)
+        into = DocumentIndex(load_settings().index_path, "words")
         assert not ingest(paths, index=into, embeddings=words, root=folder).errors
 
     return put
@@ -115,7 +115,7 @@ def checked(answer_text, versions=None, *more):
     return check(answer_text, found_segments([run_with(search(query="lavoro agile").content), *more]))
 
 
-@pytest.mark.parametrize("quoted", ["tre giorni a settimana", "Lavoro agile: tre giorni", "tre  giorni\na settimana", "**tre giorni**"])
+@pytest.mark.parametrize("quoted", ["tre giorni a settimana", "Lavoro agile: tre giorni", "tre  giorni\na settimana", "**tre giorni**", "tre gior\u00adni"])
 def test_a_citation_that_holds_gives_the_origin(versions, quoted):
     [one] = checked(f"Sono tre: «{quoted}» [a2025.md#0].")
     assert (one.citation.chunk_id, one.citation.source_ref, one.date) == ("a2025.md#0", "a2025.md", date(2025, 3, 10))
@@ -135,6 +135,35 @@ def test_a_citation_that_holds_gives_the_origin(versions, quoted):
 def test_a_citation_that_does_not_hold(versions, text):
     [one] = checked(text)
     assert one.citation is None and one.date is None
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "«Cresta» [1] costa. Poi «tre giorni» [a2025.md#0]",
+        "Dice «lavoro» [sic] e poi «tre giorni» [a2025.md#0]",
+        "«tre giorni». [a2025.md#0]",
+        "«tre giorni» ([a2025.md#0])",
+        "«tre giorni» **[a2025.md#0]**",
+        "“tre giorni” [a2025.md#0]",
+        'Il "Cresta" e "tre giorni" [a2025.md#0]',
+        "«tre giorni» [a2023.md#0, a2025.md#0]",
+        "«tre giorni» [a2025.md#0][a2023.md#0]",
+    ],
+)
+def test_other_ways_to_write_a_citation_that_holds(versions, written):
+    [one] = checked(written)
+    assert (one.quoted, one.citation.chunk_id) == ("tre giorni", "a2025.md#0")
+
+
+@pytest.mark.parametrize("text,quoted", [
+    ("Sono _tre giorni_ in tutto", "tre giorni"), ("usa nome_file qui", "usa nome_file"),
+    ("perche\u0301 costa", "perché costa"), ("costa 6 euro", "6"),
+])  # fmt: skip
+def test_marks_and_accents_do_not_count(text, quoted):
+    content = json.dumps({"segments": [{"id": "a [b], c.md#0", "source": "a [b], c.md", "date": "data non indicata", "text": text}]})
+    assert check(f"«{quoted}» [a [b], c.md#0]", found_segments([run_with(content)]))[0].citation
+    assert check("«file» [a [b], c.md#0]", found_segments([run_with(content)]))[0].citation is None
 
 
 def test_several_citations_in_order_each_once(versions):
@@ -236,9 +265,10 @@ def test_documents_indexed_again_with_another_model(tmp_path, versions):
     retriever = documents.now().retriever
     other = DocumentIndex(load_settings().index_path, "other", anew=True)
     ingest([str(tmp_path / "docs" / "note.md")], index=other, embeddings=WordEmbeddings(), root=tmp_path / "docs")
+    other.commit()
     assert isinstance(documents.now().problem, EmbeddingMismatch)
     registry = build_registry(Store(), retriever=retriever)
-    assert "cannot be read" in registry.execute(ToolCall("1", "search_docs", '{"query": "x"}')).error
+    assert "index them again" in registry.execute(ToolCall("1", "search_docs", '{"query": "x"}')).error
 
 
 def test_source_lines_without_a_date():

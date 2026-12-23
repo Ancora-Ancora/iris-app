@@ -2,12 +2,14 @@
 
     python -m iris.rag.ingest            the whole folder of the documents
     python -m iris.rag.ingest FILE ...   these only
+    python -m iris.rag.ingest --anew     every document again, in an index made from nothing
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import re
 import sys
 from dataclasses import replace
@@ -19,11 +21,15 @@ from iris.harness.problems import one_line
 from iris.rag.embeddings import EmbeddingError, Embeddings, embedding_name, embeddings_from_config
 from iris.rag.index import DocumentIndex, IndexUnusable
 from iris.schemas.knowledge import Chunk, ChunkPolicy, IngestReport, day
-from iris.schemas.text import is_blank, visible_only
+from iris.schemas.text import invisible, is_blank, visible_only
 
 SUFFIXES = (".md", ".txt")
 _LARGEST = 5_000_000  # bytes
-_HEADER = re.compile(r"\A---[ \t]*\n(.*?)^---[ \t]*(?:\n|\Z)", re.DOTALL | re.MULTILINE)
+_FIELD = r"(?:[\w-][\w -]*:.*|[ \t]+\S.*|-[ \t].*|#.*|[ \t]*)\n"  # a line of a header; any other is text of the document
+_HEADER = re.compile(rf"\A---[ \t]*\n((?:(?!---){_FIELD})*)---[ \t]*(?:\n|\Z)")
+_OPEN = re.compile(rf"\A---[ \t]*\n(?:(?!---){_FIELD})*?date[ \t]*:")
+_JOINED = str.maketrans("", "", "\u00ad\u2060")  # inside a word: not even a space
+_FAILURES = 2  # of the embeddings in a row: the service is down
 _DATE = re.compile(r"^date[ \t]*:(.*)$", re.MULTILINE)
 _CUTS = ("\n\n", "\n", ". ", " ")  # where to cut, the best first
 
@@ -78,7 +84,9 @@ def _read(path: Path) -> tuple[str, date | None]:
     except OSError as exc:
         raise _BadFile(exc.strerror or "cannot be read") from None
     header = _HEADER.match(text)
-    body = visible_only(text[header.end() :] if header else text)
+    if header is None and _OPEN.match(text):
+        raise _BadFile("its header has no end: close it with a line ---")
+    body = visible_only((text[header.end() :] if header else text).translate(_JOINED))
     if is_blank(body):
         raise _BadFile("no text")
     return body, _declared(header[1]) if header else None
@@ -96,10 +104,14 @@ def _declared(header: str) -> date | None:
 
 
 def _name(path: Path, root: Path) -> str:
-    try:
-        return path.resolve().relative_to(root.resolve()).as_posix()
-    except ValueError:
-        return path.name
+    """Its path from `root`; a link has the name of the link."""
+    for path, root in ((Path(os.path.abspath(path)), Path(os.path.abspath(root))), (path.resolve(), root.resolve())):
+        if path.is_relative_to(root):
+            name = path.relative_to(root).as_posix()
+            if invisible(name) is not None:
+                raise _BadFile("its name has characters that cannot be shown")
+            return name
+    raise _BadFile(f"outside the folder of the documents, {root}")
 
 
 def ingest(
@@ -113,7 +125,7 @@ def ingest(
     """Index these files, each whole or not at all; the rest of the index stays as it is.
 
     A document is named by its path from `root`. One that did not change is not embedded again.
-    `EmbeddingError` leaves the document it met, and those after it, as they were.
+    One whose embeddings fail stays as it was, and is an error; after two in a row the others are not tried.
     """
     if not paths:
         return IngestReport()
@@ -122,28 +134,40 @@ def ingest(
         root = root or settings.docs_path
         embeddings = embeddings or embeddings_from_config(settings)
         index = index or DocumentIndex(settings.index_path, embedding_name(embeddings))
-    files = segments = 0
+    files = segments = failures = 0
     errors: dict[str, str] = {}
     known, seen = index.digests(), set()
     for given in paths:
-        source = _name(Path(given), root)
-        if source in seen:
-            if given not in errors:
-                errors[given] = "another document given has the same name"
+        try:
+            source = _name(Path(given), root)
+        except _BadFile as error:
+            errors[given] = str(error)
             continue
+        if source in seen:
+            continue
+        seen.add(source)
         try:
             text, declared = _read(Path(given))
         except _BadFile as error:
             errors[given] = str(error)
             index.remove(source)
             continue
-        seen.add(source)
         digest = hashlib.sha256(repr((text, declared, policy)).encode()).hexdigest()
         if known.get(source, ("", 0))[0] == digest:
             segments += known[source][1]
+        elif failures == _FAILURES:
+            errors[given] = "not tried: the embeddings are failing"
+            continue
         else:
             cut = [replace(c, id=f"{source}#{c.position}", source_ref=source, date=declared) for c in chunk(text, policy)]
-            index.replace(source, cut, embeddings.embed_documents([c.content for c in cut]), digest)
+            try:
+                vectors = embeddings.embed_documents([c.content for c in cut])
+            except EmbeddingError as error:
+                errors[given] = str(error)
+                failures += 1
+                continue
+            failures = 0
+            index.replace(source, cut, vectors, digest)
             segments += len(cut)
         files += 1
     return IngestReport(files, segments, errors)
@@ -159,30 +183,49 @@ def found_in(folder: Path) -> list[str]:
     )
 
 
-def _run(paths: list[str], settings: Settings) -> IngestReport:
-    whole = not paths
-    if whole and not settings.docs_path.is_dir():
-        raise ConfigError(f"{settings.docs_path} is not a folder: make it and put the documents there")
-    paths = paths or found_in(settings.docs_path)
+def _run(paths: list[str], settings: Settings, anew: bool) -> IngestReport:
+    folder, whole = settings.docs_path, not paths
+    if whole and not folder.is_dir():
+        raise ConfigError(f"{folder} is not a folder: make it and put the documents there")
+    paths = paths or found_in(folder)
     embeddings = embeddings_from_config(settings)
-    print(f"the texts are sent to OpenAI to be indexed ({embedding_name(embeddings)})", flush=True)
-    index = DocumentIndex(settings.index_path, embedding_name(embeddings), anew=whole)
-    if whole:
-        wanted = {_name(Path(path), settings.docs_path) for path in paths}
+    model = embedding_name(embeddings)
+    print(f"the texts are sent to OpenAI to be indexed ({model})", flush=True)
+    index = None
+    if not anew:
+        try:
+            index = DocumentIndex(settings.index_path, model)
+        except IndexUnusable:  # of another model, or damaged
+            if not whole:
+                raise
+    if index is None:
+        index = DocumentIndex(settings.index_path, model, anew=True)
+    elif whole:
+        wanted = {Path(path).relative_to(folder).as_posix() for path in paths}
         for document in index.documents():
             if document.source_ref not in wanted:
                 index.remove(document.source_ref)
                 print(f"removed: {one_line(document.source_ref)}")
-    return ingest(paths, index=index, embeddings=embeddings, root=settings.docs_path)
+    try:
+        report = ingest(paths, index=index, embeddings=embeddings, root=folder)
+        if report.indexed_files or not report.errors:
+            index.commit()
+        return report
+    finally:
+        index.discard()  # nothing, once committed
+        index.close()
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m iris.rag.ingest", description="Index the documents.")
     parser.add_argument("paths", nargs="*", metavar="FILE", help="only these, in place of the whole folder")
+    parser.add_argument("--anew", action="store_true", help="every document again, also those that did not change")
     given = parser.parse_args(argv)
+    if given.anew and given.paths:
+        parser.error("--anew is for the whole folder")
     try:
-        report = _run(given.paths, load_settings())
-    except (ConfigError, IndexUnusable, EmbeddingError) as error:
+        report = _run(given.paths, load_settings(), given.anew)
+    except (ConfigError, IndexUnusable) as error:
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
         return 1
     print(f"{report.indexed_files} files indexed, {report.indexed_chunks} segments")

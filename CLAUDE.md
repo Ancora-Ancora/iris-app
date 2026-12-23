@@ -3,7 +3,7 @@
 Python code repo of IRIS. Specs, ADRs and the roadmap live in the orchestrator repo, not here.
 Everything written here (code, comments, docs, commits) is in English. Italian, what the person
 reads in the page, is written only in `iris/web/texts.py`, `iris/web/static/index.html` and the
-demo of the page (`iris/demo_pagina.py`); the evaluation cases (`evals/`) and the example data of the
+demo of the page (`iris/demo_pagina.py`), with one exception, `UNDATED` of `iris/rag/citations.py`, which the course fixes; the evaluation cases (`evals/`) and the example data of the
 demos and tests are in Italian too, as the person's requests are.
 
 ## Commands
@@ -25,7 +25,7 @@ python3 -m venv .venv                  # where ensurepip is missing or python3 i
 .venv/bin/python -m iris.demo_ciclo  # agent loop demo, no key, no network; also: limite, diniego, errore, tempo, costo, chiedi
 .venv/bin/python -m iris.demo_contesto  # context demo, no key, no network: compaction off and on, one table (also written in docs/context.md); also: archivio, ripartenza, budget
 .venv/bin/python -m iris.demo_memoria  # memory demo, no key, no network, on a new temporary file; also: selettiva, utenti, ripresa
-.venv/bin/python -m iris.rag.ingest     # index the documents of documenti/ (needs OPENAI_API_KEY, sends the texts to OpenAI: only on request); FILE ... for these only
+.venv/bin/python -m iris.rag.ingest     # index the documents of documenti/ (needs OPENAI_API_KEY, sends the texts to OpenAI: only on request); FILE ... for these only, --anew for everything again
 .venv/bin/python -m iris.demo_conoscenza  # documents demo, no key, no network; also: citazione, assente, versioni
 .venv/bin/python -m iris.runtime.telemetry  # what the recorded runs did and cost, no key; --days N, or the start of a run id for its trace
 .venv/bin/python -m iris.demo_verifica budget  # run budget demo, no key, no network; also: percorso, completamento
@@ -65,7 +65,8 @@ an empty value counts as unset. See `README.md`.
   tracing stays off in the code. An upgrade is a change of its own, proven by `tests/test_loop.py` and
   `tests/test_equivalence.py`, whose recorded outcomes are never rewritten to make it pass.
 - Documents: only `iris/rag/index.py` imports Chroma, lazily and with its telemetry off; only
-  `iris/rag/citations.py` says that a Citation holds. The model reaches the documents through `search_docs` alone,
+  `iris/rag/citations.py` says that a Citation holds. Reading an
+  index never writes on the disk, and a rebuild goes aside until `commit`. The model reaches the documents through `search_docs` alone,
   offered when something is indexed. Tests, demos and simulated cases use `WordEmbeddings` (`iris/rag/scripted.py`).
   The course's example documents are never copied here.
 - Fixed course contracts, never rename or change signatures: `LLMProvider.complete(messages,
