@@ -234,7 +234,7 @@ class _Bridge(BaseChatModel):
             for i, call in enumerate(response.tool_calls)
         ]
         return ChatResult(
-            generations=[ChatGeneration(message=AIMessage(response.content, tool_calls=named))]
+            generations=[ChatGeneration(message=AIMessage(response.content or "", tool_calls=named))]
         )
 
 

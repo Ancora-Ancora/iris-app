@@ -149,3 +149,12 @@ def test_the_agent_reaches_tools_and_messages_only_through_their_owners():
     source = Path(module.__file__).read_text()
     names = {n.attr for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Attribute)}
     assert "execute" not in names and '"role"' not in source
+
+
+def test_calls_without_content():
+    from iris.schemas.llm import LLMResponse
+
+    call = calls(("act", {"x": 1})).tool_calls
+    provider = ScriptedProvider([LLMResponse(None, call, Usage(1, 1), "tool_calls"), answer("Fatto.")])
+    run = ask(built(provider, registry([])))
+    assert run.stop_reason is StopReason.COMPLETED and run.turns[0].message is None
