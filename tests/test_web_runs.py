@@ -7,7 +7,8 @@ from fastapi.testclient import TestClient
 
 from iris.accounts import Accounts
 from iris.harness.database import Database
-from iris.harness.scripted import ScriptedProvider, answer, calls
+from iris.harness.now import local_now
+from iris.harness.scripted import FakeClock, ScriptedProvider, answer, calls
 from iris.harness.turn_controller import TurnController
 from iris.kept import kept_in
 from iris.live_conversation import LiveConversation
@@ -36,7 +37,7 @@ def opened(*steps, approve=True, db=None, usage=Usage(1000, 100), model="m", pol
         ScriptedProvider([used(s, usage) for s in steps or [answer("Ciao.")]]),
         "You are IRIS.",
         policy=policy,
-        controller=TurnController(),
+        controller=TurnController(clock=FakeClock(local_now())),  # no second passes during a Run
         kept=kept,
         accounts=Accounts(kept.runs, model, **{"prices": PRICES, **limits}),
         spawn=spawn,
