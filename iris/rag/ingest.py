@@ -28,6 +28,8 @@ _LARGEST = 5_000_000  # bytes
 _KEY = re.compile(r"""["']?([\w.][\w .-]*?)["']?[ \t]*:(?:\s+(.*))?$""")  # a line `name: value` of a header
 _CLOSE = re.compile(r"""["']?(date|title)["']?[ \t]*:(\S.*)$""", re.I)  # the same with no space: only these, `10:30` is text
 _MORE = re.compile(r"\s|- |#|$")  # and a line that goes on from it
+_INNER = re.compile(r"""(?:\s+(?:-\s+)?|-\s+)["']?date["']?[ \t]*:""", re.I)  # a date in such a line
+_PARENT = re.compile(r"\s*(?:[#|>].*)?$")  # the value of a name whose own lines follow
 _JOINED = str.maketrans("", "", "\u00ad\u2060")  # inside a word: not even a space
 _FAILURES = 2  # of the embeddings in a row: the service is down
 _CUTS = ("\n\n", "\n", ". ", " ")  # where to cut, the best first
@@ -93,25 +95,34 @@ def _header(text: str) -> tuple[date | None, str]:
     """The date the document declares, and its text without the header.
 
     Only lines `name: value` with a title or a date are a header: any other text between two rules
-    is kept. A date that cannot be read is an error, never ignored.
+    is kept. A date that cannot be read is an error, never ignored; one under another name is not of
+    the document.
     """
     first, *lines = text.split("\n")
     if first.rstrip() != "---":
         return None, text
     end = next((i for i, line in enumerate(lines) if line.rstrip() == "---"), None)
     values: dict[str, str] = {}
-    whole = True
+    whole, prose = True, False
+    parent = misplaced = False
     for line in lines[:end]:
         if found := _KEY.match(line) or _CLOSE.match(line):
             values.setdefault(found[1].lower(), found[2] or "")
-        elif not values or not _MORE.match(line):
+            parent = _PARENT.match(found[2] or "") is not None
+            continue
+        prose = prose or not _MORE.match(line)
+        if not values or prose:
             whole = False
             if end is None:
                 break  # the text begins here
+        misplaced = misplaced or (not parent and _INNER.match(line) is not None)
+    misplaced = misplaced and "date" not in values and (end is None or not prose)
     if end is None:
-        if "date" in values:
+        if "date" in values or misplaced:
             raise _BadFile("its header has no end: close it with a line ---")
         return None, text
+    if misplaced:
+        raise _BadFile("its date is indented or in a list: write `date: 2025-03-10` at the start of a line")
     if not whole and "date" in values:
         raise _BadFile("its header cannot be read: write one `name: value` a line")
     if not whole or not values.keys() & {"date", "title"}:

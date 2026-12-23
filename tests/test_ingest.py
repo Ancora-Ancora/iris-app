@@ -125,6 +125,47 @@ def test_a_date_with_no_space_that_cannot_be_read_is_an_error(index, docs, text)
     assert list(run(index, docs, str(path)).errors) == [str(path)] and len(index) == 0
 
 
+@pytest.mark.parametrize(
+    "header",
+    ["title: X\n  date: 2025-03-10", "title: X\n- date: 2025-03-10", "title: X\n\t- Date:2025-03-10", "  date: 2025-03-10",
+     "- date: 2025-03-10", "- title: X\n  date: 2025-03-10", "meta:\n  a: b\ntitle: X\n  date: 2025-03-10"],
+)  # fmt: skip
+def test_a_date_out_of_its_place_is_an_error(index, docs, header):
+    path = docs / "orari.md"
+    path.write_text(f"---\n{header}\n---\nCorpo", encoding="utf-8")
+    [error] = run(index, docs, str(path)).errors.values()
+    assert "start of a line" in error and len(index) == 0
+
+
+def test_a_date_out_of_its_place_in_a_header_left_open_is_an_error(index, docs):
+    path = docs / "orari.md"
+    path.write_text("---\ntitle: X\n  date: 2025-03-10\nCorpo", encoding="utf-8")
+    [error] = run(index, docs, str(path)).errors.values()
+    assert "no end" in error
+
+
+@pytest.mark.parametrize(
+    "header,expected",
+    [("title: X\nmeta:\n  date: 2020-01-01", None), ("title: X\nmeta: # altro\n  a: b\n  date: 2020-01-01", None),
+     ("title: X\nevents:\n- date: 2020-01-01", None), ("title: X\nnote: |\n  date: da definire", None),
+     ("date: 2025-03-10\n  date: 2020-01-01", date(2025, 3, 10)), ("title: X\n  update: 2020-01-01", None)],
+)  # fmt: skip
+def test_a_date_under_another_name_is_not_of_the_document(index, docs, header, expected):
+    path = docs / "orari.md"
+    path.write_text(f"---\n{header}\n---\nCorpo", encoding="utf-8")
+    assert run(index, docs, str(path)).errors == {}
+    [found] = index.nearest(WordEmbeddings().embed_query("Corpo"), 5)
+    assert (found.date, found.content) == (expected, "Corpo")
+
+
+@pytest.mark.parametrize("text", ["---\nUn esempio:\n\n  date: x\n\ncome sopra.\n---\nCorpo", "---\n- date: x\n\nCorpo"])
+def test_a_date_among_prose_is_text(index, docs, text):
+    path = docs / "orari.md"
+    path.write_text(text, encoding="utf-8")
+    assert run(index, docs, str(path)).errors == {}
+    assert index.documents()[0].date is None
+
+
 @pytest.mark.parametrize("text", ["Orario:9-12", "Vedi https://x.it", "update:2025-03-10"])
 def test_other_words_with_a_colon_between_two_rules_are_text(index, docs, text):
     path = docs / "orari.md"
