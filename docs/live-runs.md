@@ -5,6 +5,8 @@ Every live run is recorded here, failures included. A failed run is never retrie
 | Date (UTC) | Provider | Change | Model | Test | Outcome | Tokens in/out | Notes |
 |---|---|---|---|---|---|---|---|
 | 2026-12-23 01:58 | openai | 00-first-contact | gpt-6-luna | `test_ac1_answer` | passed | 354/30 | first live run on this host, at 63dd3c2 (branch `change/web-approval`) |
+| 2026-12-23 10:39 | openai | 04-context-a | gpt-6-luna | `test_detail_in_archived_result` | passed | 6432/not printed | first attempt, at c2ca275; estimate against reported input per request: 1615/961, 1899/1180, 5986/4291 (the estimate is above by 40 to 68%) |
+| 2026-12-23 10:39 | openai | 04-context-b | gpt-6-luna | `test_long_conversation_with_a_tight_budget` | passed | about 86929 estimated/not printed | first attempt, at c2ca275, 67 s; budget 4000, peak 3789, 3 compactions, 2 restarts; facts kept in the last answer 2 of 3 (4817, Ferraro; "14 March" not found word for word, though every summary holds it; the answer is not printed, it may have been in Italian); cached tokens 48054 |
 
 ## 03-agent-loop: live runs of the loop
 
@@ -34,7 +36,7 @@ Test: `tests/live/test_live_context.py::test_detail_in_archived_result`, run for
 
 Record each Provider's run as a row in the table above (Change `04-context-a`), with the estimate against reported tokens in Notes. Failures are recorded too; a failed run is never retried until it passes.
 
-Outcome: pending credentials. No run has been made on this host; no rows yet.
+Outcome: passed on OpenAI on 2026-12-23, see the table. Claude: pending credentials.
 
 ## 04-context-b: live run of a long Conversation
 
@@ -50,4 +52,4 @@ Test: `tests/live/test_live_long_context.py::test_long_conversation_with_a_tight
 
 Record each Provider's run as a row in the table above (Change `04-context-b`), with peak, total, facts kept and cached tokens in Notes. Failures are recorded too; a failed run is never retried until it passes.
 
-Outcome: pending credentials. No run has been made on this host; no rows yet.
+Outcome: passed on OpenAI on 2026-12-23, see the table. Claude: pending credentials.
