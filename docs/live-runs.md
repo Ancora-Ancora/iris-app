@@ -4,6 +4,7 @@ Every live run is recorded here, failures included. A failed run is never retrie
 
 | Date (UTC) | Provider | Change | Model | Test | Outcome | Tokens in/out | Notes |
 |---|---|---|---|---|---|---|---|
+| 2026-12-23 01:58 | openai | 00-first-contact | gpt-6-luna | `test_ac1_answer` | passed | 354/30 | first live run on this host, at 63dd3c2 (branch `change/web-approval`) |
 
 ## 03-agent-loop: live runs of the loop
 
