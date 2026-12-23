@@ -309,6 +309,31 @@ duration and cost.
 - The traces hold what was written, also in conversations never saved, on this computer only.
 - In the page `Esecuzioni` shows the last seven days and the latest fifty runs; one that is opened shows its turns.
 
+Is it done, and is it right (`06-verification-b`):
+
+```bash
+.venv/bin/python -m iris.runtime.verification               # the cases of evals/, simulated model, no key
+.venv/bin/python -m iris.runtime.verification --dir FOLDER  # other cases
+.venv/bin/python -m iris.runtime.verification --live        # the configured model: it costs money
+.venv/bin/python -m iris.runtime.verification --trace 3f2a  # one run of the reports, turn by turn
+.venv/bin/python -m iris.agent_hello --verify "Salva una nota: latte"   # is it done as declared?
+.venv/bin/python -m iris.demo_verifica percorso             # the right answer by the wrong path, no key
+.venv/bin/python -m iris.demo_verifica completamento        # the three outcomes, and when a judge is asked
+```
+
+- With `--verify` the model is asked to end a finished task with `[GOAL_COMPLETE]`. It is believed only when no
+  call was left failed or denied; a goal can add checks in code and a rubric for a judge model. The
+  marker is never shown, and everyday requests do not ask for it.
+- A case is a file of `evals/`: `id`, `input`, `kind` (`result`, `path` or `both`), `expectations`, `script`
+  (the answers of the simulated model, not read with `--live`), and if needed `before` (earlier conversations),
+  `approve` and `verdicts` (of the simulated judge). Expectations on the result: `contains`, `not_contains`,
+  `stop_reason`, `outcome`, `judge`; on the path: `tools_used` (with success), `tools_not_used`, `tools_order`,
+  `results_contain`, `max_turns`. Any other is an error. Each case runs on a new temporary file.
+- With the simulated model the suite proves the program, not the model: only `--live` does that. A case that
+  fails is not to be repeated until it passes: decide whether the case or IRIS is wrong.
+- Every time it writes a new report in `reports/` (git-ignored), with the runs whole. They are not among the
+  runs of `iris.runtime.telemetry`, nor is what they cost.
+
 Demo of the page: the same page with a simulated model, so it needs no key and no network.
 
 ```bash
@@ -547,5 +572,7 @@ yet run.
 | 06-verification R14, R15 / AC16, AC17, AC18 | a budget in tokens and dollars, used up for good; a missing price is unknown, never zero | `iris/harness/budget.py`, `iris/harness/loop.py`, `iris/accounts.py` | `tests/test_budget.py` |
 | 06-verification R6, R7 / AC7 | every run recorded, summary of a period, a trace turn by turn | `iris/runtime/telemetry.py` | `tests/test_telemetry.py` |
 | 06-verification-a, page | view `Esecuzioni`: the last seven days, the latest fifty runs, each turn by turn; a stop at the spending limit | `iris/web/view.py`, `iris/web/server.py`, `iris/web/static/` | `tests/test_web_runs.py` |
+| 06-verification R9–R13 / AC9–AC15 | a goal declared finished is checked: evidence, checks, judge | `iris/verification/` | `tests/test_verification.py`, `tests/test_suite_command.py` |
+| 06-verification R1–R5, R8 / AC1–AC6, AC8 | cases on result and path, suite, reports | `evals/`, `iris/schemas/eval.py`, `iris/runtime/verification.py`, `iris/runtime/cases.py`, `iris/runtime/reports.py` | `tests/test_evaluation.py`, `tests/test_suite_command.py` |
 | 05-memory-a, page | view `Memoria`, what was kept before the conversation | `iris/web/view.py`, `iris/web/static/` | `tests/test_web_memory.py` |
 | 05-memory R10 / AC11 | notes, reminders, contacts and messages survive the program | `iris/mock_backend/sqlite_store.py`, `iris/kept.py` | `tests/test_store.py`, `tests/test_sqlite_store.py` |

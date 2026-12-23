@@ -24,7 +24,8 @@ from iris.schemas.context import measures_as_dict
 from iris.schemas.run import StopReason, run_as_dict
 from iris.schemas.text import visible_only
 from iris.tools import build_registry
-from iris.verification.goal import without_marker
+from iris.verification.goal import Goal, with_marker, without_marker
+from iris.verification.verifier import Verifier
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -47,6 +48,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--max-seconds", help="most seconds of the Run (overrides IRIS_MAX_SECONDS)"
     )
     parser.add_argument("--max-tokens", help="most tokens of the Run (overrides IRIS_MAX_TOKENS)")
+    parser.add_argument("--verify", action="store_true", help="check whether the task declared finished really is")
     parser.add_argument(
         "--trace", action="store_true", help="print the whole Run as JSON to stderr"
     )
@@ -69,6 +71,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         provider = create_provider(settings)
         identity = load_system_prompt(str(settings.identity_path))
+        if args.verify:
+            identity = with_marker(identity)
         kept = open_kept(settings)
         before = kept.snapshot()
         accounts = open_accounts(settings, kept)
@@ -114,6 +118,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"iris: {one_line(str(error))}", file=sys.stderr)
             return 1
         print(stop_line(run), file=sys.stderr)
+        if args.verify:
+            verified = Verifier().verify(Goal(request), run)
+            print(f"verification: {verified.outcome}", file=sys.stderr)
+            for failure in verified.failures:
+                print(f"  - {failure}", file=sys.stderr)
         if args.verbose:
             print(measures_line(context.measures), file=sys.stderr)
             print(f"[run_id={run.run_id}]", file=sys.stderr)

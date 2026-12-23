@@ -8,15 +8,26 @@
 
 from __future__ import annotations
 
+import argparse
+import io
+import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
+from pathlib import Path
 
-from iris.harness.budget import BudgetExhausted
-from iris.harness.gateway import ProviderError
+from iris.accounts import new_budget
+from iris.config import ConfigError, Settings, load_settings
+from iris.harness.budget import BudgetExhausted, RunBudget
+from iris.harness.gateway import LLMProvider, ProviderError, create_provider
+from iris.harness.now import local_now
 from iris.harness.output_parser import OutputValidationError
 from iris.harness.problems import one_line
+from iris.harness.prompt_loader import load_system_prompt
 from iris.harness.tool_turn import Outcome
+from iris.runtime import reports
+from iris.runtime.cases import CASES, CaseError, CaseFile, CaseRunner, read_cases, simulated_judge
+from iris.runtime.telemetry import recorded, trace_lines
 from iris.schemas.eval import PATH, EvalCase, EvalResult, SuiteReport
 from iris.schemas.llm import Usage
 from iris.schemas.run import AgentRun
@@ -161,3 +172,110 @@ def summed(results: Sequence[EvalResult], runs: Sequence[AgentRun]) -> SuiteRepo
         duration=sum((r.ended_at - r.started_at for r in runs if r.ended_at is not None), timedelta(0)),
         results=tuple(results),
     )
+
+
+# The command
+
+
+def _verdict(passed: bool | None) -> str:
+    return "not asked" if passed is None else "passed" if passed else "not passed"
+
+
+def _case_lines(result: EvalResult, run: AgentRun | None) -> list[str]:
+    made = "no run"
+    if run is not None:
+        used = run.usage.input_tokens + run.usage.output_tokens
+        made = f"{len(run.turns)} turns, {used} tokens, run {run.run_id[:8]}"
+    if result.passed:
+        return [f"passed  {one_line(result.case_id)} ({made})"]
+    sides = f"result: {_verdict(result.result_passed)}, path: {_verdict(result.path_passed)}"
+    return [
+        f"FAILED  {one_line(result.case_id)} ({made}), score {result.score:.2f}, {sides}",
+        *(f"        - {note}" for note in result.notes),
+    ]
+
+
+def _suite(files: list[CaseFile], settings: Settings, provider: LLMProvider | None) -> int:
+    """Run the cases and write the report, also of a suite cut short by Ctrl-C."""
+    at = local_now()
+    model = reports.SIMULATED if provider is None else settings.model
+    budget = RunBudget() if provider is None else new_budget(settings)
+    judge = RubricJudge(provider or simulated_judge(files), budget, settings.model)
+    runner = CaseRunner(files, load_system_prompt(str(settings.identity_path)), settings, provider)
+    sources = {file.case.id: file.source for file in files}
+    attempts: list[reports.Attempt] = []
+
+    def on_case(case: EvalCase, result: EvalResult, run: AgentRun | None) -> None:
+        attempts.append(reports.Attempt(case=sources[case.id], result=result, run=run))
+        print("\n".join(_case_lines(result, run)), flush=True)
+
+    print(f"model {one_line(model)}, {len(files)} cases", flush=True)
+    complete = False
+    try:
+        EvalSuite(runner, Evaluator(judge), on_case).run([file.case for file in files])
+        complete = True
+    except KeyboardInterrupt:
+        print("iris: interrupted, the cases left were not run", file=sys.stderr)
+    done = summed([a.result for a in attempts], [a.run for a in attempts if a.run is not None])
+    other = runner.other_usage.input_tokens + runner.other_usage.output_tokens + budget.snapshot().tokens_used
+    usage, seconds = done.usage, done.duration.total_seconds()
+    more = f" (and {other} for earlier conversations and the judge)" if other else ""
+    print(
+        f"\n{done.passed} of {done.total} cases passed; tokens: {usage.input_tokens} input, "
+        f"{usage.output_tokens} output{more}; duration: {seconds:.0f} s"
+    )
+    report = reports.Report(
+        at=at,
+        model=model,
+        versions=reports.versions(),
+        complete=complete,
+        total=done.total,
+        passed=done.passed,
+        input_tokens=usage.input_tokens,
+        output_tokens=usage.output_tokens,
+        other_tokens=other,
+        seconds=seconds,
+        attempts=tuple(attempts),
+    )
+    print(f"report: {reports.write(report, reports.REPORTS)}")
+    return 0 if complete and done.failed == 0 else 1
+
+
+def _trace(start: str) -> int:
+    found = {
+        attempt.run.run_id: (report, attempt)
+        for _, report in reports.latest(reports.REPORTS)
+        for attempt in report.attempts
+        if attempt.run is not None and start and attempt.run.run_id.startswith(start)
+    }
+    if len(found) != 1:
+        print(f"iris: {'more than one' if found else 'no'} run begins with {one_line(start)}", file=sys.stderr)
+        return 1
+    [(report, attempt)] = found.values()
+    print("\n".join(trace_lines(recorded(attempt.run, attempt.case.get("input"), report.model), attempt.run)))
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="iris.runtime.verification", description="Runs the evaluation cases. No key needed, but for --live."
+    )
+    parser.add_argument("--dir", type=Path, default=CASES, help="folder of the cases (default evals/)")
+    parser.add_argument("--live", action="store_true", help="ask the configured model: it costs money")
+    parser.add_argument("--trace", metavar="RUN", help="the start of the identifier of a run of the reports")
+    args = parser.parse_args(argv)
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="replace")
+    if args.trace is not None:
+        return _trace(args.trace)
+    try:
+        files = read_cases(args.dir)
+        settings = load_settings()
+        return _suite(files, settings, create_provider(settings) if args.live else None)
+    except (CaseError, ConfigError, FileNotFoundError, ValueError, ProviderError, OSError) as error:
+        print(f"iris: {one_line(str(error))}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

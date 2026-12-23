@@ -50,6 +50,22 @@ class RecordedRun:
     request: str | None
 
 
+def recorded(run: AgentRun, request: str | None = None, model: str | None = None) -> RecordedRun:
+    """The line of a finished Run kept elsewhere, whose cost is not known."""
+    return RecordedRun(
+        run.run_id,
+        run.ended_at,
+        run.stop_reason,
+        run.usage.input_tokens,
+        run.usage.output_tokens,
+        (run.ended_at - run.started_at).total_seconds(),
+        len(run.turns),
+        model,
+        None,
+        request,
+    )
+
+
 class Telemetry:
     """The recorded Runs of one Owner; every window closes at the instant of `clock`."""
 

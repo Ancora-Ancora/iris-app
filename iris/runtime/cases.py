@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from iris.accounts import new_budget
 from iris.config import PROJECT_ROOT, Settings, context_policy
 from iris.gates.approval import ApprovalGate
 from iris.harness.budget import Meter, RunBudget
@@ -149,7 +150,8 @@ class CaseRunner:
         try:
             kept = kept_in(db)
             meter = Meter(provider, settings.model)
-            meter.budget = budget = self._budget()
+            # A simulated model spends nothing.
+            meter.budget = budget = RunBudget() if self._provider is None else new_budget(settings)
             archive = ContextArchive(settings.max_tool_result_tokens)
             registry = build_registry(kept.store, archive, kept.memory)
             context = ContextManager(
@@ -172,8 +174,3 @@ class CaseRunner:
             return loop.run(request)
         finally:
             db.close()
-
-    def _budget(self) -> RunBudget:
-        if self._provider is None:  # nothing is spent
-            return RunBudget()
-        return RunBudget(self._settings.budget_max_tokens, self._settings.budget_max_cost, self._settings.prices)
