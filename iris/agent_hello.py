@@ -24,6 +24,7 @@ from iris.schemas.context import measures_as_dict
 from iris.schemas.run import StopReason, run_as_dict
 from iris.schemas.text import visible_only
 from iris.tools import build_registry
+from iris.verification.goal import without_marker
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -121,7 +122,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(data, indent=2), file=sys.stderr)
     finally:
         print_kept_effects(kept, before)
-    print(visible_only(run.final_message or ""))
+    print(visible_only(without_marker(run.final_message or "")))
     return 1 if run.stop_reason is StopReason.ERROR else 0
 
 

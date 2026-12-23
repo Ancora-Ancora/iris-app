@@ -36,6 +36,7 @@ from iris.schemas.context import BUDGET_EXCEEDED
 from iris.schemas.run import AgentRun, StopReason
 from iris.schemas.text import is_blank, visible_only, writable
 from iris.tools import build_registry
+from iris.verification.goal import without_marker
 
 _Pursue = Callable[[str], AgentRun]
 
@@ -215,7 +216,7 @@ def _next_line() -> str | None:
 
 
 def _show(run: AgentRun, context: ContextManager, verbose: bool) -> None:
-    print(visible_only(run.final_message or ""), flush=True)
+    print(visible_only(without_marker(run.final_message or "")), flush=True)
     if run.stop_reason is not StopReason.COMPLETED:
         print(stop_line(run), file=sys.stderr)
     if verbose:

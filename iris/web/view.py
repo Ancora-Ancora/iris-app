@@ -17,6 +17,7 @@ from iris.schemas.context import BUDGET_EXCEEDED
 from iris.schemas.llm import ToolCall
 from iris.schemas.run import AgentRun, StopReason, Turn
 from iris.schemas.text import is_blank, visible_only
+from iris.verification.goal import without_marker
 from iris.web import texts
 
 _LIMIT_UNITS = {
@@ -182,9 +183,9 @@ def _model_text(exchange: Exchange) -> str | None:
         return None
     last = run.turns[-1].message
     final = run.final_message
-    if last is None or final != last or is_blank(final):
+    if last is None or final != last or is_blank(shown := without_marker(final)):
         return None
-    return final
+    return shown
 
 
 def _cut_short(run: AgentRun) -> bool:
@@ -211,7 +212,7 @@ def _outcome(exchange: Exchange, limits: Limits, has_steps: bool) -> tuple[str |
         return texts.STOPPED, texts.ANSWER_BUDGET, detail
     if run.stop_reason in (StopReason.ERROR, StopReason.DENIED) and _cut_short(run):
         cut_short = texts.ANSWER_CUT_SHORT_STEPS if has_steps else texts.ANSWER_CUT_SHORT
-        return texts.STOPPED_INCOMPLETE, _text(run.turns[-1].message) or cut_short, detail
+        return texts.STOPPED_INCOMPLETE, _text(without_marker(run.turns[-1].message or "")) or cut_short, detail
     if run.stop_reason is StopReason.ERROR:
         return texts.STOPPED, texts.ANSWER_NO_MODEL, detail
     if run.stop_reason is StopReason.DENIED and run.turns[-1].results:
