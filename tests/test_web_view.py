@@ -192,7 +192,7 @@ def test_a_reminder_at_the_limits_of_the_calendar_keeps_its_date(time_zone, zone
     conversation = live(Model(calls(("set_reminder", {"text": "Fine", "due_at": due_at})), answer("Ok.")))
     (exchange,) = shown(conversation, "Ricordami")
     assert exchange["steps"][0]["detail"] == f"Fine, {date}"
-    assert page(conversation.state())["column"]["reminders"][0]["text"] == date
+    assert page(conversation.state())["records"]["reminders"][0]["text"] == date
 
 
 @pytest.mark.parametrize("zone", ["Etc/GMT-14", "Etc/GMT+12"])
@@ -231,9 +231,9 @@ def test_recall_and_the_archive():
     )
     recall, archive = exchange["steps"]
     assert (recall["text"], recall["detail"]) == ("Ha cercato tra i ricordi", "Nessun ricordo")
-    assert (archive["status"], archive["text"]) == ("failed", "Rilettura dell'archivio non riuscita")
+    assert (archive["status"], archive["text"]) == ("failed", "Rilettura non riuscita")
     done = by_hand(ok(call("read_archive"), "text"), bad(call("recall", id="c2")))["steps"]
-    assert done[0]["text"] == "Ha riletto l'archivio"
+    assert done[0]["text"] == "Ha riletto una parte messa da parte"
     assert done[1]["text"] == "Ricerca tra i ricordi non riuscita"
 
 
@@ -477,7 +477,7 @@ def test_notices():
     assert exchange["notice"] == "I messaggi più vecchi sono stati riassunti. IRIS può ancora rileggerli."
     exchange = by_hand(compacted=True, restarted=True)
     assert exchange["notice"] == (
-        "Ho ricominciato con l'essenziale: alcuni dettagli ora sono solo in archivio."
+        "Ho ricominciato con l'essenziale: il resto posso ancora rileggerlo."
     )
     assert by_hand()["notice"] is None
 
@@ -510,7 +510,7 @@ def test_the_page_is_json():
     shown(conversation, "Uno", "Due")
     view = page(conversation.state())
     assert json.loads(json.dumps(view)) == view
-    assert set(view) == {"id", "working", "exchanges", "pending", "column"}
+    assert set(view) == {"id", "working", "exchanges", "pending", "waiting", "records", "outbox"}
     assert set(view["exchanges"][0]) == {
         "request", "kept", "notice", "steps", "steps_title", "messages", "stopped", "answer",
         "details", "ended",
@@ -545,7 +545,7 @@ def test_a_failed_note_and_reminder_carry_the_error_as_detail():
     assert [s["detail"] for s in steps] == ["no note", "no date"]
 
 
-# the column
+# the views: what waits, the Records and the Outbox
 
 
 @pytest.mark.parametrize("answer", [Answer.WAITING, Answer.YES])
@@ -555,8 +555,16 @@ def test_a_message_not_denied_is_not_shown_as_denied(answer):
     assert message["outcome"] != "denied"
 
 
-def column_of(*exchanges, working=False):
-    return page(ConversationState("id", working, Limits(8, None, None), tuple(exchanges)))["column"]
+def view_of(*exchanges, working=False):
+    return page(ConversationState("id", working, Limits(8, None, None), tuple(exchanges)))
+
+
+def records_of(*exchanges, working=False):
+    return view_of(*exchanges, working=working)["records"]
+
+
+def outbox_of(*exchanges):
+    return view_of(*exchanges)["outbox"]
 
 
 def ended(*steps, asked=()):
@@ -575,63 +583,72 @@ def test_a_search_a_note_and_a_reminder(monkeypatch):
                         ("set_reminder", reminder)), answer("Fatto."))
         )
         shown(conversation, "Fai")
-        column = page(conversation.state())["column"]
+        view = page(conversation.state())
     finally:
         monkeypatch.undo()
         time.tzset()
-    assert column["notes"] == [{"title": "Spesa", "text": "latte\npane", "exchange": 0}]
-    assert column["reminders"] == [
+    assert view["records"]["notes"] == [{"title": "Spesa", "text": "latte\npane", "exchange": 0}]
+    assert view["records"]["reminders"] == [
         {"title": "Chiamare", "text": "domenica 20 dicembre 2026, 17:00", "exchange": 0}
     ]
-    assert column["messages"] == [] and column["missed"] == []
-    assert column["summary"] == "2 cose fatte"
+    assert view["records"]["missed"] == [] and view["outbox"] == {"sent": [], "missed": []}
 
 
 def test_a_note_of_one_line_has_no_text():
-    column = column_of(ended(ok(call("save_note"), '{"content": "Risotto"}')))
-    assert column["notes"] == [{"title": "Risotto", "text": None, "exchange": 0}]
-    assert column["summary"] == "1 cosa fatta"
+    records = records_of(ended(ok(call("save_note"), '{"content": "Risotto"}')))
+    assert records["notes"] == [{"title": "Risotto", "text": None, "exchange": 0}]
 
 
 def test_a_new_conversation_lists_nothing_though_the_seed_has_notes():
     conversation = live(Model())
-    column = page(conversation.state())["column"]
-    assert column == {"messages": [], "reminders": [], "notes": [], "missed": [],
-                      "summary": "Ancora niente di fatto", "waiting": None}
+    view = page(conversation.state())
+    assert view["records"] == {"reminders": [], "notes": [], "missed": []}
+    assert view["outbox"] == {"sent": [], "missed": []} and view["waiting"] == []
 
 
 def test_a_failed_reminder_then_set_is_not_missed_alone_it_is():
     good = {"text": "Chiamare", "due_at": UTC}
-    both = column_of(ended(bad(call("set_reminder", id="a"), "no"), ok(call("set_reminder", good, "b"), json.dumps(good))))
+    both = records_of(ended(bad(call("set_reminder", id="a"), "no"), ok(call("set_reminder", good, "b"), json.dumps(good))))
     assert both["missed"] == [] and len(both["reminders"]) == 1
-    alone = column_of(ended(bad(call("set_reminder"), "no date")))
+    alone = records_of(ended(bad(call("set_reminder"), "no date")))
     assert alone["missed"] == [{"title": "Promemoria non creato", "text": "no date", "exchange": 0}]
-    assert alone["summary"] == "Ancora niente di fatto"
 
 
 def test_done_then_failed_is_missed():
-    column = column_of(ended(ok(call("save_note", id="a"), '{"content": "x"}'), bad(call("save_note", id="b"), "no")))
-    assert [m["title"] for m in column["missed"]] == ["Nota non salvata"]
-    assert len(column["notes"]) == 1
+    records = records_of(ended(ok(call("save_note", id="a"), '{"content": "x"}'), bad(call("save_note", id="b"), "no")))
+    assert [m["title"] for m in records["missed"]] == ["Nota non salvata"]
+    assert len(records["notes"]) == 1
+
+
+def test_a_failed_search_is_told_by_its_step_alone():
+    view = view_of(ended(bad(call("search_web", {"query": "risotto"}), "no"), bad(call("recall", id="r"), "no")))
+    assert len(view["exchanges"][0]["steps"]) == 2
+    assert view["records"]["missed"] == [] and view["outbox"]["missed"] == []
+
+
+def test_what_failed_is_listed_with_its_kind():
+    view = view_of(ended(bad(call("save_note"), "no"), bad(call("send_message", id="m"), "no")))
+    assert [m["title"] for m in view["records"]["missed"]] == ["Nota non salvata"]
+    assert [m["title"] for m in view["outbox"]["missed"]] == ["Messaggio non inviato"]
 
 
 def test_a_later_done_in_another_request_does_not_put_a_failure_right():
     first = ended(bad(call("save_note"), "no"))
     second = ended(ok(call("save_note"), '{"content": "x"}'))
-    assert len(column_of(first, second)["missed"]) == 1
+    assert len(records_of(first, second)["missed"]) == 1
 
 
 def test_a_denied_message_is_missed_with_its_text():
     unsent = message_asked(1, 0, "Marta Rossi", "telegram", "@marta_rossi", "Arrivo alle 8")
-    column = column_of(ended(bad(call("send_message"), DENIED), asked=[unsent]))
-    assert column["missed"] == [{"title": "Messaggio a Marta Rossi", "text": "Arrivo alle 8", "exchange": 0}]
-    assert column["messages"] == [] and column["summary"] == "Ancora niente di fatto"
+    outbox = outbox_of(ended(bad(call("send_message"), DENIED), asked=[unsent]))
+    assert outbox["missed"] == [{"title": "Messaggio a Marta Rossi", "text": "Arrivo alle 8", "exchange": 0}]
+    assert outbox["sent"] == []
 
 
 def test_a_message_sent_is_listed():
     sent = call("send_message", {"to": "Marta", "text": "Ciao"})
-    column = column_of(ended(ok(sent)))
-    assert column["messages"] == [{"title": "Marta", "text": "Ciao", "exchange": 0}]
+    outbox = outbox_of(ended(ok(sent)))
+    assert outbox["sent"] == [{"title": "Marta", "text": "Ciao", "exchange": 0}]
 
 
 def test_a_message_approved_and_failed_is_missed_though_a_later_one_is_sent():
@@ -641,37 +658,37 @@ def test_a_message_approved_and_failed_is_missed_though_a_later_one_is_sent():
         message_asked(1, 0, "Marta Rossi", "telegram", "@marta_rossi", "Arrivo alle 8", number=1, answer=Answer.YES),
         message_asked(1, 1, "Luca Bianchi", "email", "luca@example.com", "Ciao", number=2, answer=Answer.YES),
     ]
-    column = column_of(ended(bad(marta), ok(luca), asked=asked))
-    assert [m["title"] for m in column["messages"]] == ["Luca Bianchi"]
-    assert [(m["title"], m["text"]) for m in column["missed"]] == [("Messaggio a Marta Rossi", "boom")]
+    outbox = outbox_of(ended(bad(marta), ok(luca), asked=asked))
+    assert [m["title"] for m in outbox["sent"]] == ["Luca Bianchi"]
+    assert [(m["title"], m["text"]) for m in outbox["missed"]] == [("Messaggio a Marta Rossi", "boom")]
 
 
 def test_a_message_never_put_to_the_person_and_then_sent_is_not_missed():
     unknown = call("send_message", {"to": "Mrta", "text": "Arrivo alle 8"}, "c1")
     marta = call("send_message", {"to": "Marta", "text": "Arrivo alle 8"}, "c2")
     asked = [message_asked(1, 1, "Marta Rossi", "telegram", "@marta_rossi", "Arrivo alle 8", answer=Answer.YES)]
-    column = column_of(ended(bad(unknown), ok(marta), asked=asked))
-    assert column["missed"] == [] and len(column["messages"]) == 1
+    outbox = outbox_of(ended(bad(unknown), ok(marta), asked=asked))
+    assert outbox["missed"] == [] and len(outbox["sent"]) == 1
 
 
 def test_three_exchanges_keep_their_position():
     notes = [ended(ok(call("save_note"), json.dumps({"content": f"n{i}"}))) for i in range(3)]
     empty = Exchange("r")
-    column = column_of(notes[0], empty, notes[1], notes[2])
-    assert [(n["title"], n["exchange"]) for n in column["notes"]] == [("n0", 0), ("n1", 2), ("n2", 3)]
-    assert column["summary"] == "3 cose fatte"
+    records = records_of(notes[0], empty, notes[1], notes[2])
+    assert [(n["title"], n["exchange"]) for n in records["notes"]] == [("n0", 0), ("n1", 2), ("n2", 3)]
 
 
-def test_a_run_in_progress_counts_in_the_column():
+def test_a_run_in_progress_is_in_the_records():
     turn = Turn(1, [call("save_note"), call("set_reminder", id="2")],
                 [ToolResult("c1", '{"content": "a"}'), ToolResult("2", "", "no")], None)
-    column = column_of(Exchange("r", turns=(turn,)), working=True)
-    assert len(column["notes"]) == 1 and len(column["missed"]) == 1
+    records = records_of(Exchange("r", turns=(turn,)), working=True)
+    assert len(records["notes"]) == 1 and len(records["missed"]) == 1
 
 
-def test_the_column_is_json_and_clean():
-    column = column_of(ended(ok(call("save_note"), '{"content": "a\\u200bb"}')))
-    assert json.loads(json.dumps(column)) == column
+def test_the_records_are_json_and_clean():
+    records = records_of(ended(ok(call("save_note"), '{"content": "a\\u200bb"}')))
+    assert json.loads(json.dumps(records)) == records
+    assert records["notes"][0]["title"] == "a b"
 
 
 # the Pending call and the outcome of a message
@@ -683,20 +700,20 @@ def with_asked(*steps, answer=Answer.WAITING, name="Marta Rossi"):
     return page(ConversationState("id", True, Limits(8, None, None), (exchange,)))
 
 
-def test_a_waiting_call_is_pending_in_the_page_and_the_column():
+def test_a_waiting_call_is_pending_and_among_what_waits():
     view = with_asked()
-    assert view["pending"] == {"number": 1, "exchange": 0, "name": "Marta Rossi", "button": "Invia a Marta"}
+    assert view["pending"] == {"number": 1, "name": "Marta Rossi", "button": "Invia a Marta"}
     (message,) = view["exchanges"][0]["messages"]
     assert message["outcome"] == "waiting" and message["name"] == "Marta Rossi"
     assert message["title"] is None
-    assert view["column"]["waiting"] == {"title": "Aspetta te", "text": "Messaggio a Marta Rossi", "exchange": 0}
-    assert view["column"]["messages"] == [] and view["column"]["missed"] == []
+    assert view["waiting"] == [{"title": "Messaggio a Marta Rossi", "text": "Arrivo alle 8", "exchange": 0}]
+    assert view["outbox"] == {"sent": [], "missed": []}
     assert view["exchanges"][0]["steps"] == []
 
 
 def test_nothing_is_pending_once_decided():
     view = with_asked(bad(call("send_message"), DENIED), answer=Answer.NO)
-    assert view["pending"] is None and view["column"]["waiting"] is None
+    assert view["pending"] is None and view["waiting"] == []
 
 
 def test_a_message_sent_carries_the_contacts_name_not_the_calls():
@@ -706,15 +723,15 @@ def test_a_message_sent_carries_the_contacts_name_not_the_calls():
     assert (message["outcome"], message["title"], message["why"]) == ("sent", "Messaggio inviato", None)
     assert message["name"] == "Marta Rossi" and message["details"] is None
     assert view["exchanges"][0]["steps"][0]["text"] == "Ha inviato un messaggio a Marta Rossi"
-    assert view["column"]["messages"] == [{"title": "Marta Rossi", "text": "Arrivo alle 8", "exchange": 0}]
-    assert view["column"]["missed"] == []
+    assert view["outbox"]["sent"] == [{"title": "Marta Rossi", "text": "Arrivo alle 8", "exchange": 0}]
+    assert view["outbox"]["missed"] == []
 
 
 def test_a_message_approved_and_not_yet_sent_asks_nothing():
     view = with_asked(answer=Answer.YES)
     (message,) = view["exchanges"][0]["messages"]
     assert (message["outcome"], message["title"], message["why"]) == ("sending", "Invio in corso", None)
-    assert view["pending"] is None and view["column"]["waiting"] is None
+    assert view["pending"] is None and view["waiting"] == []
 
 
 def test_a_message_denied_by_choice():
@@ -723,7 +740,7 @@ def test_a_message_denied_by_choice():
     assert (message["outcome"], message["title"], message["why"]) == (
         "denied", "Messaggio non inviato", "Hai scelto di non inviarlo.",
     )
-    assert view["column"]["missed"] == [{"title": "Messaggio a Marta Rossi", "text": "Arrivo alle 8", "exchange": 0}]
+    assert view["outbox"]["missed"] == [{"title": "Messaggio a Marta Rossi", "text": "Arrivo alle 8", "exchange": 0}]
 
 
 def test_a_message_approved_and_then_failed():
@@ -732,8 +749,8 @@ def test_a_message_approved_and_then_failed():
     assert (message["outcome"], message["title"], message["why"], message["details"]) == (
         "failed", "Messaggio non inviato", "L'invio non è riuscito.", "telegram down",
     )
-    assert view["column"]["missed"] == [{"title": "Messaggio a Marta Rossi", "text": "telegram down", "exchange": 0}]
-    assert view["column"]["messages"] == []
+    assert view["outbox"]["missed"] == [{"title": "Messaggio a Marta Rossi", "text": "telegram down", "exchange": 0}]
+    assert view["outbox"]["sent"] == []
 
 
 def test_the_steps_of_the_turn_in_progress_follow_those_of_the_turns():
@@ -762,5 +779,5 @@ def test_markup_in_a_name_is_shown_as_text():
     assert view["pending"]["name"] == "<b>Marta</b> Rossi"
     assert view["pending"]["button"] == "Invia a <b>Marta</b>"
     assert view["exchanges"][0]["messages"][0]["name"] == "<b>Marta</b> Rossi"
-    assert view["column"]["waiting"]["text"] == "Messaggio a <b>Marta</b> Rossi"
+    assert view["waiting"][0]["title"] == "Messaggio a <b>Marta</b> Rossi"
     assert json.loads(json.dumps(view)) == view

@@ -16,7 +16,6 @@ from iris.web import server
 from iris.web.server import create_app
 
 STATIC = Path(server.__file__).parent / "static"
-SCHEME = re.compile(rb"https?:", re.IGNORECASE)
 OUTSIDE = re.compile(rb"https?:|//\S", re.IGNORECASE)  # a comment of the script has a space
 MARKUP = ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(")
 
@@ -64,7 +63,8 @@ def start() -> Tags:
         ("/", {"text/html"}),
         ("/static/app.js", {"text/javascript", "application/javascript"}),
         ("/static/style.css", {"text/css"}),
-        ("/static/fonts/SchibstedGrotesk.ttf", {"font/ttf", "font/sfnt"}),
+        ("/static/shell.js", {"text/javascript", "application/javascript"}),
+        ("/static/theme.js", {"text/javascript", "application/javascript"}),
     ],
 )
 def test_files_are_served_with_their_type(client, path, kinds):
@@ -77,21 +77,19 @@ def test_page_asks_only_its_own_server_and_gets_every_file(client, start):
     addresses = [a[k] for _, a in start.tags for k in ("src", "href") if k in a]
     style = (STATIC / "style.css").read_text(encoding="utf-8")
     addresses += re.findall(r"url\([\"']?([^\"')]+)", style)
-    assert {"/static/app.js", "/static/style.css", "/static/fonts/SchibstedGrotesk.ttf"} <= set(
-        addresses
-    )
-    for address in addresses:
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    addresses += [f"/static/{name}" for name in re.findall(r'from "\./([^"]+)"', script)]
+    files = {f"/static/{f.name}" for f in STATIC.iterdir()} - {"/static/index.html"}
+    assert files == {a for a in addresses if not a.startswith("#")}
+    for address in files:
         assert address.startswith("/static/")
         assert client.get(address).status_code == 200
 
 
 def test_no_file_names_an_outside_address():
-    files = [f for f in STATIC.rglob("*") if f.is_file() and f.name != "OFL.txt"]
-    assert {"index.html", "app.js", "style.css"} <= {f.name for f in files}
-    # In the bytes of the font two slashes may meet by chance.
-    pattern = {".ttf": SCHEME}
-    found = [f.name for f in files if pattern.get(f.suffix, OUTSIDE).search(f.read_bytes())]
-    assert found == []
+    files = [f for f in STATIC.rglob("*") if f.is_file()]
+    assert {f.name for f in files} == {"index.html", "app.js", "shell.js", "theme.js", "style.css"}
+    assert [f.name for f in files if OUTSIDE.search(f.read_bytes())] == []
 
 
 @pytest.mark.parametrize(
@@ -109,9 +107,10 @@ def test_outside_addresses_are_recognised(line):
     assert not OUTSIDE.search(b"let a = 1; // a comment")
 
 
-def test_script_never_turns_text_into_markup():
-    script = (STATIC / "app.js").read_text(encoding="utf-8")
-    assert [name for name in MARKUP if name in script] == []
+@pytest.mark.parametrize("name", ["app.js", "shell.js", "theme.js"])
+def test_script_never_turns_text_into_markup(name):
+    script = (STATIC / name).read_text(encoding="utf-8")
+    assert [word for word in MARKUP if word in script] == []
 
 
 def test_page_holds_nothing_the_policy_refuses(start):
@@ -131,19 +130,17 @@ def test_examples_are_requests_the_demo_can_pursue(start):
     assert [text for text in start.texts if text in demo_pagina.REQUESTS] == list(examples)
 
 
-def test_page_holds_the_words_of_the_column_and_of_a_new_conversation(start):
+def test_page_holds_the_words_of_the_views_and_of_a_new_conversation(start):
     words = " ".join(start.texts)
     for text in (
-        "Questa conversazione",
-        "Simulato, non conservato",
-        "Messaggi inviati",
+        "Niente ti aspetta",
+        "Dati simulati, non conservati.",
+        "Inviati",
+        "Non inviati",
         "Promemoria",
         "Note",
-        "Non fatto",
-        "Qui trovi note, promemoria e messaggi di questa conversazione.",
-        "Apri",
-        "Chiudi",
-        "Nuova conversazione",
+        "Non salvati",
+        "Le conversazioni non vengono ancora salvate.",
         "Ricominciare da zero? Messaggi, note e promemoria di questa conversazione andranno persi.",
         "Ricomincia",
         "Annulla",
@@ -151,8 +148,95 @@ def test_page_holds_the_words_of_the_column_and_of_a_new_conversation(start):
         assert text in words
 
 
+# the menu, the views and the theme
+
+
+def menu_of(document: str) -> str:
+    return re.search(r'<nav id="menu".*?</nav>', document, re.DOTALL).group(0)
+
+
+def test_menu_has_the_entries_of_the_reference_in_order():
+    menu = Tags(menu_of((STATIC / "index.html").read_text(encoding="utf-8"))).texts
+    missing = "Non ancora disponibile"
+    assert [text for text in menu if text not in ("IRIS", missing, "Sistema")] == [
+        "Nuova conversazione", "In attesa",
+        "Lavoro", "Attività", "Pianificazioni", "Webhook",
+        "Dati", "Archivio", "Posta in uscita", "Memoria", "Conoscenza", "File",
+        "Controllo", "Esecuzioni", "Sicurezza", "Valutazioni", "Laboratorio",
+        "Le conversazioni non vengono ancora salvate.",
+        "Operatore", "Impostazioni", "Tema", "Esci",
+    ]  # fmt: skip
+
+
+def test_entries_not_yet_available_say_so_and_cannot_be_chosen():
+    document = (STATIC / "index.html").read_text(encoding="utf-8")
+    off = re.findall(r'<span class="([^"]*\boff\b[^"]*)" title="([^"]*)">(.*?)</span></span>', document)
+    assert len(off) == 14  # thirteen of the menu, and `Allega`
+    assert {title for _, title, _ in off} == {"Non ancora disponibile"}
+    for _, _, inside in off:
+        assert '<span class="sr">Non ancora disponibile' in inside
+        assert "<a" not in inside and "<button" not in inside and "tabindex" not in inside
+
+
+def test_every_entry_that_leads_to_a_view_has_one(start):
+    views = [attrs["data-view"] for _, attrs in start.tags if "data-view" in attrs]
+    entries = [(attrs["data-entry"], attrs["href"]) for _, attrs in start.tags if "data-entry" in attrs]
+    assert views == ["", "attesa", "archivio", "posta"]
+    assert sorted(name for name, _ in entries) == sorted(views)
+    assert all(href == f"#{name}" for name, href in entries)
+    assert all(attrs.get("data-title") for _, attrs in start.tags if "data-view" in attrs)
+
+
+def test_theme_is_set_before_the_body_is_drawn():
+    document = (STATIC / "index.html").read_text(encoding="utf-8")
+    head = document[: document.index("</head>")]
+    assert '<script src="/static/theme.js"></script>' in head  # neither a module nor deferred
+
+
+def colours(theme: str) -> dict[str, str]:
+    style = (STATIC / "style.css").read_text(encoding="utf-8")
+    selector = {"light": ":root", "dark": ":root[data-theme=dark]"}[theme]
+    block = re.search(r"^" + re.escape(selector) + r" \{(.*?)\}", style, re.DOTALL | re.MULTILINE).group(1)
+    return dict(re.findall(r"--([\w-]+):(#[0-9a-f]{3,6})", block))
+
+
+def luminance(colour: str) -> float:
+    digits = colour[1:] if len(colour) == 7 else "".join(d * 2 for d in colour[1:])
+    channels = [int(digits[i : i + 2], 16) / 255 for i in (0, 2, 4)]
+    red, green, blue = (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels)
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+@pytest.mark.parametrize(
+    ("text", "ground"),
+    [
+        *((text, ground) for text in ("ink", "soft") for ground in ("ground", "side", "sheet", "pale", "wait-pale")),
+        ("dim", "side"), ("dim", "sheet"),
+        ("bad", "ground"), ("bad", "sheet"), ("bad", "pale"),
+        ("on-iris", "iris"), ("on-iris", "iris-hover"), ("on-wait", "wait"), ("on-mark", "stem"), ("on-mark", "bad"),
+        ("off-ink", "off"),
+    ],
+)  # fmt: skip
+def test_text_can_be_read_in_both_themes(theme, text, ground):
+    named = colours(theme)
+    light, dark = sorted((luminance(named[text]), luminance(named[ground])), reverse=True)
+    assert (light + 0.05) / (dark + 0.05) >= 4.5
+
+
+def test_both_themes_name_the_same_colours():
+    assert colours("light").keys() == colours("dark").keys()
+
+
+def test_only_the_theme_and_the_menu_are_kept_in_the_browser():
+    scripts = {name: (STATIC / name).read_text(encoding="utf-8") for name in ("app.js", "shell.js", "theme.js")}
+    assert "localStorage" not in scripts["app.js"] + scripts["shell.js"]
+    assert "sessionStorage" not in "".join(scripts.values()) and "indexedDB" not in "".join(scripts.values())
+    assert set(re.findall(r'\bkeep\("(\w+)"', scripts["shell.js"] + scripts["theme.js"])) == {"theme", "menu"}
+
+
 def test_a_new_conversation_with_no_answer_is_told_wherever_the_person_looks(start):
-    """With the sheet open on a phone the messages are not above the notice."""
+    """The notice stands by itself: it does not say where the messages are."""
     words = (
         "Non so se la nuova conversazione è iniziata: guarda se ci sono ancora i messaggi di prima."
     )
@@ -165,10 +249,11 @@ def test_dialog_starts_closed_on_the_harmless_choice(start):
     assert [attrs.get("id") for attrs in focused] == ["cancel"]
 
 
-def test_sheet_starts_closed(start):
-    bars = [attrs for _, attrs in start.tags if "aria-expanded" in attrs]
-    assert [bar["aria-expanded"] for bar in bars] == ["false"]
-    assert bars[0]["aria-controls"] in {attrs.get("id") for _, attrs in start.tags}
+def test_menu_starts_closed_on_a_phone(start):
+    [button] = [attrs for _, attrs in start.tags if "aria-expanded" in attrs]
+    assert button["aria-expanded"] == "false" and button["aria-controls"] == "menu"
+    assert button["aria-label"] == "Apri il menu"
+    assert button["data-marked-label"] == "Apri il menu: qualcosa ti aspetta"
 
 
 def test_page_holds_the_words_of_a_message_waiting_for_the_person(start):
@@ -265,12 +350,16 @@ def test_a_message_just_shown_can_be_answered_after_a_while():
 
 
 def test_a_message_uncovered_cannot_be_answered_yet():
-    """The second tap on what covered it, the sheet or the confirmation, falls where its answers now are."""
+    """The second tap on what covered it, the menu, another view or the confirmation, falls where its answers now are."""
     script = (STATIC / "app.js").read_text(encoding="utf-8")
     hold = re.search(r"function holdAnswers\(\) \{(.*?)\n\}", script, re.DOTALL).group(1)
     assert re.search(r"NOTICING\);\s+drawControls\(\);$", hold)  # disabled at once, not at the next update
-    sheet = re.search(r"function setSheet\(open\) \{(.*?)\n\}", script, re.DOTALL).group(1)
-    assert "if (closing) holdAnswers();" in sheet
+    assert "onUncover: holdAnswers" in script
+    shell = (STATIC / "shell.js").read_text(encoding="utf-8")
+    menu = re.search(r"function setMenu\(open\) \{(.*?)\n\}", shell, re.DOTALL).group(1)
+    assert "if (closing) onUncover();" in menu
+    view = re.search(r"function show\(\) \{(.*?)\n\}", shell, re.DOTALL).group(1)
+    assert 'if (name === "") onUncover();' in view
     closed = re.search(r'dialog\.addEventListener\("close", \(\) => \{(.*?)\n\}\);', script, re.DOTALL).group(1)
     assert "holdAnswers();" in closed
 
@@ -278,13 +367,25 @@ def test_a_message_uncovered_cannot_be_answered_yet():
 def test_both_answers_look_disabled_while_they_are():
     style = (STATIC / "style.css").read_text(encoding="utf-8")
     rule = re.search(r"\.decide button:disabled[^{]*\{(.*?)\}", style)
-    assert rule and "color:var(--soft);" in rule.group(1)
+    assert rule and "color:var(--off-ink);" in rule.group(1)
     assert rule.start() > style.index(".decide button:hover")  # the pointer on it does not light it up
 
 
-def test_the_sheet_closes_where_the_page_stops_showing_it():
-    """A rotated phone or a widened window uncovers the message waiting, and closing the sheet holds its answers."""
-    script = (STATIC / "app.js").read_text(encoding="utf-8")
+def test_the_drawer_closes_where_the_page_stops_showing_it():
+    """A rotated phone or a widened window uncovers the message waiting, and closing the drawer holds its answers."""
+    shell = (STATIC / "shell.js").read_text(encoding="utf-8")
     style = (STATIC / "style.css").read_text(encoding="utf-8")
     [narrow] = re.findall(r"@media (\(max-width:\d+px\)) \{", style)
-    assert f'matchMedia("{narrow}").addEventListener("change", () => setSheet(false));' in script
+    assert f'const narrow = matchMedia("{narrow}");' in shell
+    assert 'narrow.addEventListener("change", ' in shell
+
+
+def test_every_colour_is_named_in_the_themes():
+    style = (STATIC / "style.css").read_text(encoding="utf-8")
+    rules = re.sub(r"^:root.*?\}", "", style, flags=re.DOTALL | re.MULTILINE)
+    assert re.findall(r":[^;{]*(#[0-9a-fA-F]{3,8}\b|\brgb\(|\bhsl\()", rules) == []
+
+
+def test_views_say_nothing_before_the_state_is_known(start):
+    words = [attrs for _, attrs in start.tags if attrs.get("class") == "nothing"]
+    assert len(words) == 3 and all("hidden" in attrs for attrs in words)

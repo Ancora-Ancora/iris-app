@@ -29,7 +29,7 @@ class Step:
     status: str  # done, denied or failed
     text: str
     detail: str | None
-    item: tuple[str, str | None] | None = None  # (title, text) for the column, when there is one
+    item: tuple[str, str | None] | None = None  # (title, text) for the list of a view
     key: tuple[int, int] | None = None  # (turn index, position in its Turn)
 
 
@@ -84,7 +84,7 @@ def _first_line(content: str | None, fallback: str) -> tuple[str, str | None]:
 
 def _item(tool: str, status: str, text: str, detail: str | None, arguments: Any, content: str, name: str | None,
           asked_text: str | None) -> tuple[str, str | None] | None:
-    """What the column lists for a step: its own item when done, else what was not done."""
+    """What a view lists for a step: its own item when done, else what was not done."""
     if status == "done":
         data = _json(content)
         if tool == "save_note":
@@ -252,54 +252,68 @@ def _entry(step: Step, position: int) -> dict:
     return {"title": visible_only(title), "text": _clean(text), "exchange": position}
 
 
-def _column(state: ConversationState) -> dict:
-    """What came of the Conversation: things done, and what was not."""
-    column: dict[str, Any] = {"messages": [], "reminders": [], "notes": [], "missed": []}
-    lists = {"send_message": "messages", "set_reminder": "reminders", "save_note": "notes"}
+_DONE_IN = {
+    "send_message": ("outbox", "sent"),
+    "set_reminder": ("records", "reminders"),
+    "save_note": ("records", "notes"),
+}
+
+
+def _came_of(state: ConversationState) -> dict[str, dict[str, list[dict]]]:
+    """What came of the Conversation, by the view that lists it: the Records and the Outbox.
+
+    A call of any other Tool is told by the steps of its request alone.
+    """
+    views: dict[str, dict[str, list[dict]]] = {
+        "records": {"reminders": [], "notes": [], "missed": []},
+        "outbox": {"sent": [], "missed": []},
+    }
     for position, exchange in enumerate(state.exchanges):
         steps = read_steps(exchange)
         put_to_the_person = {(asked.turn, asked.position) for asked in exchange.asked}
         for index, step in enumerate(steps):
+            if step.tool not in _DONE_IN:
+                continue
+            view, done = _DONE_IN[step.tool]
             if step.status == "done":
-                if step.tool in lists:
-                    column[lists[step.tool]].append(_entry(step, position))
+                views[view][done].append(_entry(step, position))
                 continue
             later_done = any(s.tool == step.tool and s.status == "done" for s in steps[index + 1 :])
             # Each message put to the person was a decision of its own: a later one does not put it right.
             if step.status == "denied" or step.key in put_to_the_person or not later_done:
-                column["missed"].append(_entry(step, position))
-    done = len(column["messages"]) + len(column["reminders"]) + len(column["notes"])
-    column["summary"] = texts.done_summary(done)
-    return column
+                views[view]["missed"].append(_entry(step, position))
+    return views
 
 
-def _pending_and_waiting(state: ConversationState) -> tuple[dict | None, dict | None]:
-    """The Pending call for the thread, and its entry on top of the column."""
+def _pending_and_waiting(state: ConversationState) -> tuple[dict | None, list[dict]]:
+    """The Pending call for the thread, and the list of what waits for the person."""
     asked = state.pending
     if asked is None:
-        return None, None
+        return None, []
     exchange = len(state.exchanges) - 1
     name = visible_only(asked.name)
     words = name.split()
     button = texts.send_button(words[0] if words else None)
     return (
-        {"number": asked.number, "exchange": exchange, "name": name, "button": button},
-        {
-            "title": texts.WAITING_FOR_YOU,
-            "text": visible_only(texts.message_to(asked.name)),
-            "exchange": exchange,
-        },
+        {"number": asked.number, "name": name, "button": button},
+        [
+            {
+                "title": visible_only(texts.message_to(asked.name)),
+                "text": visible_only(asked.text),
+                "exchange": exchange,
+            }
+        ],
     )
 
 
 def page(state: ConversationState) -> dict:
     """The whole Conversation as the page shows it, JSON-ready."""
-    column = _column(state)
-    pending, column["waiting"] = _pending_and_waiting(state)
+    pending, waiting = _pending_and_waiting(state)
     return {
         "id": state.id,
         "working": state.working,
         "exchanges": [_exchange(e, state.limits) for e in state.exchanges],
         "pending": pending,
-        "column": column,
+        "waiting": waiting,
+        **_came_of(state),
     }

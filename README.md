@@ -268,6 +268,13 @@ provider and its key, as the chat does.
   opening a second one changes nothing.
 - Nothing is kept: when the command ends, or a new conversation is started from the page, its
   messages, notes and reminders are gone. The actions are simulated, on a mock store.
+- The menu shows every feature IRIS will have; those not built yet are dimmed and do nothing. `In
+  attesa` holds the message waiting for your answer, `Archivio` the reminders and notes of the
+  conversation, `Posta in uscita` its messages, sent and not sent. Each has its own address
+  (`#attesa`, `#archivio`, `#posta`), so Back works. On a phone the menu opens from the button at
+  the top.
+- `Tema` goes from the system's theme to the light one and to the dark one. The theme and the closed
+  menu are the only things the browser keeps.
 - Critical calls are asked in the page: before `send_message` the page shows the recipient and the
   whole text, and IRIS waits, with no limit of time, for `Invia a <name>` or `Non inviare`. Each
   answer holds for that message only. A new conversation or Ctrl-C while a message waits is a no;

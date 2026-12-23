@@ -20,7 +20,7 @@ from iris.web.view import page
 WAIT = 5  # seconds: the most a test with a real thread waits for an event
 HERE = "http://localhost:8700"
 STATE, REQUESTS, RESTART = "/api/conversation", "/api/requests", "/api/conversation"
-FONT = "/static/fonts/SchibstedGrotesk.ttf"
+STYLE = "/static/style.css"
 SECRET = "Ricetta del risotto"
 HEADERS = {
     "content-security-policy": (
@@ -87,7 +87,7 @@ def test_page_and_its_files(live):
     assert start.status_code == 200
     assert start.headers["content-type"] == "text/html; charset=utf-8"
     assert "<title>IRIS</title>" in start.text
-    assert client.get(FONT).content.startswith(b"\x00\x01\x00\x00")
+    assert client.get(STYLE).content.startswith(b"/*")
 
 
 def test_state_is_the_one_of_the_page(asked):
@@ -270,13 +270,13 @@ def test_lone_surrogate_of_the_model_is_shown_as_a_space():
 @pytest.mark.parametrize("host", ["localhost:8700", "127.0.0.1:8700"])
 def test_hosts_of_this_computer(live, host):
     client = browser(live, origin=f"http://{host}")
-    for path in ("/", STATE, FONT):
+    for path in ("/", STATE, STYLE):
         assert client.get(path, headers={"host": host}).status_code == 200
     response = client.post(REQUESTS, json=request_body(live), headers={"host": host})
     assert response.status_code == 200
 
 
-@pytest.mark.parametrize("path", ["/", STATE, FONT, "/missing"])
+@pytest.mark.parametrize("path", ["/", STATE, STYLE, "/missing"])
 @pytest.mark.parametrize(
     "host",
     [
@@ -392,8 +392,8 @@ def test_headers_on_every_answer(live, monkeypatch):
     answers = [
         client.get("/"),
         client.get(STATE),
-        client.get(FONT),
-        client.get(FONT, headers={"if-none-match": client.get(FONT).headers["etag"]}),
+        client.get(STYLE),
+        client.get(STYLE, headers={"if-none-match": client.get(STYLE).headers["etag"]}),
         client.post(REQUESTS, json=request_body(live)),
         client.get(STATE, headers={"host": "evil.example"}),
         client.get("/missing"),
@@ -461,11 +461,11 @@ def test_after_a_fault_of_the_model_the_next_request_is_answered(error, told):
     assert again["exchanges"][1]["answer"] == "Fatto"
 
 
-def test_column_is_in_the_state():
+def test_records_are_in_the_state():
     note = ("save_note", {"content": "Risotto", "tags": []})
     live = open_live(ScriptedProvider([calls(note), answer("Fatto")]))
     response = browser(live).post(REQUESTS, json=request_body(live))
-    assert response.json()["column"]["notes"][0]["title"] == "Risotto"
+    assert response.json()["records"]["notes"][0]["title"] == "Risotto"
 
 
 # decisions: approving or denying a Pending call
