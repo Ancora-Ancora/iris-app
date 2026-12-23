@@ -154,6 +154,13 @@ def test_a_citation_that_does_not_hold(versions, text):
         "«tre giorni» [a2023.md#0-1, a2025.md#0]",
         "«tre giorni» [a2025.md#4, 0]",
         "«tre giorni» (a2025.md#0)",
+        "«tre giorni» a2025.md#0.",
+        "«tre giorni», `a2025.md#0`",
+        "«tre giorni» 【a2025.md#0】",
+        "«tre giorni» — a2025.md#0",
+        "«tre giorni» – [a2025.md#0]",
+        "Come dice a2025.md#0, sono «tre giorni» [a2025.md#0]",
+        "«tre giorni» [a2025.md#0], vedi https://x.it/altro.md#3 e altro.md",
     ],
 )
 def test_other_ways_to_write_a_citation_that_holds(versions, written):
@@ -182,11 +189,34 @@ def test_part_of_a_number_is_not_a_quotation(quoted, text):
     assert check(f"«{text}» [a.md#0]", found)[0].citation
 
 
-@pytest.mark.parametrize("where", ["[`a.md#1`]", "[a.md#1, 2]", "[a.md#1-2]", "(a.md#1)", "([a.md#1])", "[vedi a.md#1]", "[a.md#1 e a.md#2]"])
+@pytest.mark.parametrize("where", ["[`a.md#1`]", "[a.md#1, 2]", "[a.md#1-2]", "(a.md#1)", "([a.md#1])", "[vedi a.md#1]", "[a.md#1 e a.md#2]", "a.md#1", "`a.md#1`", "**a.md#1**",
+                                   "【a.md#1】", "— a.md#1", "hr/a.md#1-2", "A.TXT#1"])  # fmt: skip
 @pytest.mark.parametrize("words", ["«inventato» ", ""])
 def test_a_made_up_citation_is_shown_however_it_is_written(where, words):
     [one] = check(f"Costa dieci {words}{where}.", {})
     assert one.citation is None
+
+
+@pytest.mark.parametrize("where", ["a2025.md#0", "`a2025.md#0`", "【a2025.md#0】", "— a2025.md#0", "secondo a2025.md#0", "a2025.md#7"])
+def test_words_that_are_not_there_are_shown_without_brackets_too(versions, where):
+    [one] = checked(f"Sono «quattro giorni» {where}.")
+    assert one.citation is None
+
+
+def test_a_document_of_another_folder_is_not_the_one_cited(versions):
+    held, other = checked("«tre giorni» [a2025.md#0], come in hr/a2025.md#0")
+    assert held.citation and (other.quoted, other.citation) == ("hr/a2025.md#0", None)
+
+
+def test_a_name_with_spaces_without_brackets():
+    content = json.dumps({"segments": [{"id": f"note di riunione.md#{n}", "source": "note di riunione.md", "date": "data non indicata", "text": t}
+                                       for n, t in ((1, "tre giorni"), (12, "due giorni"))]})  # fmt: skip
+    found = found_segments([run_with(content)])
+    for text, name in (("«tre giorni» note di riunione.md#1", "note di riunione.md#1"), ("«due giorni» note di riunione.md#12.", "note di riunione.md#12")):
+        [one] = check(text, found)
+        assert one.citation.chunk_id == name
+    [one] = check("«quattro giorni» note di riunione.md#1", found)
+    assert (one.quoted, one.citation) == ("quattro giorni", None)
 
 
 def test_several_citations_in_order_each_once(versions):
@@ -207,14 +237,15 @@ def test_only_what_a_search_found_can_be_cited():
 
 
 def test_an_answer_without_citations(versions):
-    assert checked("I documenti non lo dicono. [1] [link](http://x#3)") == []
+    assert checked("I documenti non lo dicono. [1] [link](http://x#3) https://x.it/a.md#3 a.md C#7 【1】") == []
 
 
 def test_long_answers_are_checked_quickly():
     import time
 
     start = time.perf_counter()
-    for text in ("«" * 20_000, "«a" * 20_000, "«a»" * 20_000, "[" * 20_000, "«a» [" * 10_000, "«" + "«a»" * 20_000):
+    for text in ("«" * 20_000, "«a" * 20_000, "«a»" * 20_000, "[" * 20_000, "«a» [" * 10_000, "«" + "«a»" * 20_000,
+                 "«a» b" * 10_000, "a.md#1 " * 10_000, "«a» a.md#1 " * 3_000, "a" * 50_000 + ".md", "«a» " + "—" * 50_000):  # fmt: skip
         check(text, {})
     assert time.perf_counter() - start < 3
 
