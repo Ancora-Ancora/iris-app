@@ -34,6 +34,7 @@ from iris.harness.turn_controller import Stop, TurnController
 from iris.kept import Kept, checkpoint
 from iris.mock_backend.sqlite_store import SqliteStore
 from iris.mock_backend.store import Store
+from iris.runtime.telemetry import RecordedRun
 from iris.schemas.context import ContextMeasures, ContextPolicy
 from iris.schemas.domain import Message, Note, Reminder
 from iris.schemas.llm import LLMResponse, ToolCall
@@ -44,7 +45,7 @@ from iris.schemas.tools import RiskLevel, ToolResult, ToolSpec
 from iris.tools import build_registry, send_message
 from iris.tools.registry import ToolRegistry
 
-_LATEST = 50  # Memories shown
+_LATEST = 50  # Memories and Runs shown
 _WRITERS = ("save_note", "set_reminder", "send_message")  # of what `Earlier` lists
 _log = logging.getLogger(__name__)
 
@@ -88,6 +89,8 @@ class Known:
     profile: UserProfile | None
     memories: tuple[MemoryEntry, ...] = ()
     saved: tuple[Saved, ...] = ()  # Conversations, the latest saved first
+    runs: tuple[RecordedRun, ...] = ()  # of every command, the last ended first
+    week: dict | None = None  # `Telemetry.summary` of the last seven days
 
 
 @dataclass(frozen=True)
@@ -377,10 +380,21 @@ class LiveConversation:
         try:
             profile = self._memory.get_profile(self._memory.user_id)
             saved = tuple(self._kept.states.saved())
-            return Known(profile, tuple(self._memory.latest(_LATEST)), saved)
+            runs = tuple(self._kept.runs.latest(_LATEST))
+            week = self._kept.runs.summary(timedelta(days=7))
+            return Known(profile, tuple(self._memory.latest(_LATEST)), saved, runs, week)
         except DatabaseError as error:
             _log.debug("the memory could not be read: %s", type(error).__name__)
             return Known(None)
+
+    def trace(self, run_id: str) -> AgentRun:
+        """A recorded Run, whole; `LookupError` when there is none, or `DatabaseError`."""
+        if self._kept is None:
+            raise LookupError("no run")
+        recorded, run = self._kept.runs.trace(run_id)
+        if recorded.run_id != run_id:
+            raise LookupError("no run")
+        return run
 
     def ask(self, conversation: str, text: str, *, protected: bool = False) -> None:
         """Open an exchange for the request and return at once; its Run goes on by itself.

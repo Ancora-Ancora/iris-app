@@ -12,6 +12,12 @@ from iris.harness.gateway import LLMProvider
 from iris.schemas.llm import LLMResponse, Price, Usage
 
 _MILLION = Decimal(1_000_000)
+_TOKENS, _MONEY = "spending limit of ", "spending limit of $"
+
+
+def is_spending_limit(detail: str | None) -> bool:
+    """Whether a Run stopped with this detail because of its `RunBudget`."""
+    return (detail or "").startswith(_TOKENS)
 
 
 class BudgetExhausted(Exception):
@@ -62,9 +68,9 @@ class RunBudget:
             if self._reason is not None:
                 return
             if self._max_tokens is not None and self._tokens >= self._max_tokens:
-                self._exhaust("tokens", f"limit of {self._max_tokens} tokens of the budget")
+                self._exhaust("tokens", f"{_TOKENS}{self._max_tokens} tokens")
             elif self._max_cost is not None and self._cost is not None and self._cost >= self._max_cost:
-                self._exhaust("cost", f"spending limit of ${self._max_cost}")
+                self._exhaust("cost", f"{_MONEY}{self._max_cost}")
 
     def stop(self, model: str) -> str | None:
         """Why no request to the model may be sent, or None.
@@ -84,7 +90,7 @@ class RunBudget:
         self._cost = None
         if self._max_cost is not None:
             self._exhaust(
-                "cost", f"spending limit of ${self._max_cost} (the model {model} has no price in IRIS_PRICES)"
+                "cost", f"{_MONEY}{self._max_cost} (the model {model} has no price in IRIS_PRICES)"
             )
 
     def _exhaust(self, which: Literal["tokens", "cost"], reason: str) -> None:

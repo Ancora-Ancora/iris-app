@@ -98,7 +98,7 @@ an empty value counts as unset. See `README.md`.
   `NotOpen` and `NotSaved`, `ConversationState.pending`, `Exchange.asked` and `.current`, `Asked` and `Answer`
   (`iris/live_conversation.py`, `iris/exchange.py`), on which any channel that approves a Pending call builds;
   `find_recipient` and `effect` (`iris/tools/send_message.py`); `page` and its `pending` key
-  (`iris/web/view.py`).
+  (`iris/web/view.py`); `Telemetry.latest`, `.trace` and `Accounts`, on which the checks of the next step build.
 - What is kept (ADR-0010): only `iris/harness/database.py` opens the file, and every statement runs in
   its `transaction()`, or `reading()` when it only reads; every table has `user_id`, and a query filters by it before ordering and
   limiting. Only the commands open the kept file, with `open_kept` (`iris/kept.py`); demos and tests

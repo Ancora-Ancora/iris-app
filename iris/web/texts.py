@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 
 NOTICE_COMPACTED = "I messaggi più vecchi sono stati riassunti. IRIS può ancora rileggerli."
 NOTICE_RESTARTED = "Ho ricominciato con l'essenziale: il resto posso ancora rileggerlo."
@@ -13,6 +14,7 @@ STOPPED_INCOMPLETE = "Risposta incompleta"
 ANSWER_STOPPED = "Mi sono fermata prima di finire"
 ANSWER_NO_MODEL = "Non riesco a raggiungere il modello."
 ANSWER_BUDGET = "Non ci sta più nulla: scrivi un messaggio più breve o apri una nuova conversazione."
+ANSWER_SPENT = "Mi sono fermata prima di finire: ho raggiunto il limite di spesa della richiesta."
 ANSWER_CUT_SHORT = "Il modello si è interrotto prima di rispondere."
 ANSWER_CUT_SHORT_STEPS = "Il modello si è interrotto prima di rispondere: qui sotto trovi cosa ho fatto."
 ANSWER_NO_TEXT = "Non ho scritto una risposta."
@@ -35,6 +37,7 @@ NO_MEMORIES = "Nessun ricordo"
 
 _KINDS = {"event": "Evento", "decision": "Decisione", "person": "Persona", "detail": "Dettaglio"}
 
+_LEAST = Decimal("0.0001")
 _WEEKDAYS = ("lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica")
 _MONTHS = (
     "gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno",
@@ -67,6 +70,67 @@ def limit_answer(unit: str | None, value: int | None) -> str:
     words = {"turns": ("turno", "turni"), "seconds": ("secondo", "secondi"), "tokens": ("token", "token")}
     one, many = words[unit]
     return f"{ANSWER_STOPPED}: ho raggiunto il limite di {value} {one if value == 1 else many}."
+
+
+def number(value: int) -> str:
+    """`48.210`"""
+    return f"{value:,}".replace(",", ".")
+
+
+def tokens(value: int) -> str:
+    return f"{number(value)} token"
+
+
+def duration(seconds: float) -> str:
+    whole = round(seconds)
+    if whole < 1:
+        return "meno di 1 s"
+    if whole < 60:
+        return f"{whole} s"
+    if whole < 3600:
+        return f"{whole // 60} min {whole % 60} s"
+    return f"{whole // 3600} h {whole % 3600 // 60} min"
+
+
+def cost(value: Decimal | None) -> str:
+    """Rounded to four decimals, never to zero."""
+    if value is None:
+        return "costo sconosciuto"
+    if 0 < value < _LEAST:
+        return "meno di 0,0001 $"
+    text = f"{value.quantize(_LEAST):f}".rstrip("0").rstrip(".") if value else "0"
+    return f"{text.replace('.', ',')} $"
+
+
+RUN_ENDS = {
+    "completed": "Finita",
+    "max_turns": "Fermata al limite di turni",
+    "max_time": "Fermata al limite di tempo",
+    "max_cost": "Fermata al limite di spesa",
+    "error": "Fermata da un errore",
+    "denied": "Chiusa dopo il tuo no",
+}
+
+
+def turns(value: int) -> str:
+    return "1 turno" if value == 1 else f"{value} turni"
+
+
+def week(summary: dict) -> str:
+    """The numbers of the last seven days, one a line."""
+    runs, unknown = summary["runs"], summary["runs_without_cost"]
+    if runs == 0:
+        return "Nessuna richiesta."
+    spent = "costo sconosciuto" if unknown == runs else cost(summary["cost"])
+    if 0 < unknown < runs:
+        spent += f", più {unknown} {'richiesta' if unknown == 1 else 'richieste'} di costo sconosciuto"
+    used = tokens(summary["input_tokens"] + summary["output_tokens"])
+    asked = "1 richiesta" if runs == 1 else f"{number(runs)} richieste"
+    times = f"Durata mediana {duration(summary['duration_p50'])}, massima {duration(summary['duration_max'])}"
+    return f"{asked}, {used}\n{spent[0].upper()}{spent[1:]}\n{times}"
+
+
+STATUS_LINES = {"done": "Riuscita", "denied": "Negata", "failed": "Non riuscita"}
 
 
 def steps_title(count: int, not_done: int) -> str:

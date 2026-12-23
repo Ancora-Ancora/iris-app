@@ -5,13 +5,16 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import zip_longest
 from typing import Any
 
 from iris.exchange import Answer, Asked, Exchange, Fault, Limits
+from iris.harness.budget import is_spending_limit
 from iris.harness.tool_turn import Outcome
 from iris.live_conversation import ConversationState, Earlier, Known
 from iris.schemas.context import BUDGET_EXCEEDED
-from iris.schemas.run import AgentRun, StopReason
+from iris.schemas.llm import ToolCall
+from iris.schemas.run import AgentRun, StopReason, Turn
 from iris.schemas.text import is_blank, visible_only
 from iris.web import texts
 
@@ -197,6 +200,8 @@ def _outcome(exchange: Exchange, limits: Limits, has_steps: bool) -> tuple[str |
         return texts.STOPPED, answer, failure.detail
     assert run is not None
     detail = run.stop_detail
+    if run.stop_reason is StopReason.MAX_COST and is_spending_limit(detail):
+        return texts.STOPPED, texts.ANSWER_SPENT, detail
     if run.stop_reason in _LIMIT_UNITS:
         unit = _LIMIT_UNITS[run.stop_reason]
         value = {"turns": limits.turns, "seconds": limits.seconds, "tokens": limits.tokens}[unit]
@@ -350,6 +355,62 @@ def _saved(state: ConversationState, known: Known | None) -> list[dict] | None:
     ]
 
 
+def _runs(known: Known | None) -> dict:
+    """The latest Runs, one line each, and the last seven days."""
+    if known is None or known.week is None:
+        return {"readable": known is None or known.profile is not None, "week": None, "list": []}
+    return {
+        "readable": True,
+        "week": texts.week(known.week) if known.runs else None,
+        "list": [
+            {
+                "id": run.run_id,
+                "title": visible_only(run.request or run.run_id),
+                "when": texts.date_text(run.ended_at),
+                "more": ", ".join(
+                    [
+                        texts.RUN_ENDS[run.stop_reason],
+                        texts.turns(run.turns),
+                        texts.tokens(run.input_tokens + run.output_tokens),
+                        texts.duration(run.seconds),
+                        texts.cost(run.cost),
+                    ]
+                ),
+            }
+            for run in known.runs
+        ],
+    }
+
+
+def trace(run: AgentRun) -> dict:
+    """A recorded Run Turn by Turn, as the page shows it when opened."""
+    return {
+        "turns": [
+            {
+                "title": f"Turno {turn.index}, {texts.tokens(turn.usage.input_tokens + turn.usage.output_tokens)}",
+                "message": _clean(turn.message),
+                "calls": [
+                    {
+                        "name": visible_only(call.name),
+                        "arguments": visible_only(call.arguments),
+                        "status": texts.STATUS_LINES[outcome.status] if outcome else None,
+                        "outcome": visible_only(outcome.message["content"]) if outcome else None,
+                    }
+                    for call, outcome in _with_outcomes(turn)
+                ],
+            }
+            for turn in run.turns
+        ],
+        "stop": _clean(run.stop_detail),
+    }
+
+
+def _with_outcomes(turn: Turn) -> list[tuple[ToolCall, Outcome | None]]:
+    """Each call with what became of it; None for one that was never handled."""
+    outcomes = [Outcome(call, result) for call, result in zip(turn.proposed_calls, turn.results)]
+    return list(zip_longest(turn.proposed_calls, outcomes))
+
+
 def _pending_and_waiting(state: ConversationState) -> tuple[dict | None, list[dict]]:
     """The Pending call for the thread, and the list of what waits for the person."""
     asked = state.pending
@@ -387,4 +448,5 @@ def page(state: ConversationState, known: Known | None = None) -> dict:
         "records": {**views["records"], "earlier": earlier["records"]},
         "outbox": {**views["outbox"], "earlier": earlier["outbox"]},
         "memory": _memory(known),
+        "runs": _runs(known),
     }

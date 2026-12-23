@@ -302,6 +302,7 @@ duration and cost.
   `IRIS_MAX_TOKENS` it counts also the summaries of the context.
 - The tokens of a recorded run leave out those summaries, its cost does not.
 - The traces hold what was written, also in conversations never saved, on this computer only.
+- In the page `Esecuzioni` shows the last seven days and the latest fifty runs; one that is opened shows its turns.
 
 Demo of the page: the same page with a simulated model, so it needs no key and no network.
 
@@ -540,5 +541,6 @@ yet run.
 | 05-memory-b, page | saves by itself, saved conversations in the menu | `iris/live_conversation.py`, `iris/web/` | `tests/test_web_saved.py` |
 | 06-verification R14, R15 / AC16, AC17, AC18 | a budget in tokens and dollars, used up for good; a missing price is unknown, never zero | `iris/harness/budget.py`, `iris/harness/loop.py`, `iris/accounts.py` | `tests/test_budget.py` |
 | 06-verification R6, R7 / AC7 | every run recorded, summary of a period, a trace turn by turn | `iris/runtime/telemetry.py` | `tests/test_telemetry.py` |
+| 06-verification-a, page | view `Esecuzioni`: the last seven days, the latest fifty runs, each turn by turn; a stop at the spending limit | `iris/web/view.py`, `iris/web/server.py`, `iris/web/static/` | `tests/test_web_runs.py` |
 | 05-memory-a, page | view `Memoria`, what was kept before the conversation | `iris/web/view.py`, `iris/web/static/` | `tests/test_web_memory.py` |
 | 05-memory R10 / AC11 | notes, reminders, contacts and messages survive the program | `iris/mock_backend/sqlite_store.py`, `iris/kept.py` | `tests/test_store.py`, `tests/test_sqlite_store.py` |
