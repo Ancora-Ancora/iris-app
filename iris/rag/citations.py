@@ -1,6 +1,7 @@
 """The Citations of an answer, checked against the Segments its Conversation found.
 
-An answer cites as «words of the document» [name.md#3]. Only the program says that a Citation holds.
+An answer cites as «words of the document» [name.md#3]; other ways to write it are read too. Only the
+program says that a Citation holds.
 """
 
 from __future__ import annotations
@@ -18,10 +19,23 @@ from iris.schemas.run import AgentRun
 
 TOOL = "search_docs"
 UNDATED = "data non indicata"
-# The words, then what may stand between them and the identifier, in brackets of either shape.
-_QUOTED = re.compile(r'(?:«((?:[^«»]|«[^«»]*»)+)»|“([^“”]+)”|"([^"\n]+)")[\s.,;:*_`]*(?=\(?\[|\([^()\n]{1,500}#\d)')
-_BRACKETS = re.compile(r"\[([^\[\]\n]{1,500}#\d[^\[\]\n]{0,500})\]|\(([^()\[\]\n]{1,500}#\d[^()\[\]\n]{0,500})\)")
-_BARE = re.compile(r"\[[^\[\]\n]{1,500}\.(?:md|txt)#\d[^\[\]\n]{0,500}\]|\([^()\[\]\n]{1,500}\.(?:md|txt)#\d[^()\[\]\n]{0,500}\)", re.I)
+# An identifier with no brackets around it; one with "://" is a web address.
+_LOOSE = r"""(?<![^\s«»“”"()\[\]【】`*—–])[^\s«»“”"()\[\]【】`*—–]{1,200}\.(?:md|txt)#\d+(?:[-–]#?\d+)?"""
+# The words, then what may stand between them and the identifier, in brackets of any shape or in none.
+_QUOTED = re.compile(
+    r'(?:«((?:[^«»]|«[^«»]*»)+)»|“([^“”]+)”|"([^"\n]+)")[\s.,;:*_`—–-]*'
+    r'(?=\(?\[|\([^()\n]{1,500}#\d|【|[^«»“”"()\[\]【】\n]{1,200}\.(?:md|txt)#\d)',
+    re.I,
+)
+_BRACKETS = re.compile(
+    r"\[([^\[\]\n]{1,500}#\d[^\[\]\n]{0,500})\]|\(([^()\[\]\n]{1,500}#\d[^()\[\]\n]{0,500})\)|【([^【】\n]{1,500}#\d[^【】\n]{0,500})】"
+)
+_BARE = re.compile(
+    r"\[[^\[\]\n]{1,500}\.(?:md|txt)#\d[^\[\]\n]{0,500}\]|\([^()\[\]\n]{1,500}\.(?:md|txt)#\d[^()\[\]\n]{0,500}\)"
+    rf"|【[^【】\n]{{1,500}}\.(?:md|txt)#\d[^【】\n]{{0,500}}】|({_LOOSE})",
+    re.I,
+)
+_ALONE = re.compile(_LOOSE, re.I)
 _NAMED = re.compile(r"(.*)#(\d+)(?:\s*[-–]\s*#?(\d+))?")
 _MARKS = str.maketrans(
     {"“": '"', "”": '"', "«": '"', "»": '"', "’": "'", "‘": "'", "`": None, "\u00ad": None, "\u2060": None, "\u2212": "-"}
@@ -91,24 +105,37 @@ def check(answer: str, found: Found) -> list[Checked]:
             name, segment = holding
             one = Checked(quoted, Citation(name, segment.source_ref, quoted), segment.date)
         checked.setdefault(one, match.start())
+    holding_names = {one.citation.chunk_id for one in checked if one.citation}
     for match in _BARE.finditer(answer):  # it names a Segment, but no words to look for
+        if match[1] and ("://" in match[1] or _told(answer, match, holding_names)):
+            continue
         if not any(start <= match.start() < end for start, end in taken):
             checked.setdefault(Checked(match[0]), match.start())
     return sorted(checked, key=checked.__getitem__)
 
 
+def _told(answer: str, match: re.Match[str], names: set[str]) -> bool:
+    """Whether the identifier that ends there is one of these; a name may hold spaces."""
+    return any(name.endswith(match[1]) and answer.endswith(name, 0, match.end()) for name in names)
+
+
 def _names(answer: str, at: int, found: Found) -> tuple[list[str], int]:
-    """The identifiers in the brackets that begin here, and where they end."""
+    """The identifiers in the brackets that begin here, or the one without, and where they end."""
     names: list[str] = []
+    if not answer.startswith(("[", "(", "【"), at):
+        if (alone := _ALONE.match(answer, at)) and "://" not in alone[0]:
+            return list(_listed(alone[0])), alone.end()
+        known = [n for n in found if answer.startswith(n, at) and not answer[at + len(n) : at + len(n) + 1].isdecimal()]
+        return known[:1], at + len(known[0]) if known else at
     if answer.startswith("([", at):
         at += 1
-    while answer.startswith(("[", "("), at):
+    while answer.startswith(("[", "(", "【"), at):
         known = next((n for n in found if answer.startswith(f"[{n}]", at)), None)  # a name may hold any character
         if known is not None:
             names.append(known)
             at += len(known) + 2
         elif match := _BRACKETS.match(answer, at):
-            names += _listed(match[1] or match[2])
+            names += _listed(match[1] or match[2] or match[3])
             at = match.end()
         else:
             break
