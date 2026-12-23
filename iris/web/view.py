@@ -12,6 +12,7 @@ from iris.exchange import Answer, Asked, Exchange, Fault, Limits
 from iris.harness.budget import is_spending_limit
 from iris.harness.tool_turn import Outcome
 from iris.live_conversation import ConversationState, Earlier, Known
+from iris.runtime.telemetry import shortened
 from iris.schemas.context import BUDGET_EXCEEDED
 from iris.schemas.llm import ToolCall
 from iris.schemas.run import AgentRun, StopReason, Turn
@@ -358,14 +359,14 @@ def _saved(state: ConversationState, known: Known | None) -> list[dict] | None:
 def _runs(known: Known | None) -> dict:
     """The latest Runs, one line each, and the last seven days."""
     if known is None or known.week is None:
-        return {"readable": known is None or known.profile is not None, "week": None, "list": []}
+        return {"readable": known is None or known.runs_readable, "week": None, "list": []}
     return {
         "readable": True,
         "week": texts.week(known.week) if known.runs else None,
         "list": [
             {
                 "id": run.run_id,
-                "title": visible_only(run.request or run.run_id),
+                "title": visible_only(shortened(run.request or run.run_id)),
                 "when": texts.date_text(run.ended_at),
                 "more": ", ".join(
                     [
@@ -387,7 +388,7 @@ def trace(run: AgentRun) -> dict:
     return {
         "turns": [
             {
-                "title": f"Turno {turn.index}, {texts.tokens(turn.usage.input_tokens + turn.usage.output_tokens)}",
+                "title": texts.turn_title(turn.index, turn.usage.input_tokens + turn.usage.output_tokens),
                 "message": _clean(turn.message),
                 "calls": [
                     {
@@ -401,7 +402,7 @@ def trace(run: AgentRun) -> dict:
             }
             for turn in run.turns
         ],
-        "stop": _clean(run.stop_detail),
+        "stop": None if run.stop_reason is StopReason.COMPLETED else texts.run_stop(run.stop_reason, _clean(run.stop_detail)),
     }
 
 

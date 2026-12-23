@@ -170,15 +170,15 @@ class AgentLoop:
         self._context.offer(tools)
         messages = [as_provider_dict(m) for m in self._context.build(run)]
         # Again: the context may have asked for a summary, on the same budget.
-        if self.budget is not None and (reason := self.budget.stop(self._model)) is not None:
-            raise BudgetExhausted(reason)
+        if self.budget is not None:
+            self.budget.require(self._model)
         response = self._provider.complete(messages, tools)
         if self.budget is not None:
             self.budget.charge(response.usage, self._model)
         return response
 
     def _spent(self) -> Stop | None:
-        reason = None if self.budget is None else self.budget.stop(self._model)
+        reason = None if self.budget is None else self.budget.refusal(self._model)
         return None if reason is None else Stop(StopReason.MAX_COST, reason)
 
     def _notify(self, turn: Turn) -> None:

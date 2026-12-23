@@ -31,6 +31,7 @@ from iris.schemas.text import visible_only, writable
 
 _COLUMNS = "run_id, ended_at, stop_reason, input_tokens, output_tokens, seconds, turns, model, cost, request"
 _LISTED = 20
+_SHOWN = 200  # characters of a request in the list
 
 
 @dataclass(frozen=True)
@@ -74,7 +75,7 @@ class Telemetry:
             run.usage.output_tokens,
             (run.ended_at - run.started_at).total_seconds(),
             len(run.turns),
-            model,
+            None if model is None else writable(model),
             None if cost is None else money(cost),
             None if request is None else writable(request),
             writable(json.dumps(run_as_dict(run), ensure_ascii=False)),
@@ -158,6 +159,15 @@ def _trace() -> TypeAdapter[AgentRun]:
     return TypeAdapter(AgentRun)
 
 
+def shortened(request: str) -> str:
+    return request if len(request) <= _SHOWN else f"{request[:_SHOWN]}…"
+
+
+def _seconds(seconds: float) -> str:
+    """The commands' clock has whole seconds: no decimals to show."""
+    return f"{seconds:.0f} s" if seconds >= 1 else "under 1 s"
+
+
 def _cost(cost: Decimal | None) -> str:
     return "cost unknown" if cost is None else f"${money(cost)}"
 
@@ -173,7 +183,7 @@ def summary_lines(summary: dict, days: int) -> list[str]:
     return [
         f"{head} ({reasons})",
         f"tokens: {summary['input_tokens']} input, {summary['output_tokens']} output; cost: {known}{more}",
-        f"duration: median {summary['duration_p50']:.1f} s, longest {summary['duration_max']:.1f} s; "
+        f"duration: median {_seconds(summary['duration_p50'])}, longest {_seconds(summary['duration_max'])}; "
         f"turns: {summary['turns_mean']:.1f} on average",
     ]
 
@@ -181,7 +191,7 @@ def summary_lines(summary: dict, days: int) -> list[str]:
 def run_line(run: RecordedRun) -> str:
     return one_line(
         f"{run.run_id[:8]} {run.ended_at.astimezone():%Y-%m-%d %H:%M} {run.stop_reason.value}, {run.turns} turns, "
-        f"{run.input_tokens}+{run.output_tokens} tokens, {run.seconds:.1f} s, {_cost(run.cost)}: {run.request or '-'}"
+        f"{run.input_tokens}+{run.output_tokens} tokens, {_seconds(run.seconds)}, {_cost(run.cost)}: {shortened(run.request or '-')}"
     )
 
 
@@ -208,6 +218,8 @@ def _days(text: str) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from iris.kept import open_kept  # here: it needs `Telemetry` from this module
+
     parser = argparse.ArgumentParser(
         prog="iris.runtime.telemetry", description="What the runs kept on this computer did and cost. No key needed."
     )
@@ -216,7 +228,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         settings = load_settings()
-        telemetry = Telemetry(Database(settings.db_path), settings.user)
+        telemetry = open_kept(settings).runs
         if args.run is not None:
             lines = trace_lines(*telemetry.trace(args.run))
         else:

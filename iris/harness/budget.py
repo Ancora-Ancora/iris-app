@@ -72,7 +72,7 @@ class RunBudget:
             elif self._max_cost is not None and self._cost is not None and self._cost >= self._max_cost:
                 self._exhaust("cost", f"{_MONEY}{self._max_cost}")
 
-    def stop(self, model: str) -> str | None:
+    def refusal(self, model: str) -> str | None:
         """Why no request to the model may be sent, or None.
 
         With a limit in money a model without a price uses the budget up.
@@ -81,6 +81,11 @@ class RunBudget:
             if self._reason is None and self._max_cost is not None and model not in self._prices:
                 self._miss(model)
             return self._reason
+
+    def require(self, model: str) -> None:
+        """`BudgetExhausted` when no request to the model may be sent."""
+        if (reason := self.refusal(model)) is not None:
+            raise BudgetExhausted(reason)
 
     def snapshot(self) -> BudgetSnapshot:
         with self._lock:
@@ -110,8 +115,7 @@ class Meter(LLMProvider):
 
     def complete(self, messages: list[dict[str, Any]], tools: list[dict] | None = None) -> LLMResponse:
         budget = self.budget
-        if (reason := budget.stop(self._model)) is not None:
-            raise BudgetExhausted(reason)
+        budget.require(self._model)
         response = self._provider.complete(messages, tools)
         budget.charge(response.usage, self._model)
         return response

@@ -91,6 +91,7 @@ class Known:
     saved: tuple[Saved, ...] = ()  # Conversations, the latest saved first
     runs: tuple[RecordedRun, ...] = ()  # of every command, the last ended first
     week: dict | None = None  # `Telemetry.summary` of the last seven days
+    runs_readable: bool = True
 
 
 @dataclass(frozen=True)
@@ -380,12 +381,16 @@ class LiveConversation:
         try:
             profile = self._memory.get_profile(self._memory.user_id)
             saved = tuple(self._kept.states.saved())
-            runs = tuple(self._kept.runs.latest(_LATEST))
-            week = self._kept.runs.summary(timedelta(days=7))
-            return Known(profile, tuple(self._memory.latest(_LATEST)), saved, runs, week)
+            known = Known(profile, tuple(self._memory.latest(_LATEST)), saved)
         except DatabaseError as error:
             _log.debug("the memory could not be read: %s", type(error).__name__)
-            return Known(None)
+            known = Known(None)
+        try:  # apart: what is wrong with a Run hides nothing else
+            runs = tuple(self._kept.runs.latest(_LATEST))
+            return replace(known, runs=runs, week=self._kept.runs.summary(timedelta(days=7)))
+        except DatabaseError as error:
+            _log.debug("the runs could not be read: %s", type(error).__name__)
+            return replace(known, runs_readable=False)
 
     def trace(self, run_id: str) -> AgentRun:
         """A recorded Run, whole; `LookupError` when there is none, or `DatabaseError`."""
@@ -534,9 +539,9 @@ class LiveConversation:
         conversation.last_measures = measures
         ended = {"turns": tuple(run.turns), "run": run, **reduced}
         with self._saving:
+            self._record(conversation, run, request)  # paid for, also when abandoned at its very end
             if conversation.provider.abandoned:
                 return
-            self._record(conversation, run, request)
             saved = self._save(conversation, replace(conversation.state.exchanges[-1], **ended))
             shown = self._update(conversation, working=False, saved=saved, **ended)
         if not shown or self._on_run is None:

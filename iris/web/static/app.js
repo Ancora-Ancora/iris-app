@@ -195,7 +195,7 @@ function drawPile(name, entries) {
   pile.hidden = entries.length === 0;
 }
 
-/** The latest Runs; one that is open keeps what it shows, since a Run that ended never changes. */
+/** The latest Runs, and those open though older; one that is open keeps what it shows, since a Run that ended never changes. */
 function drawRuns({ readable, week, list }) {
   byId("runs-unreadable").hidden = readable;
   if (!readable) return; // those shown before are still true
@@ -204,7 +204,7 @@ function drawRuns({ readable, week, list }) {
   const shownRuns = byId("runs").querySelector("ul");
   const there = new Map([...shownRuns.children].map((item) => [item.dataset.run, item]));
   const wantedRuns = new Set(list.map(({ id }) => id));
-  for (const [id, item] of there) if (!wantedRuns.has(id)) item.remove();
+  for (const [id, item] of there) if (!wantedRuns.has(id) && !item.querySelector("details").open) item.remove();
   list.forEach(({ id, title, when, more }, i) => {
     if (shownRuns.children[i]?.dataset.run === id) return;
     const item = there.get(id) ?? copy("run");
@@ -222,8 +222,8 @@ function drawRuns({ readable, week, list }) {
 async function openRun(item, id) {
   const turns = item.querySelector(".turns");
   const failed = item.querySelector(".alert");
-  if (!item.querySelector("details").open || turns.children.length > 0 || things.has(item)) return;
-  things.set(item, "reading");
+  if (!item.querySelector("details").open || turns.children.length > 0 || item.dataset.reading) return;
+  item.dataset.reading = "yes";
   failed.hidden = true;
   try {
     const answer = await fetch(`/api/runs/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(PATIENCE) });
@@ -234,7 +234,7 @@ async function openRun(item, id) {
   } catch {
     failed.hidden = false;
   } finally {
-    things.delete(item);
+    delete item.dataset.reading;
   }
 }
 

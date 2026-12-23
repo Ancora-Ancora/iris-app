@@ -184,12 +184,7 @@ def _open(args: argparse.Namespace) -> tuple[Settings, Kept, ContextManager, _Pu
     )
 
     def pursue(request: str) -> AgentRun:
-        loop.budget = meter.budget = budget = accounts.budget()
-        run = loop.run(request)
-        warning = accounts.record(run, request, budget)
-        if warning:
-            print(warning, file=sys.stderr)
-        return run
+        return accounts.pursue(loop, meter, request)
 
     return settings, kept, context, pursue, conversation
 

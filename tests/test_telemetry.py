@@ -16,7 +16,7 @@ from iris.harness.scripted import ScriptedProvider, answer, calls
 from iris.kept import open_kept
 from iris.runtime import telemetry
 from iris.runtime.telemetry import Telemetry, money
-from iris.schemas.llm import ToolCall, Usage
+from iris.schemas.llm import LLMResponse, ToolCall, Usage
 from iris.schemas.run import AgentRun, StopReason, Turn
 from iris.schemas.tools import ToolResult
 
@@ -195,3 +195,54 @@ def test_budget_demo(capsys):
                  "with the limit: 0 requests sent"):  # fmt: skip
         assert text in out
     assert out.count("stop: max_cost") == 2
+
+
+def test_two_runs_in_the_command(model, capsys):
+    model(answer("Ciao."))
+    agent_hello.main(["Prima"]), agent_hello.main(["Seconda"])
+    capsys.readouterr()
+    telemetry.main([])
+    out = capsys.readouterr().out
+    assert out.index(": Seconda") < out.index(": Prima") and "0.0 s" not in out and "2 runs" in out
+
+
+def test_identifier_of_two_runs(capsys):
+    runs = open_kept(load_settings()).runs
+    runs.record(run("a1")), runs.record(run("a2"))
+    assert telemetry.main(["a"]) == 1
+    assert "more than one run begins with a" in capsys.readouterr().err
+
+
+def test_tokens_of_each_turn_are_printed(capsys):
+    open_kept(load_settings()).runs.record(run("a1"))
+    assert telemetry.main(["a1"]) == 0
+    assert capsys.readouterr().out.count(": 5+1 tokens") == 2
+
+
+def test_a_long_request_is_shortened(capsys):
+    open_kept(load_settings()).runs.record(run("a1"), request="a" * 5000)
+    telemetry.main([])
+    assert "a" * 201 not in capsys.readouterr().out
+
+
+def test_an_unforeseen_failure_to_record_keeps_the_answer(model, capsys):
+    model(LLMResponse("Ciao.", [], Usage(2**63, 1), "stop"))
+    assert agent_hello.main(["Uno"]) == 0
+    seen = capsys.readouterr()
+    assert seen.out == "Ciao.\n" and "this run is not recorded" in seen.err
+
+
+@pytest.mark.parametrize("command", ["agent_hello", "chat"])
+def test_summaries_are_charged_in_the_commands(model, monkeypatch, capsys, command):
+    """Ten tokens for each request: the answer, the summary and, in one Run, the call."""
+    monkeypatch.setenv("IRIS_PRICES", "m=1/1")
+    monkeypatch.setenv("IRIS_COMPACT_THRESHOLD", "0")
+    monkeypatch.setenv("IRIS_KEEP_RECENT", "0")
+    long = LLMResponse("bla " * 400, [], Usage(10, 0), "stop")
+    note = calls(NOTE)
+    steps = [LLMResponse("", note.tool_calls, Usage(10, 0), "tool_calls")] if command == "agent_hello" else [long]
+    model(*steps, LLMResponse("Breve.", [], Usage(10, 0), "stop"), LLMResponse("Fine.", [], Usage(10, 0), "stop"))
+    monkeypatch.setattr("sys.stdin", io.StringIO("Uno\nDue\n"))
+    agent_hello.main(["Uno"]) if command == "agent_hello" else chat.main([])
+    costs = [r.cost for r in open_kept(load_settings()).runs.latest()]
+    assert costs[0] == Decimal("0.00002" if command == "chat" else "0.00003")

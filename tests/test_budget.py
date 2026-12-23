@@ -38,7 +38,7 @@ def loop(provider, budget, model="m", policy=ContextPolicy(), meter=None):
 def test_exact_sum():
     budget = RunBudget(prices=PRICES)
     budget.charge(SPENT, "m"), budget.charge(SPENT, "m")
-    assert budget.snapshot() == BudgetSnapshot(2200, Decimal("0.00028"), None) and budget.stop("m") is None
+    assert budget.snapshot() == BudgetSnapshot(2200, Decimal("0.00028"), None) and budget.refusal("m") is None
 
 
 def test_nothing_spent():
@@ -53,7 +53,7 @@ def test_used_up_for_good(limits, which):
     budget = RunBudget(prices=PRICES, **limits)
     budget.charge(SPENT, "m")
     before = budget.snapshot()
-    assert before.exhausted == which and budget.stop("m")
+    assert before.exhausted == which and budget.refusal("m")
     for usage in (SPENT, Usage(0, 0)):
         with pytest.raises(BudgetExhausted):
             budget.charge(usage, "m")
@@ -63,7 +63,7 @@ def test_used_up_for_good(limits, which):
 def test_one_token_below_the_limit_goes_on():
     budget = RunBudget(max_tokens=1101)
     budget.charge(SPENT, "m")
-    assert budget.stop("m") is None and budget.snapshot().exhausted is None
+    assert budget.refusal("m") is None and budget.snapshot().exhausted is None
 
 
 def test_cost_unknown_without_a_price():

@@ -25,20 +25,20 @@ BAD = ("set_reminder", {"text": "x", "due_at": "domani"})
 MESSAGE = ("send_message", {"to": "Marta Rossi", "text": "Arrivo"})
 
 
-def used(response):
-    return LLMResponse(response.content, response.tool_calls, Usage(1000, 100), response.finish_reason)
+def used(response, usage=Usage(1000, 100)):
+    return LLMResponse(response.content, response.tool_calls, usage, response.finish_reason)
 
 
-def opened(*steps, approve=True, db=None, **limits):
+def opened(*steps, approve=True, db=None, usage=Usage(1000, 100), model="m", policy=ContextPolicy(), **limits):
     kept = kept_in(db or Database())
     spawn = Answering(approve=approve, timeout=10)
     spawn.live = LiveConversation(
-        ScriptedProvider([used(s) for s in steps] or [used(answer("Ciao."))]),
+        ScriptedProvider([used(s, usage) for s in steps or [answer("Ciao.")]]),
         "You are IRIS.",
-        policy=ContextPolicy(),
+        policy=policy,
         controller=TurnController(),
         kept=kept,
-        accounts=Accounts(kept.runs, "m", **{"prices": PRICES, **limits}),
+        accounts=Accounts(kept.runs, model, **{"prices": PRICES, **limits}),
         spawn=spawn,
     )
     return spawn.live
@@ -168,3 +168,38 @@ def test_cost_text(value, text):
 @pytest.mark.parametrize("seconds,text", [(0.2, "meno di 1 s"), (59, "59 s"), (72, "1 min 12 s"), (3700, "1 h 1 min")])
 def test_duration_text(seconds, text):
     assert texts.duration(seconds) == text
+
+
+@pytest.mark.parametrize("usage,model", [(Usage(2**63, 1), "m"), (Usage(1, 1), "m\ud800")])
+def test_an_unforeseen_failure_to_record_keeps_the_answer(usage, model):
+    live = opened(usage=usage, model=model)
+    view = ask(live)
+    assert view["exchanges"][0]["answer"] == "Ciao." and not live.state().working
+
+
+def test_an_unreadable_run_hides_nothing_else():
+    live = opened()
+    ask(live)
+    live.restart(live.state().id)
+    with live._kept.runs._db.transaction() as run:
+        run.execute("UPDATE runs SET stop_reason = 'unknown'")
+    view = seen(live)
+    assert view["memory"]["readable"] and view["saved"] and not view["runs"]["readable"]
+
+
+def test_a_long_request_is_shortened_in_the_list():
+    live = opened()
+    [line] = ask(live, "a" * 5000)["runs"]["list"]
+    assert len(line["title"]) <= 201 and line["title"].endswith("…")
+
+
+def test_the_stop_is_told_in_italian():
+    live = opened(calls(NOTE), max_tokens=500)
+    [line] = ask(live)["runs"]["list"]
+    assert trace(live.trace(line["id"]))["stop"] == "Fermata al limite di spesa. Dettagli: spending limit of 500 tokens"
+
+
+def test_summaries_are_charged_in_the_page():
+    live = opened(answer("bla " * 90), answer("Breve."), answer("Fine."), policy=ContextPolicy(compact_threshold=0, keep_recent=0))
+    ask(live, "Uno " * 40), ask(live, "Due")
+    assert live._kept.runs.latest()[0].cost == Decimal("0.0028")  # the summary and the answer

@@ -89,6 +89,9 @@ cp .env.example .env     # then edit .env; it is git-ignored, never commit it
 | `IRIS_MAX_TOOL_RESULT_TOKENS` | `2000` | estimated size above which a Tool result is archived and replaced by an excerpt; a whole number, at least 500 |
 | `IRIS_COMPACT_THRESHOLD` | `0.8` | share of the context budget above which the older part of the conversation is to be summarised; a number from 0 to 1, where 1 means no compaction (a restart stays possible) |
 | `IRIS_KEEP_RECENT` | `6` | how many of the latest messages compaction keeps as they are; a whole number, 0 or more |
+| `IRIS_BUDGET_MAX_TOKENS` | none | token limit of one agent run, summaries of the context included; a whole number above 0 |
+| `IRIS_BUDGET_MAX_COST` | none | spending limit of one agent run, in dollars; a number above 0 |
+| `IRIS_PRICES` | none | price of the models, `model=input/output` separated by commas, in dollars per million tokens |
 | `IRIS_DB` | `data/iris.sqlite3` in the project, whatever the current directory | the file of the memory, the notes and the reminders; made when missing, readable by you only, git-ignored; an explicit relative path is resolved against the current directory |
 | `IRIS_USER` | `local` | whose memory it is: each Owner sees only their own |
 
@@ -300,6 +303,8 @@ duration and cost.
 - `IRIS_BUDGET_MAX_TOKENS` and `IRIS_BUDGET_MAX_COST` limit each request of the person, off by default.
   The budget is checked before each request to the model, so it can be passed by one request at most. Unlike
   `IRIS_MAX_TOKENS` it counts also the summaries of the context.
+- A run cut short, by Ctrl-C, by a fault of the program or by `Nuova conversazione` in the page, is not
+  finished and is not recorded: what it spent is not in the summary.
 - The tokens of a recorded run leave out those summaries, its cost does not.
 - The traces hold what was written, also in conversations never saved, on this computer only.
 - In the page `Esecuzioni` shows the last seven days and the latest fifty runs; one that is opened shows its turns.
@@ -337,7 +342,7 @@ provider and its key, as the chat does.
   attesa` holds the message waiting for your answer, `Archivio` the reminders and notes of the
   conversation, `Posta in uscita` its messages, sent and not sent; both list also
   what was kept before this conversation. `Memoria` shows the Profile and the latest fifty Memories,
-  read only. Each has its own address (`#attesa`, `#archivio`, `#posta`, `#memoria`), so Back works. On a phone the menu opens from the button at
+  read only. Each has its own address (`#attesa`, `#archivio`, `#posta`, `#memoria`, `#esecuzioni`), so Back works. On a phone the menu opens from the button at
   the top.
 - `Tema` goes from the system's theme to the light one and to the dark one. The theme and the closed
   menu are the only things the browser keeps.

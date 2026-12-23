@@ -116,6 +116,14 @@ def turns(value: int) -> str:
     return "1 turno" if value == 1 else f"{value} turni"
 
 
+def turn_title(index: int, used: int) -> str:
+    return f"Turno {index}, {tokens(used)}"
+
+
+def run_stop(reason: str, detail: str | None) -> str:
+    return f"{RUN_ENDS[reason]}. Dettagli: {detail}" if detail else f"{RUN_ENDS[reason]}."
+
+
 def week(summary: dict) -> str:
     """The numbers of the last seven days, one a line."""
     runs, unknown = summary["runs"], summary["runs_without_cost"]

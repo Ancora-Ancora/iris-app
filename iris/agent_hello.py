@@ -72,7 +72,6 @@ def main(argv: list[str] | None = None) -> int:
         before = kept.snapshot()
         accounts = open_accounts(settings, kept)
         meter = Meter(provider, settings.model)
-        meter.budget = budget = accounts.budget()
         archive = ContextArchive(settings.max_tool_result_tokens)
         registry = build_registry(kept.store, archive, kept.memory)
         gate = ApprovalGate(registry, deny_all if args.nega else ask_on_terminal)
@@ -95,7 +94,6 @@ def main(argv: list[str] | None = None) -> int:
         context,
         controller=controller,
         on_turn=print_turn,
-        budget=budget,
         model=settings.model,
     )
     if args.verbose:
@@ -110,13 +108,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         try:
             with context_log(args.verbose):
-                run = loop.run(request)
+                run = accounts.pursue(loop, meter, request)
         except ConfigError as error:  # e.g. no sign-in, known only at the first request
             print(f"iris: {one_line(str(error))}", file=sys.stderr)
             return 1
-        warning = accounts.record(run, request, budget)
-        if warning:
-            print(warning, file=sys.stderr)
         print(stop_line(run), file=sys.stderr)
         if args.verbose:
             print(measures_line(context.measures), file=sys.stderr)
