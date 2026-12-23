@@ -21,11 +21,16 @@ API_KEY_VARIABLES: dict[str, str] = {"openai": "OPENAI_API_KEY", "anthropic": "A
 DEFAULT_IDENTITY = "SOUL.md"
 DEFAULT_PROVIDER = "openai"
 DEFAULT_DB = Path("data") / "iris.sqlite3"  # in the project; git-ignored
+DEFAULT_DOCS = Path("documenti")  # in the project; git-ignored
+DEFAULT_INDEX = Path("data") / "knowledge"
+DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small"
+DEFAULT_MIN_SCORE = 0.3  # right for the default model; to be tuned again for another
 DEFAULT_OWNER = "local"
 DEFAULT_MAX_TURNS = 8
 _CONTEXT_DEFAULTS = ContextPolicy()
 _DIGITS = re.compile(r"[0-9]+")
 _AMOUNT = re.compile(r"[0-9]{1,9}(\.[0-9]{1,12})?")  # dollars
+_SCORE = re.compile(r"-?[0-9]+(\.[0-9]+)?")
 _SHARE = re.compile(r"[0-9]+(\.[0-9]+)?")
 
 
@@ -52,6 +57,11 @@ class Settings:
     budget_max_tokens: int | None = None
     budget_max_cost: Decimal | None = None
     prices: Mapping[str, Price] = field(default_factory=dict)
+    embedding_key: str | None = None
+    embedding_model: str = DEFAULT_EMBEDDING_MODEL
+    retrieval_min_score: float = DEFAULT_MIN_SCORE
+    docs_path: Path = PROJECT_ROOT / DEFAULT_DOCS
+    index_path: Path = PROJECT_ROOT / DEFAULT_INDEX
 
 
 def parse_env_file(path: Path) -> dict[str, str]:
@@ -153,6 +163,17 @@ def load_settings(
     if cost_raw is not None and not (_AMOUNT.fullmatch(cost_raw) and Decimal(cost_raw) > 0):
         raise ConfigError("IRIS_BUDGET_MAX_COST must be a number of dollars above 0, like 0.05")
 
+    score_raw = pick("IRIS_RETRIEVAL_MIN_SCORE")
+    if score_raw is not None and not (_SCORE.fullmatch(score_raw) and -1 <= float(score_raw) <= 1):
+        raise ConfigError("IRIS_RETRIEVAL_MIN_SCORE must be a number from -1 to 1")
+
+    def folder(name: str, default: Path) -> Path:
+        raw = pick(name)
+        try:
+            return PROJECT_ROOT / default if raw is None else Path(raw).expanduser()
+        except RuntimeError:
+            raise ConfigError(f"{name} names the home of a user that does not exist") from None
+
     db = pick("IRIS_DB")
     try:
         db_path = PROJECT_ROOT / DEFAULT_DB if db is None else Path(db).expanduser()
@@ -181,6 +202,11 @@ def load_settings(
         budget_max_tokens=limit("IRIS_BUDGET_MAX_TOKENS"),
         budget_max_cost=None if cost_raw is None else Decimal(cost_raw),
         prices=_read_prices(raw) if (raw := pick("IRIS_PRICES")) else {},
+        embedding_key=pick("OPENAI_API_KEY"),
+        embedding_model=pick("IRIS_EMBEDDING_MODEL") or DEFAULT_EMBEDDING_MODEL,
+        retrieval_min_score=DEFAULT_MIN_SCORE if score_raw is None else float(score_raw),
+        docs_path=folder("IRIS_DOCS", DEFAULT_DOCS),
+        index_path=folder("IRIS_INDEX", DEFAULT_INDEX),
     )
 
 
