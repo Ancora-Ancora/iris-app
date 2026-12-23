@@ -157,8 +157,8 @@ class SampleResult:
 
 SAMPLE_POLICIES: tuple[tuple[str, ContextPolicy], ...] = (
     ("off", ContextPolicy(compact_threshold=1)),
-    ("on", ContextPolicy(max_tokens=2400, compact_threshold=0.8, keep_recent=6)),
-    ("on, aggressive", ContextPolicy(max_tokens=2400, compact_threshold=0.7, keep_recent=2)),
+    ("on", ContextPolicy(max_tokens=2500, compact_threshold=0.8, keep_recent=6)),
+    ("on, aggressive", ContextPolicy(max_tokens=2500, compact_threshold=0.7, keep_recent=2)),
 )
 
 

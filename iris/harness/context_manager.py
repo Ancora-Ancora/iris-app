@@ -106,6 +106,7 @@ class ContextManager:
         *,
         complete: Callable[[list[dict]], LLMResponse] | None = None,
         risk: Callable[[str], RiskLevel | None] | None = None,
+        profile: Callable[[], str | None] | None = None,
     ) -> None:
         if archive is not None and archive.max_read_tokens > policy.max_tool_result_tokens:
             raise ValueError(
@@ -117,6 +118,8 @@ class ContextManager:
         self._archive = archive if archive is not None else ContextArchive(policy.max_tool_result_tokens)
         self._complete = complete
         self._risk = risk
+        self._read_profile = profile
+        self._profile: str | None = None  # as last read, for the request being built
         self._kept: list[_KeptRun] = []
         self._goal: str | None = None  # the open request as the person wrote it
         self._request: str | None = None  # the same, dated
@@ -173,6 +176,7 @@ class ContextManager:
         if any(item.role != "user" for item in items):
             raise ValueError("extra items must have the role user")
         items = items[:MAX_EXTRA]
+        self._refresh_profile()
 
         head = self._head()
         transcript, opening = self._transcript(self._request, run)
@@ -227,6 +231,7 @@ class ContextManager:
             raise ValueError("a call of the run still waits for its outcome")
         if self._request is None:
             self.start(goal, at=run.started_at)
+        self._refresh_profile()
         return self._restarted(goal, run, *self._transcript(self._request, run))
 
     def _restarted(
@@ -380,7 +385,18 @@ class ContextManager:
 
     def _head(self) -> list[Message]:
         texts = (self._system, *self._policy.always_include)
-        return [Message("system", text, pinned=True) for text in texts]
+        head = [Message("system", text, pinned=True) for text in texts]
+        # Not a system message: the model wrote it, from what the person said.
+        return head if self._profile is None else [*head, Message("user", self._profile, pinned=True)]
+
+    def _refresh_profile(self) -> None:
+        """Read the Profile again: a Tool, or another program, may have changed it."""
+        if self._read_profile is None:
+            return
+        try:
+            self._profile = self._read_profile()
+        except Exception as error:  # the request goes on with the Profile last read
+            _log.warning("the profile could not be read: %s", type(error).__name__)
 
     def _size(self, messages: list[Message]) -> int:
         """Tokens of a request with these messages and the Tools offered."""

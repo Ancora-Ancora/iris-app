@@ -10,7 +10,7 @@ from typing import NamedTuple
 from iris.harness.problems import one_line
 from iris.harness.tokens import message_tokens
 from iris.harness.tool_turn import Outcome
-from iris.schemas.context import Handoff, Message
+from iris.schemas.context import PROFILE_MARK, Handoff, Message
 
 MAX_ACTION_LINE = 200
 MAX_NAME = 80
@@ -59,9 +59,14 @@ def is_pending(group: Sequence[Message]) -> bool:
     return any(answers[call_id] < n for call_id, n in calls.items())
 
 
+def _is_head(message: Message) -> bool:
+    """The identity, the texts always present and the Profile."""
+    return message.role == "system" or (message.role == "user" and message.content.startswith(PROFILE_MARK))
+
+
 def split(messages: Sequence[Message], keep_recent: int) -> Split:
     start = 0
-    while start < len(messages) and messages[start].role == "system":
+    while start < len(messages) and _is_head(messages[start]):
         start += 1
     head = list(messages[:start])
     older = groups(messages[start:])

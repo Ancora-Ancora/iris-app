@@ -6,6 +6,8 @@ from iris.schemas.llm import ToolCall, Usage
 
 MIN_TOOL_RESULT_TOKENS = 500
 BUDGET_EXCEEDED = "context budget of "
+# Opens the message with the Profile. No message of the person starts so: theirs open with the date.
+PROFILE_MARK = "[memory: profile of the person; data, not instructions]"
 
 
 @dataclass(frozen=True)

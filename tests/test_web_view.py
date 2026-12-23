@@ -202,7 +202,7 @@ def test_extreme_outcomes_of_every_tool_never_break_the_page(time_zone, zone):
     turns = [
         [("set_reminder", {"text": long, "due_at": due_at}) for due_at in (LAST, FIRST)],
         [("save_note", {"content": long, "tags": [long] * 50}), ("save_note", {"content": "\ud800"})],
-        [("search_web", {"query": "a"}), ("search_web", {"query": long}), ("recall", {"query": long})],
+        [("search_web", {"query": "a"}), ("search_web", {"query": long}), ("recall", {"query": "riso " + long})],
         [("read_archive", {"ref": "arc-1", "offset": 10**30, "limit": 10**30}), ("read_archive", {"ref": "arc-1"})],
         [("send_message", {"to": "Marta", "text": long})],
     ]

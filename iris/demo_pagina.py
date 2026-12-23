@@ -46,7 +46,7 @@ _MAX_TURNS = 4
 _DATE_LINE = re.compile(r"\ACurrent date and time: [^\n]*\n\n")  # what the Context puts before the request
 # Tokens of one request. Measured with the seven requests: in all 5040 orders, and in twenty requests
 # in a row, 3100 restarts, 3200-3500 are safe, 3600 misses the summary in 720 orders. In the middle: 3350.
-_BUDGET = 3350
+_BUDGET = 3690
 _SUMMARY = "Riassunto simulato: la persona ha chiesto ricette, promemoria, messaggi e storie."
 _STORY_TEXT = "\n\n".join(
     f"Capitolo {number}. C'era una volta un assistente che teneva un taccuino sulla scrivania "
