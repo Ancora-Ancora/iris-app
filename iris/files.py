@@ -160,7 +160,10 @@ class Files:
         return _inside(self._folder / name, self._folder)
 
     def _document(self, path: Path) -> Path | None:
-        return None if self._docs is None else _inside(self._docs / path, self._docs)
+        """Judged with every link followed, but under the name given, as the index does."""
+        if self._docs is None or _inside(self._docs / path, self._docs) is None:
+            return None
+        return self._docs.resolve() / path
 
 
 def open_files(settings: Settings) -> Files:

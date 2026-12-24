@@ -235,3 +235,11 @@ def test_the_origin_has_the_date_of_the_document(desk, name, data, day):
     run = AgentRun("r", [Turn(1, [call], [result], None)], "x", StopReason.COMPLETED, Usage(0, 0), NOW, NOW)
     (line,) = source_lines(f"«La sede di Torino» [{name}#p1]", [run])
     assert f", {day or 'no date'}: «" in line
+
+
+def test_a_link_has_the_name_and_the_date_of_the_link(desk):
+    (desk.docs / "a.pdf").write_bytes((MEDIA / "lineare.pdf").read_bytes())
+    (desk.docs / "verbale-2023-11-28.pdf").symlink_to(desk.docs / "a.pdf")
+    given = json.loads(desk.read("verbale-2023-11-28.pdf").content)
+    assert (given["source"], given["date"]) == ("verbale-2023-11-28.pdf", "2023-11-28")
+    assert given["pages"][0]["id"] == "verbale-2023-11-28.pdf#p1"
