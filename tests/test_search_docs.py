@@ -302,6 +302,16 @@ def test_two_citations_one_inside_the_other_are_both_shown(versions, where, oute
     assert whole.citation is None and (inner.quoted, inner.citation.chunk_id) == ("tre giorni", "a2025.md#0")
 
 
+@pytest.mark.parametrize("inner", ['"Orari" (orari.md)', "«Turni» [turni.md#2]"])
+@pytest.mark.parametrize("where", ["[a.md#0]", "[a.md]"])
+def test_a_citation_that_is_text_of_the_document_is_not_of_the_answer(inner, where):
+    found = given("a.md", _0=f"Per i turni vedi {inner} e chiedi.")
+    [one] = check(f"«vedi {inner} e» {where}", found)
+    assert one.citation.chunk_id == "a.md#0"
+    _, after = check(f"«vedi {inner} e» {where}. {inner}", found)
+    assert after.citation is None
+
+
 @pytest.mark.parametrize("name", ["a [b], c.md", "orari e turni.md", "note (di casa).txt", "C#7.md", "vedi.md", "cfr.md", "vedi orari.md"])
 def test_the_first_segment_that_holds_the_words_is_the_one_cited(name):
     found = given(name, _10="sono tre giorni", _2="ora tre giorni", _1="due giorni")

@@ -111,10 +111,11 @@ def check(answer: str, found: Found) -> list[Checked]:
         names, end = _names(answer, match.end(), found, documents)
         if not names:
             continue
-        if not _QUOTED.search(answer, at, match.end(match.lastindex)):
-            at = match.end()
+        one = _checked(match, names, found)
+        if one.citation or not _QUOTED.search(answer, at, match.end(match.lastindex)):
+            at = match.end()  # inside words that hold, a citation is text of the document
         taken.append((match.start(), end))
-        checked.setdefault(_checked(match, names, found), match.start())
+        checked.setdefault(one, match.start())
     words = {m.end(): m for m in _WORDS.finditer(answer) if not any(start <= m.start() < end for start, end in taken)}
     for match in _BARE.finditer(answer):
         if any(start <= match.start() < end for start, end in taken) or (match[1] and "://" in match[1]):
