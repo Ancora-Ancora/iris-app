@@ -8,7 +8,7 @@ import sys
 
 from iris.accounts import open_accounts
 from iris.config import ConfigError, context_policy, load_settings
-from iris.files import open_files
+from iris.files import NotAttachable, check_count, open_files
 from iris.gates.approval import ApprovalGate, ask_on_terminal, deny_all
 from iris.harness.budget import Meter
 from iris.harness.database import DatabaseError
@@ -58,6 +58,10 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--trace", action="store_true", help="print the whole Run as JSON to stderr"
     )
+    parser.add_argument(
+        "--allegato", action="append", default=[], metavar="FILE",
+        help="attach an image or a PDF to the request; once for each file",
+    )  # fmt: skip
     parser.add_argument("request", nargs="+", help="the request")
     return parser.parse_args(argv)
 
@@ -99,7 +103,10 @@ def main(argv: list[str] | None = None) -> int:
             profile=kept.memory.profile_text,
         )
         controller = TurnController(settings.max_turns, settings.max_seconds, settings.max_tokens)
-    except (ConfigError, FileNotFoundError, ValueError, ProviderError, DatabaseError) as error:
+        check_count(len(args.allegato))
+        attached = [files.attach_file(path) for path in args.allegato]
+        content = files.content(request, attached)
+    except (ConfigError, FileNotFoundError, ValueError, ProviderError, DatabaseError, NotAttachable) as error:
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
         return 1
     loop = AgentLoop(
@@ -110,6 +117,7 @@ def main(argv: list[str] | None = None) -> int:
         controller=controller,
         on_turn=print_turn,
         model=settings.model,
+        images=files.image,
     )
     if args.verbose:
         print(
@@ -120,10 +128,12 @@ def main(argv: list[str] | None = None) -> int:
     for warning in (limits_warning(settings), documents_warning(indexed)):
         if warning:
             print(warning, file=sys.stderr)
+    for name in attached:
+        print(one_line(f"[attached: {name}]"), file=sys.stderr)
     try:
         try:
             with context_log(args.verbose):
-                run = accounts.pursue(loop, meter, request)
+                run = accounts.pursue(loop, meter, content)
         except ConfigError as error:  # e.g. no sign-in, known only at the first request
             print(f"iris: {one_line(str(error))}", file=sys.stderr)
             return 1

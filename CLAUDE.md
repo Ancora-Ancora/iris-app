@@ -16,8 +16,8 @@ python3 -m venv .venv                  # where ensurepip is missing or python3 i
 .venv/bin/python -m iris.llm_hello "Chi sei?"    # run (needs OPENAI_API_KEY, or for IRIS_PROVIDER=anthropic ANTHROPIC_API_KEY / an `ant auth login` sign-in); --verbose, --model, --identity
 .venv/bin/python -m iris.structured_hello "Ricordami di chiamare Marta"   # validated JSON answer (same credentials); --verbose, --model, --identity, --max-attempts
 .venv/bin/python -m iris.tools_hello "Scrivi a Marta che arrivo alle 8"   # one Turn with tools and approval (same credentials); --verbose, --model, --identity, --nega; asks on the terminal before a critical call
-.venv/bin/python -m iris.agent_hello "Cerca notizie su Python e salvale in una nota"   # one Run of the agent loop (same credentials); progress, stop reason and effects on stderr; --verbose, --model, --identity, --nega, --max-turns, --max-seconds, --max-tokens, --trace; exit 1 only when the Run stops as error
-.venv/bin/python -m iris.chat            # a Conversation at the terminal, one Run per line (same credentials); answers on stdout, the rest on stderr; !text protects a message, /context, /memory, /save name, /saved, /exit; --resume NAME, --verbose, --model, --identity, --nega, --max-turns, --max-seconds, --max-tokens, --budget; Ctrl-C ends it with exit 0, but only denies at the approval question
+.venv/bin/python -m iris.agent_hello "Cerca notizie su Python e salvale in una nota"   # one Run of the agent loop (same credentials); progress, stop reason and effects on stderr; --verbose, --model, --identity, --nega, --max-turns, --max-seconds, --max-tokens, --trace, --allegato FILE; exit 1 only when the Run stops as error
+.venv/bin/python -m iris.chat            # a Conversation at the terminal, one Run per line (same credentials); answers on stdout, the rest on stderr; !text protects a message, /attach file, /context, /memory, /save name, /saved, /exit; --resume NAME, --verbose, --model, --identity, --nega, --max-turns, --max-seconds, --max-tokens, --budget; Ctrl-C ends it with exit 0, but only denies at the approval question
 .venv/bin/python -m iris.web             # the same Conversation in a local page, http://localhost:8700 (same credentials); only the address on stdout; critical calls asked in the page; --port, --verbose, --model, --identity, --max-turns, --max-seconds, --max-tokens, --budget; Ctrl-C ends it with the effects and exit 0
 .venv/bin/python -m iris.demo_pagina    # the page with a simulated model, no key, no network, http://localhost:8700; --port; Ctrl-C ends it with exit 0
 .venv/bin/python -m iris.demo_recupero  # correction loop demo, no key, no network; also: esempi, esaurito
@@ -25,8 +25,9 @@ python3 -m venv .venv                  # where ensurepip is missing or python3 i
 .venv/bin/python -m iris.demo_ciclo  # agent loop demo, no key, no network; also: limite, diniego, errore, tempo, costo, chiedi
 .venv/bin/python -m iris.demo_contesto  # context demo, no key, no network: compaction off and on, one table (also written in docs/context.md); also: archivio, ripartenza, budget
 .venv/bin/python -m iris.demo_memoria  # memory demo, no key, no network, on a new temporary file; also: selettiva, utenti, ripresa
-.venv/bin/python -m iris.rag.ingest     # index the documents of documenti/ (needs OPENAI_API_KEY, sends the texts to OpenAI: only on request); FILE ... for these only, --anew for everything again
+.venv/bin/python -m iris.rag.ingest     # index the documents of documenti/ (needs OPENAI_API_KEY, sends the texts to OpenAI: only on request); FILE ... for these only, --anew for everything again; pages of PDFs and images go to the model, at most --max-pages (50)
 .venv/bin/python -m iris.demo_conoscenza  # documents demo, no key, no network; also: citazione, assente, versioni
+.venv/bin/python -m iris.demo_multimodale  # the two Readings of a document, no key, no network
 .venv/bin/python -m iris.runtime.telemetry  # what the recorded runs did and cost, no key; --days N, or the start of a run id for its trace
 .venv/bin/python -m iris.demo_verifica budget  # run budget demo, no key, no network; also: percorso, completamento
 .venv/bin/python -m iris.runtime.verification  # the evaluation suite, simulated model, no key; --dir, --trace RUN; --live asks the real model: only on request
@@ -40,7 +41,7 @@ Configuration: `OPENAI_API_KEY` (or `ANTHROPIC_API_KEY`, or an `ant auth login` 
 limits of an agent run (whole numbers above 0, else `ConfigError`); `IRIS_CONTEXT_MAX_TOKENS` (default 100000, the budget of one request) and
 `IRIS_MAX_TOOL_RESULT_TOKENS` (default 2000, at least 500, the size above which a Tool result is archived); `IRIS_COMPACT_THRESHOLD` (default 0.8, a number from 0 to 1: the share of the budget above which the older conversation is to be summarised; 1 = off) and
 `IRIS_KEEP_RECENT` (default 6, a whole number 0 or more: the latest messages kept as they are); `load_settings` takes the override key `context_max_tokens`, and
-`context_policy(settings)` builds the `ContextPolicy`; `IRIS_DB` (default `data/iris.sqlite3` in the project) and `IRIS_USER` (default `local`): the file and the Owner of what is kept; `IRIS_BUDGET_MAX_TOKENS`, `IRIS_BUDGET_MAX_COST` (dollars) and `IRIS_PRICES` (`model=input/output,...`, dollars per million tokens), all unset by default: the budget of each run; `IRIS_DOCS` (default `documenti/`), `IRIS_INDEX` (default `data/knowledge/`), `IRIS_EMBEDDING_MODEL` (default `text-embedding-3-small`) and `IRIS_RETRIEVAL_MIN_SCORE` (default 0.3, from -1 to 1): the documents; `IRIS_WEB_SEARCH` (`simulated` by default, or `openai`): the search of `search_web`; precedence CLI > environment > `.env` > default;
+`context_policy(settings)` builds the `ContextPolicy`; `IRIS_DB` (default `data/iris.sqlite3` in the project) and `IRIS_USER` (default `local`): the file and the Owner of what is kept; `IRIS_BUDGET_MAX_TOKENS`, `IRIS_BUDGET_MAX_COST` (dollars) and `IRIS_PRICES` (`model=input/output,...`, dollars per million tokens), all unset by default: the budget of each run; `IRIS_DOCS` (default `documenti/`), `IRIS_INDEX` (default `data/knowledge/`), `IRIS_EMBEDDING_MODEL` (default `text-embedding-3-small`) and `IRIS_RETRIEVAL_MIN_SCORE` (default 0.3, from -1 to 1): the documents; `IRIS_FILES` (default `data/files/`) and `IRIS_READINGS` (default `data/readings/`): the Attachments and the pages transcribed; `IRIS_WEB_SEARCH` (`simulated` by default, or `openai`): the search of `search_web`; precedence CLI > environment > `.env` > default;
 an empty value counts as unset. See `README.md`.
 
 ## Rules
@@ -57,7 +58,7 @@ an empty value counts as unset. See `README.md`.
 - Runtime dependencies are limited to `openai`, `anthropic` (ADR-0003), `pydantic` v2 (ADR-0004:
   domain schemas and output validation), `jsonschema` (ADR-0005: tool arguments), `fastapi` and
   `uvicorn` (ADR-0009: the page of `iris.web`), `langchain` and `langgraph` (ADR-0014: the loop) and `chromadb` (ADR-0015: the index of the documents) at exact
-  versions; development ones to `pytest` and `httpx2`, which the
+  versions, `pdfplumber` and `pillow` (ADR-0017: PDFs and images); development ones to `pytest` and `httpx2`, which the
   test client of the server needs. No dotenv, no other agent framework.
 - Only `iris/harness/agent.py` imports the framework, and `AgentLoop.run` is the only way in. The model is
   reached through `LLMProvider`, so every Provider works in the loop; calls are handled in `after_model`, in
@@ -106,7 +107,17 @@ an empty value counts as unset. See `README.md`.
   `Retriever.search(query, k=5, after=None)`, `EmbeddingMismatch` (`iris/rag/retriever.py`),
   `Embeddings.embed_documents`, `.embed_query`, `embedding_name`, `embeddings_from_config` (`iris/rag/embeddings.py`),
   `Chunk`, `ChunkPolicy`, `Citation`, `IngestReport` (`iris/schemas/knowledge.py`);
+  `MediaRef(path, mime_type, pages)`, `ExtractMode`, `ExtractResult(content, source_ref, mode_used, cost_hint)`, `ContentPart(kind, payload)`
+  (`iris/schemas/media.py`), `build_content(text, media)`, `extract(ref, mode)` (`iris/harness/multimodal.py`);
   `SqliteStore(db, user_id)` with the operations of `Store` (`iris/mock_backend/sqlite_store.py`).
+- Contents that are not only text: `Message.content` is a string or a list of `ContentPart`; whoever reads it outside
+  the Providers uses `text_of` (`iris/schemas/media.py`). A message holds the name of an image, never its bytes, which
+  `as_provider_dict` loads when a request leaves, by the `images` it is given (`Files.image` in the commands).
+- Reading (ADR-0017, `docs/reading.md`): only `iris/harness/pdf.py` imports the PDF libraries, behind one lock, and only
+  `iris/harness/images.py` imports Pillow. `choose` sends nothing, `extract` asks the model a page at a time; the
+  thresholds are proven on `tests/fixtures/media`, drawn by `python -m tests.draw_fixtures`, never copied from the course.
+- A path that comes from the model or from the page becomes a file only through `Files` (`iris/files.py`, ADR-0018), of
+  one Owner, whom the program names.
 - The real web search (ADR-0016): `iris/real/web_search.py` declares the Tool and charges the budget (`RunBudget.spend`), a
   `WebSearch` (`iris/providers/openai_web_search.py`, the only one that knows the service) searches, `iris/real/pages.py` tells
   the page and the terminal which addresses were found. An address becomes a link only through `web_address`.

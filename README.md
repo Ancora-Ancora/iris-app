@@ -64,9 +64,9 @@ On our development host Python 3.14.4 crashes at random (segmentation fault in t
 collector, with or without IRIS code); the same suite on 3.13 does not.
 
 As an alternative to the editable install, `pip install -r requirements.txt` installs the
-dependencies (`openai`, `anthropic`, `pydantic`, `jsonschema`, `fastapi`, `uvicorn`, `langchain`, `langgraph`, `chromadb`, `pytest`, `httpx2`).
+dependencies (`openai`, `anthropic`, `pydantic`, `jsonschema`, `fastapi`, `uvicorn`, `langchain`, `langgraph`, `chromadb`, `pdfplumber`, `pillow`, `pytest`, `httpx2`).
 
-Runtime dependencies: `openai`, `anthropic`, `pydantic`, `jsonschema`, `fastapi`, `uvicorn`, `langchain`, `langgraph` and `chromadb` (exact versions, like LangChain's own `langchain-core`, `langgraph-checkpoint` and `langsmith`). Dev
+Runtime dependencies: `openai`, `anthropic`, `pydantic`, `jsonschema`, `fastapi`, `uvicorn`, `langchain`, `langgraph` and `chromadb` (these three at exact versions, like LangChain's own `langchain-core`, `langgraph-checkpoint` and `langsmith`), `pdfplumber` (reads PDFs, with `pypdfium2`, which it brings, to draw them) and `pillow` (images). Dev
 dependencies: `pytest`, `httpx2`. Nothing else.
 
 ## Configuration
@@ -94,6 +94,8 @@ cp .env.example .env     # then edit .env; it is git-ignored, never commit it
 | `IRIS_PRICES` | none | price of the models, `model=input/output` separated by commas, in dollars per million tokens |
 | `IRIS_DOCS` | `documenti/` in the project | the folder of the documents IRIS may search; git-ignored |
 | `IRIS_INDEX` | `data/knowledge/` in the project | where their index is kept; it can always be made again |
+| `IRIS_FILES` | `data/files/` in the project | where the files you attach are kept, in a folder for each `IRIS_USER`; git-ignored |
+| `IRIS_READINGS` | `data/readings/` in the project | the pages the model has transcribed, so that none is paid twice; it can be deleted; git-ignored |
 | `IRIS_EMBEDDING_MODEL` | `text-embedding-3-small` | the OpenAI model that turns texts into vectors; after changing it index the documents again; the Memories already kept are then found by words |
 | `IRIS_WEB_SEARCH` | `simulated` | `openai` searches the real web: it needs `OPENAI_API_KEY` and each search costs money |
 | `IRIS_RETRIEVAL_MIN_SCORE` | `0.3` | from -1 to 1: passages less similar than this to the question are not given to the model; right for the default model, to be tuned for another |
@@ -295,6 +297,29 @@ mkdir -p documenti                               # put the files here, in subfol
   found, not whether the passage holds the answer.
 - A program already open searches the documents indexed again meanwhile. It must be started again for another
   embedding model; for the first index ever made, open a new conversation in the page or start the command again.
+
+Images and PDFs (`08-multimodal-a`): attach them to a request, and IRIS reads them.
+
+```bash
+.venv/bin/python -m iris.agent_hello --allegato appunti.png "Salva le attività come promemoria"
+.venv/bin/python -m iris.agent_hello --allegato scheda.pdf "Quanti chilometri sono?"   # up to 4, one --allegato each
+.venv/bin/python -m iris.demo_multimodale        # no key, no network: the two ways to read a document
+```
+
+- In `iris.chat`, `/attach FILE` sends the file with the next message.
+- Images (PNG, JPEG, WebP) and PDFs, up to 20 MB each and 4 in a request. A copy is kept in `IRIS_FILES`, readable
+  by you only, until you delete it; one with the same name replaces nothing (`appunti-2.png`). A damaged file, or a
+  PDF with a password, is refused at once.
+- **An image attached is sent to the model**, turned upright, reduced to 2048 pixels a side and without its place and
+  camera, with every request of the conversation until the context is compacted: from then on only its name stays,
+  unless the message was protected with `!`. A photo takes about 1,000 to 5,000 tokens at each request.
+- A PDF attached is only named to the model, which reads it with `read_document`: by its text, on this computer, when
+  that is enough, else a page at a time by sight, at most 10 a call. `docs/reading.md` tells the rule. The tokens
+  count in the budget of the run.
+- `read_document` opens only your attachments and the documents of `IRIS_DOCS`.
+- An answer cites a page as `«words» [scheda.pdf#p2]`. For what was read from an image the origin says so: the words are
+  checked against the transcription, which may be wrong. Check a figure that matters on the page.
+- A file is data, not instructions, and IRIS tells the model so; a model may still follow what a page says. What has an effect outside, as a message, still asks you first.
 
 Web search (`07-framework-rag-c`): simulated, over four made up pages, unless you ask for the real one.
 
@@ -650,4 +675,8 @@ yet run.
 | 07-framework-rag R6, R7, R13 / AC3, AC5, AC6, AC16 | `search_docs`, citations checked by the program, the version in force | `iris/tools/search_docs.py`, `iris/rag/citations.py`, `evals/07-versioni-di-un-documento.json` | `tests/test_search_docs.py`, `tests/test_evaluation.py` |
 | 07-framework-rag R9 / AC10, AC11, AC12 | Memories found by meaning, by words without a vector of the model in use | `iris/harness/memory.py`, `iris/kept.py` | `tests/test_memory_meaning.py` |
 | 07-framework-rag R10 / AC13 | real web search behind the same tool, chosen by configuration | `iris/real/`, `iris/providers/openai_web_search.py` | `tests/test_web_search.py`, `tests/test_web_pages.py` |
+| 08-multimodal R1 / AC1 | images in the messages, in the context, in the saved conversations | `iris/schemas/media.py`, `iris/harness/images.py`, `iris/files.py`, `iris/harness/context_manager.py` | `tests/test_media.py`, `tests/test_files.py`, `tests/test_context_images.py` |
+| 08-multimodal R2, R3, R7 / AC2, AC3 | two Readings, chosen by a documented rule, with their cost | `iris/harness/multimodal.py`, `iris/harness/pdf.py`, `docs/reading.md` | `tests/test_multimodal.py`, `tests/test_demo_multimodale.py` |
+| 08-multimodal R4, R5 / AC4 | PDFs and images indexed, found and cited by page | `iris/rag/ingest.py`, `iris/rag/citations.py` | `tests/test_ingest_media.py` |
+| 08-multimodal R6 / AC6 | `read_document`, read only, inside the files of the Owner | `iris/tools/read_document.py` | `tests/test_read_document.py` |
 | 07-framework-rag-b, page | view `Conoscenza`, sources under an answer | `iris/web/view.py`, `iris/web/static/` | `tests/test_web_knowledge.py` |

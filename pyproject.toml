@@ -31,6 +31,7 @@ include = ["iris*"]
 
 [tool.setuptools.package-data]
 "iris.web" = ["static/*"]
+"iris" = ["demo_files/*"]
 
 [tool.pytest.ini_options]
 markers = ["live: calls the real model"]

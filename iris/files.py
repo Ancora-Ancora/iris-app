@@ -81,10 +81,11 @@ class Files:
         try:
             if source.stat().st_size > LARGEST:
                 raise _too_large()
-            data = source.read_bytes()
+            return self.attach(source.name, source.read_bytes())
         except OSError as error:
             raise NotAttachable(f"{path}: {error.strerror or 'it cannot be read'}", "missing") from None
-        return self.attach(source.name, data)
+        except NotAttachable as error:
+            raise NotAttachable(f"{path}: {error}", error.code) from None
 
     def resolve(self, path: str) -> Path:
         """The file named: an Attachment as `allegati/<name>`, or a document; it may not be there."""
@@ -125,8 +126,7 @@ class Files:
 
     def content(self, text: str, names: Sequence[str]) -> Content:
         """The request with its Attachments: an image is shown, a PDF is named to be read."""
-        if len(names) > MOST:
-            raise NotAttachable(f"at most {MOST} files in a request", "count")
+        check_count(len(names))
         images, lines = [], []
         for name in names:
             path = self._attachment(name)
@@ -159,6 +159,11 @@ class Files:
 def open_files(settings: Settings) -> Files:
     """Those of the Owner the settings name."""
     return Files(settings.files_path, settings.user, settings.docs_path)
+
+
+def check_count(number: int) -> None:
+    if number > MOST:
+        raise NotAttachable(f"at most {MOST} files in a request", "count")
 
 
 def _inside(path: Path, folder: Path) -> Path | None:

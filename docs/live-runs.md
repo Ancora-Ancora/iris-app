@@ -78,3 +78,16 @@ Tests: `tests/live/test_live_meaning.py` and `tests/live/test_live_web_search.py
 - Web: a recent fact is asked with `IRIS_WEB_SEARCH=openai`. Recorded: model, question, addresses, answer. The answer must hold an address that was found.
 
 Outcome: not run yet.
+
+## 08-multimodal-a: live run of the visual Reading
+
+Test: `tests/live/test_live_reading.py::test_a_note_and_a_table`, run for each Provider with credentials.
+
+```
+.venv/bin/python -m pytest -m live tests/live/test_live_reading.py -s
+```
+
+- A note with three tasks and a table of six values, both images drawn by us, are transcribed: two requests. Every task and every value must be right.
+- Recorded: tasks and values right, tokens charged beside those estimated, seconds.
+
+Outcome: not run yet.

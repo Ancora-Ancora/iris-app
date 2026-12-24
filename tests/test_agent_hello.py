@@ -418,3 +418,46 @@ def test_logger_state_is_restored_when_the_run_raises(script, ask, monkeypatch):
     before = logger_state()
     assert main(["--verbose", "Search"]) == 1
     assert logger_state() == before
+
+
+# Files attached
+
+MEDIA = PROJECT_ROOT / "tests" / "fixtures" / "media"
+
+
+def images_of(messages):
+    return [p for m in messages if isinstance(m["content"], list) for p in m["content"] if p["type"] == "image"]
+
+
+def test_a_photo_with_the_request(script, ask, capsys):  # AC1
+    reminders = [
+        ("set_reminder", {"text": f"{what} (da appunti.png)", "due_at": "2027-01-20T10:00:00+01:00"})
+        for what in ("Pane", "Marta", "Relazione")
+    ]
+    provider = script(calls(*reminders), answer("Tre promemoria."))
+    assert main(["--allegato", str(MEDIA / "appunti.png"), "Salva le attività"]) == 0
+    first = provider.requests[0][0]
+    (image,) = images_of(first)
+    assert image["mime_type"] == "image/png" and image["data"].startswith(b"\x89PNG")
+    assert [p["text"] for p in first[-1]["content"][:2]][1] == "[image: appunti.png]"
+    err = capsys.readouterr().err
+    assert "[attached: appunti.png]" in err and err.count("(da appunti.png)") == 3
+
+
+def test_a_pdf_attached_is_read_with_the_tool(script, ask):
+    read = ("read_document", {"path": "allegati/lineare.pdf"})
+    provider = script(calls(read), answer("Letto."))
+    assert main(["--allegato", str(MEDIA / "lineare.pdf"), "Riassumi"]) == 0
+    assert 'path "allegati/lineare.pdf"' in provider.requests[0][0][-1]["content"]
+    assert json.loads(provider.requests[1][0][-1]["content"])["source"] == "lineare.pdf"
+
+
+@pytest.mark.parametrize("wrong", ["missing", "text", "five"])
+def test_what_cannot_be_attached_stops_before_any_request(script, ask, capsys, tmp_path, wrong):
+    (tmp_path / "a.txt").write_text("ciao")
+    given = {"missing": ["manca.png"], "text": ["a.txt"], "five": [str(MEDIA / "appunti.png")] * 5}[wrong]
+    provider = script(answer("no"))
+    assert main([part for name in given for part in ("--allegato", name)] + ["Ciao"]) == 1
+    err = capsys.readouterr().err.splitlines()
+    assert len(err) == 1 and err[0].startswith("iris: ") and provider.requests == []
+    assert wrong == "five" or given[0] in err[0]
