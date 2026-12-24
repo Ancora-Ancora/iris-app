@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 from typing import Any
 
@@ -87,6 +88,24 @@ def _tool_input(arguments: str) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+def _content(content: str | list[dict[str, Any]]) -> str | list[dict[str, Any]]:
+    if isinstance(content, str):
+        return content
+    return [
+        {"type": "text", "text": part["text"]}
+        if part["type"] == "text"
+        else {
+            "type": "image",
+            "source": {
+                "type": "base64",
+                "media_type": part["mime_type"],
+                "data": base64.b64encode(part["data"]).decode(),
+            },
+        }
+        for part in content
+    ]
+
+
 def _vendor_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for m in messages:
@@ -104,7 +123,7 @@ def _vendor_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
             continue
         calls = m.get("tool_calls") or []
         if not calls:
-            out.append({"role": role, "content": m["content"]})
+            out.append({"role": role, "content": _content(m["content"])})
             continue
         blocks: list[dict[str, Any]] = []
         if m["content"].strip():

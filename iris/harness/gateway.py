@@ -24,6 +24,8 @@ class LLMProvider(abc.ABC):
 
         Neutral message format, translated by each provider to its vendor:
         - {"role": "system" | "user", "content": str}
+          where the content of a user may also be a list of parts, in order:
+          {"type": "text", "text": str} and {"type": "image", "mime_type": str, "data": bytes}
         - {"role": "assistant", "content": str, "tool_calls": list[ToolCall]}; the key
           is optional and the content may be blank when calls are present
         - {"role": "tool", "tool_call_id": str, "content": str}, the outcome of one call

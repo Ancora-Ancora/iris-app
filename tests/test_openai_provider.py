@@ -234,3 +234,17 @@ def test_default_client_has_no_retries(monkeypatch):
 def test_created_through_registry(monkeypatch):
     monkeypatch.setattr(openai, "OpenAI", lambda **kwargs: FakeClient())
     assert isinstance(create_provider(make_settings()), OpenAIProvider)
+
+
+def test_text_and_image_go_in_one_message_in_order():
+    parts = [{"type": "text", "text": "Che cosa vedi?"}, {"type": "image", "mime_type": "image/png", "data": b"abc"}]
+    _, client = complete(messages=[{"role": "user", "content": parts}])
+    assert client.calls[0]["input"] == [
+        {
+            "role": "user",
+            "content": [
+                {"type": "input_text", "text": "Che cosa vedi?"},
+                {"type": "input_image", "image_url": "data:image/png;base64,YWJj"},
+            ],
+        }
+    ]

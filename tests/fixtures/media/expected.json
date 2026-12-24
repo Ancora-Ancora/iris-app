@@ -1,0 +1,36 @@
+{
+  "tasks": [
+    "Chiamare Marta",
+    "Comprare il toner",
+    "Prenotare la sala riunioni"
+  ],
+  "columns": [
+    "Gennaio",
+    "Febbraio",
+    "Marzo"
+  ],
+  "rows": {
+    "Nord": [
+      "120",
+      "135",
+      "150"
+    ],
+    "Sud": [
+      "80",
+      "95",
+      "110"
+    ]
+  },
+  "lineare.pdf": [
+    [
+      "La sede di Torino apre alle otto e chiude alle diciotto.",
+      "Il venerdì l'ufficio chiude un'ora prima, alle diciassette.",
+      "Chi arriva dopo le dieci avvisa la segreteria con un messaggio.",
+      "Le chiavi di riserva sono in portineria, al piano terra."
+    ],
+    [
+      "Il parcheggio ha quaranta posti e si prenota dal portale.",
+      "Un posto prenotato e non usato si libera alle nove e trenta."
+    ]
+  ]
+}
