@@ -1,5 +1,6 @@
 """Documents become Segments: cutting, headers, the index on disk and the command."""
 
+import time
 from datetime import date
 
 import pytest
@@ -206,6 +207,91 @@ def test_other_words_with_a_colon_between_two_rules_are_text(index, docs, text):
 @pytest.mark.parametrize("text", ["---\ntitle: X\n---\nCorpo", "---\ndate: '2025-03-10'\n---\nCorpo", "---\nnon chiusa\nCorpo"])
 def test_headers(index, docs, text):
     assert run(index, docs, write(docs, "a.md", text)).errors == {}
+
+
+def between_rules(index, docs, block):
+    path = write(docs, "a.md", f"---\n{block}\n---\nCorpo")
+    return run(index, docs, path)
+
+
+@pytest.mark.parametrize(
+    "header",
+    ["data: 2025-03-10", "Data: 2025-03-10", "title: X\ndata:2025-03-10", 'titolo: X\n"data": "2025-03-10"',
+     "date: 2025-03-10\ndata: 2025-03-10"],
+)  # fmt: skip
+def test_the_italian_name_of_the_date(index, docs, header):
+    assert between_rules(index, docs, header).errors == {}
+    [found] = index.nearest(WordEmbeddings().embed_query("Corpo"), 5)
+    assert (found.date, found.content) == (date(2025, 3, 10), "Corpo")
+
+
+@pytest.mark.parametrize(
+    "header",
+    ["data: 10/03/2025", "data: 10 marzo 2025", "title: X\ndata:", "date: 2025-03-10\ndata: 2024-01-01",
+     "date: 2025-03-10\ndate: 2024-01-01", "title: X\n  data: 2025-03-10", "- data: 2025-03-10",
+     "title: X\ndate = 2025-03-10", "data = 10/03/2025", "**Data:** 2025-03-10", "**date**: 2025-03-10",
+     "__Data:__ 2025-03-10", "__Data__: 2025-03-10", 'data = "2025-03-10"', "title: X\n  data = 2025-03-10",
+     "- **Data:** 2025-03-10\n- **Luogo:** Roma", "date: 2025-03-10\n**Data:** 2024-01-01",
+     "**Luogo:** Roma\n**Data:** lunedì 10 marzo 2025", "- **Luogo:** Roma\n- **Data:** lunedì 10 marzo 2025",
+     "* **Data:** 2025-03-10\n* **Luogo:** Roma", "title: X\n* data: 2025-03-10", "+ luogo: Roma\n+ data: 2025-03-10",
+     "title: X\n  * data: 2025-03-10", "**Data: 2025-03-10**", "**Data:** **2025-03-10**", "***Data:*** 2025-03-10",
+     "**Data :** 2025-03-10", "**Data** = 2025-03-10", "**Data**: `2025-03-10`", "_Data: 10 marzo 2025_", "**Data:** 10/03/2025\n**Luogo:** Roma", "titolo = X\ndata = 2025-03-10"],
+)  # fmt: skip
+def test_a_date_that_cannot_be_taken_is_an_error(index, docs, header):
+    [why] = between_rules(index, docs, header).errors.values()
+    assert "2025-03-10" in why and len(index) == 0
+
+
+@pytest.mark.parametrize(
+    "header", ["title: X\ndata di pubblicazione: 2025-03-10", "title: X\ncreated: 2025-03-10", "title: X\nmeta:\n  data: 2020-01-01",
+               "title: X\nnote: |\n  data = 2020-01-01", "title: X\n_data: 2020-01-01"]
+)  # fmt: skip
+def test_what_is_not_the_date_of_the_document(index, docs, header):
+    assert between_rules(index, docs, header).errors == {}
+    [found] = index.nearest(WordEmbeddings().embed_query("Corpo"), 5)
+    assert (found.date, found.content) == (None, "Corpo")
+
+
+def test_a_line_that_goes_on_does_not_change_the_date(index, docs):
+    assert between_rules(index, docs, "date: 2025-03-10\nnote: chiuso\n  data = 5 giorni").errors == {}
+    assert index.documents()[0].date == date(2025, 3, 10)
+
+
+@pytest.mark.parametrize(
+    "block", ["Verbale della riunione.\n**Data:** 2025-03-10", "**Luogo:** Roma", "Totale = 5", "data = da definire", "title: X\n**Luogo:** Roma", "* Portare il pane.\n* data: 2025-03-10",
+              "**Data:** da definire", "* data: da definire", "Si parte il 10.\n**Data: 2025-03-10**"]
+)
+def test_text_between_two_rules_stays_text(index, docs, block):
+    assert between_rules(index, docs, block).errors == {}
+    [found] = index.nearest(WordEmbeddings().embed_query("Corpo"), 5)
+    assert found.date is None and block in found.content
+
+
+def test_a_date_in_a_list_under_another_name_is_text(index, docs):
+    assert between_rules(index, docs, "title: X\nincontri:\n* data: 2020-01-01").errors == {}
+    assert index.documents()[0].date is None
+
+
+def test_an_italian_date_in_a_header_left_open_is_an_error(index, docs):
+    [why] = run(index, docs, write(docs, "a.md", "---\ndata: 2025-03-10\nCorpo")).errors.values()
+    assert "no end" in why and len(index) == 0
+
+
+@pytest.mark.parametrize("line", ["a" + " " * 50_000 + "b", "**a" + " " * 50_000, " " * 50_000 + "x", "_" * 50_000, "**" + "a " * 25_000, "* " + "a_" * 25_000])
+def test_a_long_line_between_two_rules_is_read_at_once(line):
+    begun = time.process_time()
+    assert module._OTHER.match(line) is None
+    assert time.process_time() - begun < 1
+
+
+def test_a_document_indexed_without_its_date_gets_it(index, docs, monkeypatch):
+    path = write(docs, "a.md", "---\ntitle: X\ndata: 2025-03-10\n---\nCorpo")
+    with monkeypatch.context() as before:  # as when `data` was not read
+        before.setattr(module, "_header", lambda text: (None, "Corpo"))
+        run(index, docs, path)
+    assert [d.date for d in index.documents()] == [None]
+    run(index, docs, path)
+    assert [d.date for d in index.documents()] == [date(2025, 3, 10)]
 
 
 @pytest.mark.parametrize("name,content", [("a.pdf", b"x"), ("a.md", b"\xff\xfe\x00"), ("a.md", b"  \n"), ("a.md", b"---\ntitle: x\n---\n")])

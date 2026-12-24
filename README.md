@@ -268,7 +268,10 @@ mkdir -p documenti                               # put the files here, in subfol
 - A file may begin with a header that holds its date: `---`, `date: 2025-03-10`, `---`, one
   `name: value` a line. A date that cannot be read is an error of that file; text between two rules with neither
   a date nor a title is text of the document. A date that is indented or in a list is an error too, unless it
-  is under another name (`meta:`): then it is not the document's. Without one the date is unknown: that of the file on disk is never used.
+  is under another name (`meta:`): then it is not the document's. `data:` is the same as `date:`, and only the form
+  `2025-03-10` counts: any other (`10/03/2025`) or two different dates are an error of that file, and so is a date
+  written `date = ...`, `**Data:** ...` or `* data: ...` with a digit in it. With no digit (`data = da definire`), or with a
+  sentence between the same two rules, these last ones stay text of the document, which has no date. Other names (`created:`, `data di pubblicazione:`) are ignored. Without one the date is unknown: that of the file on disk is never used.
 - The whole-folder command also drops the documents that are no longer there. A file with an error is not indexed;
   one whose embeddings failed stays as it was. A file outside the folder is refused.
 - With another `IRIS_EMBEDDING_MODEL`, or a damaged index, the whole-folder command makes a new index, which takes
@@ -276,6 +279,8 @@ mkdir -p documenti                               # put the files here, in subfol
 - An answer cites as `«words» [name.md#3]`. The program looks for those words in that passage, among those the
   conversation found (bold, italics, the shape of quotation marks and of spaces do not count), and prints `[source: ...]` or `[citation not verified: ...]` on standard error; the page
   shows them under the answer. A citation that holds proves the words, not the sentence built on them.
+  With the name of the document only, `«words» [name.md]`, the words are looked for in its passages found; `[name.md]`
+  without words is a mention, and `«words»` followed by a name without brackets or number is not checked.
 - Of two versions with different values IRIS is told to use the latest date. Nothing above the threshold means it is
   told to say that the documents do not say; a passage above it may still not hold the answer.
 - `document_recall` and `document_reciprocal_rank` (`iris/rag/retriever.py`) measure whether the right *document* was

@@ -1,7 +1,7 @@
 """The Citations of an answer, checked against the Segments its Conversation found.
 
-An answer cites as «words of the document» [name.md#3]; other ways to write it are read too. Only the
-program says that a Citation holds.
+An answer cites as «words of the document» [name.md#3]; other ways to write it are read too, one that
+names only the document included: «words» [name.md]. Only the program says that a Citation holds.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ _LOOSE = r"""(?<![^\s«»“”"()\[\]【】`*—–])[^\s«»“”"()\[\]【�
 # The words, then what may stand between them and the identifier, in brackets of any shape or in none.
 _QUOTED = re.compile(
     r'(?:«((?:[^«»]|«[^«»]*»)+)»|“([^“”]+)”|"([^"\n]+)")[\s.,;:*_`—–-]*'
-    r'(?=\(?\[|\([^()\n]{1,500}#\d|【|[^«»“”"()\[\]【】\n]{1,200}\.(?:md|txt)#\d)',
+    r'(?=[\[(【]|[^«»“”"()\[\]【】\n]{1,200}\.(?:md|txt)#\d)',
     re.I,
 )
 _WORDS = re.compile(r'(?:«((?:[^«»]|«[^«»]*»)+)»|“([^“”]+)”|"([^"\n]+)")')
@@ -39,6 +39,12 @@ _BARE = re.compile(
     re.I,
 )
 _ALONE = re.compile(_LOOSE, re.I)
+_LISTS = re.compile(r"\[([^\[\]\n]{1,500})\]|\(([^()\[\]\n]{1,500})\)|【([^【】\n]{1,500})】")
+_LEAD = r"(?:(?:(?:fonte|source)\s*:|(?:vedi|cfr\.)(?=\s))\s*)?"  # what may come before the name of a document
+_OPENS, _LEADS = re.compile(rf"[\[(【]\s*{_LEAD}`?", re.I), re.compile(_LEAD, re.I)
+_CLOSES = re.compile(r"`?\s*[\])】]")
+_AND = re.compile(r"\s*[,;]\s*|\s+e\s+")
+_LINK = re.compile(r"\([^()\s]*://")  # after a bracket: it was the text of a link
 _NAMED = re.compile(r"(.*)#(\d+)(?:\s*[-–]\s*#?(\d+))?")
 _MARKS = str.maketrans(
     {"“": '"', "”": '"', "«": '"', "»": '"', "’": "'", "‘": "'", "`": None, "\u00ad": None, "\u2060": None, "\u2212": "-"}
@@ -65,6 +71,7 @@ class Checked:
 
 
 Found = dict[str, set[Segment]]  # by identifier: a document indexed again may have given two texts
+Documents = dict[str, list[str]]  # by document: the identifiers of its Segments found
 
 
 def found_segments(runs: Iterable[AgentRun]) -> Found:
@@ -92,16 +99,23 @@ def check(answer: str, found: Found) -> list[Checked]:
     """Every Citation in the answer, in order, each once.
 
     One holds when its Segment was found and its words are there, whole; spaces, the shape of
-    quotation marks and the marks of bold, italics and code do not count.
+    quotation marks and the marks of bold, italics and code do not count. One that names only the
+    document holds when its words are in a Segment of it that was found: the first is the one cited.
     """
+    documents = _documents(found)
     checked: dict[Checked, int] = {}
     taken = []
-    for match in _QUOTED.finditer(answer):
-        names, end = _names(answer, match.end(), found)
+    at = 0
+    while match := _QUOTED.search(answer, at):
+        at = match.start() + 1  # a citation may be inside these words
+        names, end = _names(answer, match.end(), found, documents)
         if not names:
             continue
+        one = _checked(match, names, found)
+        if one.citation or not _QUOTED.search(answer, at, match.end(match.lastindex)):
+            at = match.end()  # inside words that hold, a citation is text of the document
         taken.append((match.start(), end))
-        checked.setdefault(_checked(match, names, found), match.start())
+        checked.setdefault(one, match.start())
     words = {m.end(): m for m in _WORDS.finditer(answer) if not any(start <= m.start() < end for start, end in taken)}
     for match in _BARE.finditer(answer):
         if any(start <= match.start() < end for start, end in taken) or (match[1] and "://" in match[1]):
@@ -135,7 +149,16 @@ def _said(answer: str, at: int, words: dict[int, re.Match[str]]) -> re.Match[str
     return words.pop(end, None) if end and _SAME_SENTENCE.fullmatch(answer, end, at) else None
 
 
-def _names(answer: str, at: int, found: Found) -> tuple[list[str], int]:
+def _documents(found: Found) -> Documents:
+    """The identifiers of each document found, in the order of its text; the longest names first."""
+    documents: Documents = {}
+    for name in sorted(found, key=lambda name: (len(name.rpartition("#")[2]), name)):
+        for source in {segment.source_ref for segment in found[name]}:
+            documents.setdefault(source, []).append(name)
+    return dict(sorted(documents.items(), key=lambda one: -len(one[0])))
+
+
+def _names(answer: str, at: int, found: Found, documents: Documents) -> tuple[list[str], int]:
     """The identifiers in the brackets that begin here, or the one without, and where they end."""
     names: list[str] = []
     if not answer.startswith(("[", "(", "【"), at):
@@ -151,11 +174,56 @@ def _names(answer: str, at: int, found: Found) -> tuple[list[str], int]:
             names.append(known)
             at += len(known) + 2
         elif match := _BRACKETS.match(answer, at):
-            names += _listed(match[1] or match[2] or match[3])
+            inside = match[1] or match[2] or match[3]
+            names += [*_listed(inside), *_of_documents(inside, documents, mixed=True)]
             at = match.end()
         else:
-            break
+            given, end = _only_documents(answer, at, documents)
+            if not given or _LINK.match(answer, end):
+                break
+            names += given
+            at = end
     return names, at
+
+
+def _only_documents(answer: str, at: int, documents: Documents) -> tuple[list[str], int]:
+    """The identifiers for the brackets that begin here and hold only names of documents, and where they end.
+
+    Any text that ends as a document does counts as the name of one.
+    """
+    start = _OPENS.match(answer, at).end()
+    for source, names in documents.items():  # a name may hold any character
+        if answer.startswith(source, start) and (close := _CLOSES.match(answer, start + len(source))):
+            return names, close.end()
+    if match := _LISTS.match(answer, at):
+        return _of_documents(match[1] or match[2] or match[3], documents), match.end()
+    return [], at
+
+
+def _of_documents(inside: str, documents: Documents, mixed: bool = False) -> list[str]:
+    """The identifiers of the documents listed; one never found gives its name, which no Segment has.
+
+    None when something else is there too, unless `mixed`.
+    """
+    inside = " ".join(inside.replace("`", "").split())
+    if not inside.startswith(tuple(documents)):
+        inside = inside[_LEADS.match(inside).end() :]
+    rest = inside
+    parts = []
+    while rest:
+        known = next((d for d in documents if rest == d or (rest.startswith(d) and _AND.match(rest, len(d)))), None)
+        cut = _AND.search(rest)
+        end = len(known) if known else cut.start() if cut else len(rest)
+        parts.append(rest[:end])
+        rest = rest[cut.end() :] if (cut := _AND.match(rest, end)) else ""
+    listed = [part for part in parts if part in documents or _is_document(part)]
+    if len(listed) < len(parts) and not mixed:
+        listed = [inside] if _is_document(inside) else []  # a name with a comma or an «e» in it
+    return [name for part in listed for name in documents.get(part, [part])]
+
+
+def _is_document(name: str) -> bool:
+    return name.lower().endswith((".md", ".txt")) and "://" not in name
 
 
 def _listed(inside: str) -> Iterator[str]:
