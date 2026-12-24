@@ -84,6 +84,6 @@ def test_the_request_is_only_passed_on():
     classes = {n.name: n for n in ast.parse((harness / "agent.py").read_text()).body if isinstance(n, ast.ClassDef)}
     methods = {(c, m.name): m for c, node in classes.items() for m in node.body if isinstance(m, ast.FunctionDef)}
     assert len(_read(methods["_RunInProgress", "__init__"], "request")) == 1
-    assert len(_read(methods["Agent", "invoke"], "text")) == 2
+    assert len(_read(methods["Agent", "invoke"], "content")) == 2
     source = ast.unparse(methods["Agent", "invoke"])
-    assert source.count(".content") == 1  # the one that gives `text`
+    assert source.count(".content") == 1  # the one that gives `content`

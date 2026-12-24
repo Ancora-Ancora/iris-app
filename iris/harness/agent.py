@@ -38,11 +38,13 @@ from iris.gates.approval import ApprovalGate
 from iris.harness.budget import BudgetExhausted, RunBudget
 from iris.harness.context_manager import ContextManager
 from iris.harness.gateway import LLMProvider, ProviderError
+from iris.harness.images import open_image
 from iris.harness.problems import one_line
 from iris.harness.tool_turn import Outcome, handle_calls, offered
 from iris.harness.turn_controller import Stop, TurnController, limit_sentence
-from iris.schemas.context import ContextBudgetExceeded, Message, as_provider_dict
+from iris.schemas.context import ContextBudgetExceeded, Images, Message, as_provider_dict
 from iris.schemas.llm import LLMResponse, Usage
+from iris.schemas.media import Content, text_of
 from iris.schemas.run import AgentRun, StopReason, Turn
 from iris.schemas.text import is_blank, visible_only
 from iris.tools.registry import ToolRegistry
@@ -65,12 +67,13 @@ class _Parts:
     on_turn: Callable[[Turn], None] | None
     budget: RunBudget | None
     model: str
+    images: Images
 
 
 class _RunInProgress:
     """One Run: what happened so far, the next request, and how it ends."""
 
-    def __init__(self, parts: _Parts, request: str) -> None:
+    def __init__(self, parts: _Parts, request: Content) -> None:
         self._parts = parts
         self.id = str(uuid.uuid4())
         self._started_at = parts.controller.clock()
@@ -100,7 +103,7 @@ class _RunInProgress:
         parts = self._parts
         tools = None if self._denied else offered(parts.registry)
         parts.context.offer(tools)
-        messages = [as_provider_dict(m) for m in parts.context.build(self._so_far())]
+        messages = [as_provider_dict(m, parts.images) for m in parts.context.build(self._so_far())]
         # Again: the context may have asked for a summary, on the same budget.
         if parts.budget is not None:
             parts.budget.require(parts.model)
@@ -279,8 +282,8 @@ class Agent:
         """The Run that pursues the new message; the history is the one of the Context."""
         if len(messages) != 1 or messages[0].role != "user":
             raise ValueError("a Run starts from one message of the person")
-        text = messages[0].content
-        run = _RunInProgress(self._parts, text)
+        content = messages[0].content
+        run = _RunInProgress(self._parts, content)
         tools = [
             StructuredTool(name=s.name, description=s.description, args_schema=s.parameters, func=_never)
             for s in self._parts.registry.specs()
@@ -299,7 +302,7 @@ class Agent:
         _ignore_environment()
         try:
             with tracing_context(enabled=False):  # nothing goes to a tracing service, ever
-                graph.invoke({"messages": [HumanMessage(text)]}, config)
+                graph.invoke({"messages": [HumanMessage(text_of(content))]}, config)
         except (ProviderError, ContextBudgetExceeded, BudgetExhausted) as error:
             run.failed(error)
         if run.ended is None:
@@ -321,16 +324,18 @@ def build_agent(
     on_turn: Callable[[Turn], None] | None = None,
     budget: RunBudget | None = None,
     model: str = "",
+    images: Images = open_image,
 ) -> Agent:
     """An Agent on the framework.
 
     With a `context` the system prompt is the one it holds, and the caller keeps each finished Run
     in it; without, the Agent has its own. `checkpointer`, when given, holds the steps of
-    the Run in progress: never the Conversation, which is the Context's.
+    the Run in progress: never the Conversation, which is the Context's. `images` gives the copy
+    to send of an image by its name.
     """
     own = context is None
     parts = _Parts(
         provider, tools, gate, ContextManager(system_prompt) if own else context,
-        controller or TurnController(), on_turn, budget, model,
+        controller or TurnController(), on_turn, budget, model, images,
     )
     return Agent(parts, checkpointer, keeps=own)

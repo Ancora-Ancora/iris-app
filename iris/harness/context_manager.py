@@ -34,6 +34,7 @@ from iris.schemas.context import (
     as_provider_dict,
 )
 from iris.schemas.llm import LLMResponse, Usage
+from iris.schemas.media import Content, ContentPart, text_of
 from iris.schemas.run import AgentRun, Turn
 from iris.schemas.text import is_blank
 from iris.schemas.tools import RiskLevel
@@ -48,7 +49,7 @@ _log = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class _KeptRun:
-    request: str  # dated, as it was sent
+    request: Content  # dated, as it was sent
     run: AgentRun
     protected: bool
 
@@ -67,7 +68,7 @@ class _Progress:
     """What the requests sent so far leave behind; replaced, never changed in place."""
 
     requests: tuple[RequestMeasure, ...] = ()
-    previous: tuple[list[dict] | None, list[dict]] | None = None  # Tools and messages last sent
+    previous: tuple[list[dict] | None, list[Message]] | None = None  # Tools and messages last sent
     shortened: _Shortened = _Shortened()
     tried: int | None = None  # transcript length at the last attempt to compact, whatever its result
     unsummarised: int | None = None  # transcript length at which a summary could last not be had
@@ -86,6 +87,17 @@ class _RequestTooLarge(_NoSummary):
 
 def _warn_not_summarised(reason: _NoSummary) -> None:
     _log.warning("the conversation was not summarised: %s", reason)
+
+
+def _dated(request: Content, at: datetime) -> Content:
+    """The date goes before the words of the person, in the same part."""
+    date = date_line(at)
+    if isinstance(request, str):
+        return f"{date}\n\n{request}"
+    first, *rest = request
+    if first.kind != "text":
+        return [ContentPart("text", date), first, *rest]
+    return [ContentPart("text", f"{date}\n\n{first.payload}"), *rest]
 
 
 def _has_pending_call(run: AgentRun) -> bool:
@@ -126,7 +138,7 @@ class ContextManager:
         self._runs_before: tuple[AgentRun, ...] = ()
         self._kept: list[_KeptRun] = []
         self._goal: str | None = None  # the open request as the person wrote it
-        self._request: str | None = None  # the same, dated
+        self._request: Content | None = None  # the same, dated
         self._tools: list[dict] | None = None
         self._progress = _Progress()
         self._progress_at_keep = self._progress
@@ -135,10 +147,10 @@ class ContextManager:
         self._references: dict[str, tuple[str, ...]] = {}  # by text of each summary or Handoff written here
         self._handoffs: set[str] = set()  # the texts of the Handoffs among them
 
-    def start(self, request: str, *, at: datetime) -> None:
+    def start(self, request: Content, *, at: datetime) -> None:
         """Open a request; a Run not kept is dropped, with its measures, compactions and Restarts."""
-        self._goal = request
-        self._request = f"{date_line(at)}\n\n{request}"
+        self._goal = text_of(request)
+        self._request = _dated(request, at)
         self._progress = self._progress_at_keep
 
     def keep(self, run: AgentRun, *, protected: bool = False) -> None:
@@ -173,9 +185,9 @@ class ContextManager:
         self._before = list(messages)
         for message in self._before:
             if refs := references_in(message):
-                self._references[message.content] = refs
+                self._references[text_of(message.content)] = refs
             if is_handoff(message):
-                self._handoffs.add(message.content)
+                self._handoffs.add(text_of(message.content))
         self._runs_before = tuple(runs)
         archived: dict[str, list[str]] = {}
         for ref, text, _, _ in self._archive.entries():
@@ -356,7 +368,7 @@ class ContextManager:
         return done, artifacts
 
     def _is_handoff(self, message: Message) -> bool:
-        return message.role == "user" and message.content in self._handoffs
+        return message.role == "user" and text_of(message.content) in self._handoffs
 
     def _compacted(self, messages: list[Message]) -> list[Message]:
         """The messages compacted, or the same when nothing can be replaced; may raise `_NoSummary`."""
@@ -418,7 +430,7 @@ class ContextManager:
 
     def _references_of(self, message: Message) -> tuple[str, ...]:
         """The Archive references of a summary or Handoff written here; empty for any other message."""
-        return self._references.get(message.content, ()) if message.role == "user" else ()
+        return self._references.get(text_of(message.content), ()) if message.role == "user" else ()
 
     def _head(self) -> list[Message]:
         texts = (self._system, *self._policy.always_include)
@@ -471,7 +483,7 @@ class ContextManager:
         self._progress = replace(self._progress, shortened=shortened)
         return compacted, opening
 
-    def _transcript(self, request: str, run: AgentRun) -> tuple[list[Message], int]:
+    def _transcript(self, request: Content, run: AgentRun) -> tuple[list[Message], int]:
         """Every message after the head, and the position of the request in progress.
 
         It only grows: later Turns and Runs add messages after those already there. The content of
@@ -555,7 +567,8 @@ class ContextManager:
         return excerpt
 
     def _record(self, messages: list[Message], tokens: int) -> None:
-        sent = [as_provider_dict(m) for m in messages]
+        # As they are sent: whether a message is pinned is not. An image is told by its name.
+        sent = [replace(m, pinned=False) for m in messages]
         previous = self._progress.previous
         reused = 0
         if previous is not None and previous[0] == self._tools:

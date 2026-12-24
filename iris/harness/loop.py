@@ -6,8 +6,10 @@ from iris.gates.approval import ApprovalGate
 from iris.harness.budget import RunBudget
 from iris.harness.context_manager import ContextManager
 from iris.harness.gateway import LLMProvider
+from iris.harness.images import open_image
 from iris.harness.turn_controller import TurnController
-from iris.schemas.context import Message
+from iris.schemas.context import Images, Message
+from iris.schemas.media import Content
 from iris.schemas.run import AgentRun, Turn
 from iris.tools.registry import ToolRegistry
 
@@ -24,9 +26,10 @@ class AgentLoop:
         on_turn: Callable[[Turn], None] | None = None,
         budget: RunBudget | None = None,
         model: str = "",
+        images: Images = open_image,
     ) -> None:
         """`budget` is charged with each request, at the price of `model`; it may be replaced
-        between two Runs, since one that is used up never opens again."""
+        between two Runs, since one that is used up never opens again. `images` gives the copy to send of an image."""
         self._provider = provider
         self._registry = registry
         self._gate = gate
@@ -35,8 +38,9 @@ class AgentLoop:
         self._on_turn = on_turn
         self.budget = budget
         self._model = model
+        self._images = images
 
-    def run(self, user_message: str) -> AgentRun:
+    def run(self, user_message: Content) -> AgentRun:
         from iris.harness.agent import build_agent  # the framework is slow to import
 
         agent = build_agent(
@@ -49,5 +53,6 @@ class AgentLoop:
             on_turn=self._on_turn,
             budget=self.budget,
             model=self._model,
+            images=self._images,
         )
         return agent.invoke([Message("user", user_message)])

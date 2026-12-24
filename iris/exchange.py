@@ -74,6 +74,7 @@ class Exchange:
     asked: tuple[Asked, ...] = ()
     current: tuple[Outcome, ...] = ()  # the Turn in progress, in call order
     limits: Limits | None = None  # those its Run had
+    attachments: tuple[str, ...] = ()  # the names of the files sent with it
 
     @property
     def ended(self) -> bool:
