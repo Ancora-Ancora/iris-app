@@ -9,6 +9,7 @@ from iris.harness.scripted import ScriptedProvider, answer
 from iris.schemas.llm import LLMResponse, Usage
 from iris.schemas.media import ExtractMode, PageText
 from tests.draw_fixtures import MEDIA, PROSE, Page, jpeg, pdf, picture, prose
+from PIL import Image
 
 EXPECTED = json.loads((MEDIA / "expected.json").read_text(encoding="utf-8"))
 TABLE = "| Area | Gennaio | Febbraio | Marzo |\n|---|---|---|---|\n| Nord | 120 | 135 | 150 |\n| Sud | 80 | 95 | 110 |"
@@ -238,3 +239,34 @@ def test_a_reading_kept_whole_needs_no_model(tmp_path, monkeypatch):
     assert extract(fixture("appunti.png")).content == "uno"
     monkeypatch.setattr(multimodal, "create_provider", lambda settings: pytest.fail("a model is made"))
     assert extract(fixture("appunti.png")).cost_hint.kept
+
+
+def broken_inside():
+    """Its pages can be counted, but the font of the first is damaged."""
+    data = (MEDIA / "lineare.pdf").read_bytes()
+    assert b"/Type1/BaseFont" in data
+    return data.replace(b"/Type1/BaseFont", b"/Type1\x98BaseFont")
+
+
+@pytest.mark.parametrize("mode", [ExtractMode.AUTO, ExtractMode.TEXT])
+def test_a_pdf_damaged_inside_a_page(tmp_path, mode):
+    with pytest.raises(UnreadableDocument, match="^the PDF is damaged or cannot be read"):
+        extract(made(tmp_path, broken_inside()), mode, provider=pages_answered("no"), model="m")
+
+
+def in_strips(count, height, times=1):
+    """Text and a picture in the middle of the page, stored as `count` strips, each drawn `times` times."""
+    page = prose(PROSE)
+    for n in list(range(count)) * times:
+        page.image(Image.new("RGB", (40, 10), "gray"), 60, 250 + n * height / count, 470, height / count)
+    return page
+
+
+def test_a_picture_in_strips_is_a_picture(tmp_path):
+    for count in (1, 5, 60):
+        choice = choose(made(tmp_path, pdf([in_strips(count, 400)]), f"{count}.pdf"))
+        assert (choice.mode, choice.rule) == (ExtractMode.VISUAL, "images fill over a fifth of page 1")
+
+
+def test_images_drawn_one_over_the_other_count_once(tmp_path):
+    assert choose(made(tmp_path, pdf([in_strips(1, 90, times=4)]))).mode is ExtractMode.TEXT

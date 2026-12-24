@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import io
 import logging
+import math
 import re
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar
 
 import pdfplumber
 import pypdfium2
@@ -22,6 +23,8 @@ COLUMN_LINES = 3  # successive lines that must have the strip in common
 TABLE_ROWS = TABLE_COLUMNS = 2
 _SAME_LINE = 3  # points between the tops of two words of one line
 _MARK = re.compile(r"[•◦▪■●○–—*-]|\(?(?:\d{1,3}|[A-Za-z]|[ivx]{1,5})[.)]")  # of an item of a list
+_GRID = 100  # points a side at which a page is looked at for images
+_T = TypeVar("_T")
 _lock = threading.RLock()  # the libraries are not made for several threads
 
 for _name in ("pdfminer", "pdfplumber"):  # they warn of each oddity of a file
@@ -53,19 +56,11 @@ class Pdf:
             raise BadPdf("the PDF is damaged or cannot be read")
 
     def texts(self, numbers: list[int]) -> Iterator[str]:
-        for page in self._pages(numbers):
-            yield page.extract_text() or ""
+        return self._pages(numbers, lambda page: page.extract_text() or "")
 
     def looks(self, numbers: list[int]) -> Iterator[PageLook]:
         """Each page when it is asked: whoever has seen enough stops."""
-        for page in self._pages(numbers):
-            yield PageLook(
-                page.extract_text() or "",
-                bool(page.images),
-                any(_is_table(table) for table in page.find_tables()),
-                _in_columns(page.extract_words()),
-                _image_share(page),
-            )
+        return self._pages(numbers, _look)
 
     def draw(self, number: int) -> Prepared:
         """The page as an image."""
@@ -78,15 +73,17 @@ class Pdf:
             finally:
                 pdf.close()
 
-    def _pages(self, numbers: list[int]) -> Iterator[Any]:
+    def _pages(self, numbers: list[int], look: Callable[[Any], _T]) -> Iterator[_T]:
+        """What `look` finds in each page; a page can be damaged in a file that opens."""
         with _reading():
             pdf = pdfplumber.open(io.BytesIO(self._data))
         try:
             for number in numbers:
                 with _reading():
                     page = pdf.pages[number - 1]
-                    yield page
+                    found = look(page)
                     page.close()
+                yield found
         finally:
             pdf.close()
 
@@ -96,7 +93,7 @@ def _reading() -> Iterator[None]:
     with _lock:
         try:
             yield
-        except (BadPdf, GeneratorExit):
+        except BadPdf:
             raise
         except Exception as error:  # each library has errors of its own, and lets others through
             if "password" in f"{error!r}{error.__cause__!r}".lower():
@@ -104,19 +101,33 @@ def _reading() -> Iterator[None]:
             raise BadPdf("the PDF is damaged or cannot be read") from None
 
 
+def _look(page: Any) -> PageLook:
+    return PageLook(
+        page.extract_text() or "",
+        bool(page.images),
+        any(_is_table(table) for table in page.find_tables()),
+        _in_columns(page.extract_words()),
+        _image_share(page),
+    )
+
+
 def _is_table(table: Any) -> bool:
     return len(table.rows) >= TABLE_ROWS and max(len(row.cells) for row in table.rows) >= TABLE_COLUMNS
 
 
 def _image_share(page: Any) -> float:
-    """The largest part of the page that one image fills."""
-    area = float(page.width * page.height) or 1.0
-    shares = [0.0]
+    """The part of the page under some image: a picture may be stored in strips, or one drawn over another."""
+    covered: set[tuple[int, int]] = set()
     for image in page.images:
-        width = min(image["x1"], page.width) - max(image["x0"], 0)
-        height = min(image["bottom"], page.height) - max(image["top"], 0)
-        shares.append(max(width, 0) * max(height, 0) / area)
-    return max(shares)
+        across = _points(image["x0"], image["x1"], page.width)
+        covered.update((x, y) for y in _points(image["top"], image["bottom"], page.height) for x in across)
+    return len(covered) / _GRID**2
+
+
+def _points(start: float, end: float, side: float) -> range:
+    """The middles of the squares of the grid between the two."""
+    step = float(side) / _GRID or 1.0
+    return range(max(math.ceil(start / step - 0.5), 0), min(math.ceil(end / step - 0.5), _GRID))
 
 
 def _in_columns(words: list[dict]) -> bool:

@@ -17,7 +17,7 @@ A PDF can be read in two ways, an image and a text file in one.
 | a page has an image and no text | no visible character | visual | it is a scan |
 | a page has a ruled table | at least 2 rows and 2 columns | visual | as text, a value loses its row and its column |
 | a page has text in columns | an empty strip at least 12 points wide, in common to 3 successive lines | visual | tables without lines, and columns whose lines the text would mix; the mark of a list is not a column |
-| one image fills part of a page | over a fifth of its area | visual | it may say what the text does not |
+| images fill part of a page | over a fifth of its area, together | visual | it may say what the text does not |
 | none of these | – | textual | looking would cost more and tell no more |
 
 The thresholds are constants of `iris/harness/multimodal.py` and `iris/harness/pdf.py`; the tests hold them on the documents of `tests/fixtures/media`.

@@ -226,3 +226,11 @@ def test_max_pages_not_valid(wrong):
     with pytest.raises(SystemExit) as stop:
         main(["--max-pages", wrong])
     assert stop.value.code == 2
+
+
+def test_a_pdf_damaged_inside_a_page_does_not_stop_the_others(desk, docs):
+    (docs / "nota.md").write_text("La mensa apre alle 12.")
+    data = (MEDIA / "lineare.pdf").read_bytes().replace(b"/Type1/BaseFont", b"/Type1\x98BaseFont")
+    broken = desk.add("rotto.pdf", data=data)
+    report = desk.run(broken, str(docs / "nota.md"))
+    assert report.indexed_files == 1 and "damaged" in report.errors[broken]
