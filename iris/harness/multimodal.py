@@ -78,7 +78,7 @@ def build_content(
         if copy is None:
             raise BadImage("the image is not there")
         parts.append(ContentPart("text", image_label(ref.path)))
-        named = {"name": ref.path, "mime_type": copy.mime_type, "width": copy.width, "height": copy.height}
+        named = {"name": ref.path, "mime_type": copy.mime_type, "width": copy.width, "height": copy.height, "origin": copy.origin}
         parts.append(ContentPart("image", named))
     return parts
 

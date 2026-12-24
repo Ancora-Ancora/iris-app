@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -26,6 +27,7 @@ class Prepared:
     mime_type: str
     width: int
     height: int
+    origin: str = ""  # tells the file it was made from
 
 
 def kind_of(data: bytes) -> str | None:
@@ -58,7 +60,7 @@ def prepare(data: bytes, longest: int = LONGEST) -> Prepared:
     copy.thumbnail((longest, longest), Image.Resampling.LANCZOS)
     clean = Image.new(copy.mode, copy.size)  # nothing of the original but its pixels
     clean.paste(copy)
-    return encoded(clean, kind)
+    return replace(encoded(clean, kind), origin=hashlib.sha256(data).hexdigest())
 
 
 def encoded(picture: Image.Image, kind: str | None) -> Prepared:

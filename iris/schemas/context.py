@@ -54,7 +54,7 @@ def _provider_part(part: ContentPart, images: Images) -> dict:
         return {"type": "text", "text": part.payload}
     name = part.payload["name"]
     copy = images(name)
-    if copy is None:
+    if copy is None or part.payload.get("origin", copy.origin) != copy.origin:  # another file has its name now
         return {"type": "text", "text": f"[image: {PurePath(name).name} is no longer there]"}
     return {"type": "image", "mime_type": copy.mime_type, "data": copy.data}
 

@@ -28,7 +28,8 @@ class ExtractMode(StrEnum):
 
 @dataclass(frozen=True)
 class ContentPart:
-    """Of kind `text`, with the text; or `image`, with its name, type, width and height, never its bytes."""
+    """Of kind `text`, with the text; or `image`, with its name, type, width, height and
+    `origin`, which tells the file it was, never its bytes."""
 
     kind: str
     payload: Any

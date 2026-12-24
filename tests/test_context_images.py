@@ -23,6 +23,7 @@ from iris.schemas.memory import SessionState
 from iris.schemas.run import AgentRun, StopReason
 from iris.tools import build_registry
 from tests.draw_fixtures import MEDIA
+from PIL import Image
 
 NOTES = (MEDIA / "appunti.png").read_bytes()
 AT = datetime.fromisoformat("2026-12-18T10:00:00+01:00")
@@ -219,3 +220,16 @@ def test_what_cannot_be_attached_changes_nothing(files, names):
     with pytest.raises(NotAttachable):
         without = live(provider, None)
         without.ask(without.state().id, "Cosa?", attachments=["appunti.png"])
+
+
+def test_another_picture_under_the_name_of_one_deleted_is_not_sent(files, tmp_path):
+    from iris.schemas.context import Message, as_provider_dict
+
+    said = Message("user", files.content("Cosa vedi?", ["appunti.png"]))
+    assert [p["type"] for p in as_provider_dict(said, files.image)["content"]] == ["text", "text", "image"]
+    (kept,) = (tmp_path / "files").rglob("appunti.png")
+    kept.unlink()
+    Image.new("RGB", (300, 200), "blue").save(tmp_path / "appunti.png")
+    assert files.attach_file(str(tmp_path / "appunti.png")) == "appunti.png"
+    sent = as_provider_dict(said, files.image)["content"]
+    assert sent[-1] == {"type": "text", "text": "[image: appunti.png is no longer there]"}
