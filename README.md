@@ -278,6 +278,8 @@ mkdir -p documenti                               # put the files here, in subfol
 - An answer cites as `«words» [name.md#3]`. The program looks for those words in that passage, among those the
   conversation found (bold, italics, the shape of quotation marks and of spaces do not count), and prints `[source: ...]` or `[citation not verified: ...]` on standard error; the page
   shows them under the answer. A citation that holds proves the words, not the sentence built on them.
+  With the name of the document only, `«words» [name.md]`, the words are looked for in its passages found; `[name.md]`
+  without words is a mention, and `«words»` followed by a name without brackets or number is not checked.
 - Of two versions with different values IRIS is told to use the latest date. Nothing above the threshold means it is
   told to say that the documents do not say; a passage above it may still not hold the answer.
 - `document_recall` and `document_reciprocal_rank` (`iris/rag/retriever.py`) measure whether the right *document* was

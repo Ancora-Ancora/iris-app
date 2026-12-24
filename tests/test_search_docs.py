@@ -247,6 +247,51 @@ def test_a_name_with_spaces_without_brackets():
     assert (one.quoted, one.citation) == ("quattro giorni", None)
 
 
+def given(source, **texts):
+    """What a search found of one document: its passages by number, as `_10="..."`."""
+    segments = [{"id": f"{source}#{n[1:]}", "source": source, "date": "data non indicata", "text": t} for n, t in texts.items()]
+    return found_segments([run_with(json.dumps({"segments": segments}))])
+
+
+@pytest.mark.parametrize("where", [
+    "[a2025.md]", "(a2025.md)", "【a2025.md】", "[`a2025.md`]", "([a2025.md])", "**[a2025.md]**", ". [a2025.md]",
+    "[fonte: a2025.md]", "[vedi a2025.md]", "[cfr. a2025.md]", "[source: a2025.md]", "[a2023.md, a2025.md]",
+    "[a2023.md e a2025.md]", "[a2023.md#0, a2025.md]", "[a2025.md](a2025.md)", "[altro.md][a2025.md]",
+])  # fmt: skip
+def test_a_citation_that_names_only_the_document(versions, where):
+    [one] = checked(f"Sono «tre giorni» {where}.")
+    assert (one.quoted, one.citation.chunk_id, one.date) == ("tre giorni", "a2025.md#0", date(2025, 3, 10))
+    assert one.citation.source_ref == "a2025.md"
+
+
+@pytest.mark.parametrize("made_up", [
+    "«quattro giorni» [a2025.md]", "«tre giorni» [a2023.md]", "«tre giorni» [altro.md]", "«tre giorni» [hr/a2025.md]",
+    "«tre giorni» (note di casa.txt)", "«tre giorni» [orari e turni.md]", "«tre giorni» [Orari, estate.md]", "«tre giorni» [ALTRO.MD]",
+])  # fmt: skip
+def test_a_made_up_citation_of_a_document_is_shown(versions, made_up):
+    [one] = checked(made_up)
+    assert one.citation is None and one.date is None
+    held, still = checked(f"«tre giorni» [a2025.md#0]. Poi {made_up}")
+    assert held.citation and still == one
+
+
+@pytest.mark.parametrize("text", [
+    "Vedi [a2025.md].", "Il file (a2025.md) lo dice.", "«tre giorni» [a2025.md](https://x.it/a2025.md)", "«Cresta» [1]",
+    "«Cresta» [nota]", "«Cresta» (il file a2025.md è vecchio)", "«tre giorni» secondo a2025.md", "«Cresta» (https://x.it/a.md)",
+])  # fmt: skip
+def test_a_document_mentioned_is_not_a_citation(versions, text):
+    assert checked(text) == []
+
+
+@pytest.mark.parametrize("name", ["a [b], c.md", "orari e turni.md", "note (di casa).txt", "C#7.md", "vedi.md", "cfr.md", "vedi orari.md"])
+def test_the_first_segment_that_holds_the_words_is_the_one_cited(name):
+    found = given(name, _10="sono tre giorni", _2="ora tre giorni", _1="due giorni")
+    for where in (f"[{name}]", f"({name})", f"[fonte: {name}]", f"[altro.md, {name}]", f"[{name}; altro.md]"):
+        if where[1:-1] == name or "[" not in name:
+            [one] = check(f"«tre giorni» {where}", found)
+            assert (one.citation.chunk_id, one.citation.source_ref) == (f"{name}#2", name), where
+
+
 def test_several_citations_in_order_each_once(versions):
     text = "«due giorni» [a2023.md#0], ora «tre giorni» [a2025.md#0]. «Così» disse. Ripeto: «tre giorni» [a2025.md#0]."
     assert [c.quoted for c in checked(text)] == ["due giorni", "tre giorni"]
@@ -274,7 +319,9 @@ def test_long_answers_are_checked_quickly():
     start = time.perf_counter()
     for text in ("«" * 20_000, "«a" * 20_000, "«a»" * 20_000, "[" * 20_000, "«a» [" * 10_000, "«" + "«a»" * 20_000,
                  "«a» b" * 10_000, "a.md#1 " * 10_000, "«a» a.md#1 " * 3_000, "a" * 50_000 + ".md", "«a» " + "—" * 50_000,
-                 "«a» b a.md#1 " * 5_000, "«a» b).md#1 " * 10_000):  # fmt: skip
+                 "«a» b a.md#1 " * 5_000, "«a» b).md#1 " * 10_000,
+                 "«a» [b.md] " * 5_000, "«a» [" + "b " * 20_000 + ".md]", "«a» [" + "b.md, " * 10_000,
+                 "«a» [" + " " * 50_000, ("«a» [b" + " " * 450 + ".md]") * 2_000):  # fmt: skip
         check(text, {})
     assert time.perf_counter() - start < 3
 
