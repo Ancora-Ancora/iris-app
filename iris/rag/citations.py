@@ -1,6 +1,6 @@
 """The Citations of an answer, checked against the Segments its Conversation found.
 
-An answer cites as «words of the document» [name.md#3]; other ways to write it are read too, one that
+An answer cites as «words of the document» [name.md#3], or [name.pdf#p2] for a page it read; other ways to write it are read too, one that
 names only the document included: «words» [name.md]. Only the program says that a Citation holds.
 """
 
@@ -18,24 +18,26 @@ from iris.schemas.knowledge import Citation
 from iris.schemas.run import AgentRun
 
 TOOL = "search_docs"
+READER = "read_document"
+_SUFFIX = "md|txt|pdf|png|jpe?g|webp"  # of what can be cited
 UNDATED = "data non indicata"
 # An identifier with no brackets around it; one with "://" is a web address.
-_LOOSE = r"""(?<![^\s«»“”"()\[\]【】`*—–])[^\s«»“”"()\[\]【】`*—–]{1,200}\.(?:md|txt)#\d+(?:[-–]#?\d+)?"""
+_LOOSE = r"""(?<![^\s«»“”"()\[\]【】`*—–])[^\s«»“”"()\[\]【】`*—–]{1,200}\.(?:SUFFIX)#p?\d+(?:[-–]#?p?\d+)?""".replace("SUFFIX", _SUFFIX)
 # The words, then what may stand between them and the identifier, in brackets of any shape or in none.
 _QUOTED = re.compile(
     r'(?:«((?:[^«»]|«[^«»]*»)+)»|“([^“”]+)”|"([^"\n]+)")[\s.,;:*_`—–-]*'
-    r'(?=[\[(【]|[^«»“”"()\[\]【】\n]{1,200}\.(?:md|txt)#\d)',
+    rf'(?=[\[(【]|[^«»“”"()\[\]【】\n]{{1,200}}\.(?:{_SUFFIX})#p?\d)',
     re.I,
 )
 _WORDS = re.compile(r'(?:«((?:[^«»]|«[^«»]*»)+)»|“([^“”]+)”|"([^"\n]+)")')
 _SAME_SENTENCE = re.compile(r"(?:[^«»“”\"\[\]【】\n.!?;]|[.!?;](?!\s+[A-ZÀ-Þ]))*")
 _FAR = 300  # characters between words and an identifier: beyond, they are not of one citation
 _BRACKETS = re.compile(
-    r"\[([^\[\]\n]{1,500}#\d[^\[\]\n]{0,500})\]|\(([^()\[\]\n]{1,500}#\d[^()\[\]\n]{0,500})\)|【([^【】\n]{1,500}#\d[^【】\n]{0,500})】"
+    r"\[([^\[\]\n]{1,500}#p?\d[^\[\]\n]{0,500})\]|\(([^()\[\]\n]{1,500}#p?\d[^()\[\]\n]{0,500})\)|【([^【】\n]{1,500}#p?\d[^【】\n]{0,500})】"
 )
 _BARE = re.compile(
-    r"\[[^\[\]\n]{1,500}\.(?:md|txt)#\d[^\[\]\n]{0,500}\]|\([^()\[\]\n]{1,500}\.(?:md|txt)#\d[^()\[\]\n]{0,500}\)"
-    rf"|【[^【】\n]{{1,500}}\.(?:md|txt)#\d[^【】\n]{{0,500}}】|({_LOOSE})",
+    rf"\[[^\[\]\n]{{1,500}}\.(?:{_SUFFIX})#p?\d[^\[\]\n]{{0,500}}\]|\([^()\[\]\n]{{1,500}}\.(?:{_SUFFIX})#p?\d[^()\[\]\n]{{0,500}}\)"
+    rf"|【[^【】\n]{{1,500}}\.(?:{_SUFFIX})#p?\d[^【】\n]{{0,500}}】|({_LOOSE})",
     re.I,
 )
 _ALONE = re.compile(_LOOSE, re.I)
@@ -45,7 +47,9 @@ _OPENS, _LEADS = re.compile(rf"[\[(【]\s*{_LEAD}`?", re.I), re.compile(_LEAD, r
 _CLOSES = re.compile(r"`?\s*[\])】]")
 _AND = re.compile(r"\s*[,;]\s*|\s+e\s+")
 _LINK = re.compile(r"\([^()\s]*://")  # after a bracket: it was the text of a link
-_NAMED = re.compile(r"(.*)#(\d+)(?:\s*[-–]\s*#?(\d+))?")
+_NAMED = re.compile(r"(.*)#(p?)(\d+)(?:\s*[-–]\s*#?p?(\d+))?")  # `#3` is a Segment, `#p3` a page
+_DOCUMENT = re.compile(rf"\.(?:{_SUFFIX})$", re.I)
+_NUMBER = re.compile(r"p?\d+")
 _MARKS = str.maketrans(
     {"“": '"', "”": '"', "«": '"', "»": '"', "’": "'", "‘": "'", "`": None, "\u00ad": None, "\u2060": None, "\u2212": "-"}
 )
@@ -54,11 +58,13 @@ _EMPHASIS = re.compile(r"(?<![^\W_])[*_]+|[*_]+(?![^\W_])")  # around words, not
 
 @dataclass(frozen=True)
 class Segment:
-    """What a search gave of a Segment, read again from the Run."""
+    """What a search gave of a Segment, or the Tool that reads of a page, read again from the Run."""
 
     source_ref: str
     date: date | None
     text: str
+    page: int | None = None
+    seen: bool = False  # transcribed from an image
 
 
 @dataclass(frozen=True)
@@ -68,6 +74,8 @@ class Checked:
     quoted: str
     citation: Citation | None = None
     date: date | None = None
+    page: int | None = None
+    seen: bool = False
 
 
 Found = dict[str, set[Segment]]  # by identifier: a document indexed again may have given two texts
@@ -75,13 +83,14 @@ Documents = dict[str, list[str]]  # by document: the identifiers of its Segments
 
 
 def found_segments(runs: Iterable[AgentRun]) -> Found:
-    """The Segments the searches of these Runs gave to the model."""
+    """The Segments the searches of these Runs gave to the model, and the pages it read."""
     found: Found = {}
     for run in runs:
         for turn in run.turns:
             for call, result in zip(turn.proposed_calls, turn.results):
-                if call.name == TOOL and result.error is None:
-                    for name, segment in _given(result.content):
+                given = _GIVEN.get(call.name)
+                if given is not None and result.error is None:
+                    for name, segment in given(result.content):
                         found.setdefault(name, set()).add(segment)
     return found
 
@@ -90,9 +99,23 @@ def _given(content: str) -> Iterator[tuple[str, Segment]]:
     try:
         for item in json.loads(content)["segments"]:
             day = None if item["date"] == UNDATED else date.fromisoformat(item["date"])
-            yield item["id"], Segment(item["source"], day, item["text"])
-    except (ValueError, TypeError, KeyError):
+            yield item["id"], Segment(item["source"], day, item["text"], item.get("page"), item.get("seen", False))
+    except (ValueError, TypeError, KeyError, AttributeError):
         return
+
+
+def _pages(content: str) -> Iterator[tuple[str, Segment]]:
+    try:
+        read = json.loads(content)
+        source = read["source"]
+        for item in read["pages"]:
+            page = item["page"] if source.lower().endswith(".pdf") else None  # any other file has only one
+            yield item["id"], Segment(source, None, item["text"], page, item.get("seen", False))
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return
+
+
+_GIVEN = {TOOL: _given, READER: _pages}
 
 
 def check(answer: str, found: Found) -> list[Checked]:
@@ -133,7 +156,8 @@ def _checked(words: re.Match[str], names: list[str], found: Found) -> Checked:
     for name in names:
         for segment in found.get(name, ()):
             if _holds(quoted, segment.text):
-                return Checked(quoted, Citation(name, segment.source_ref, quoted), segment.date)
+                citation = Citation(name, segment.source_ref, quoted)
+                return Checked(quoted, citation, segment.date, segment.page, segment.seen)
     return Checked(quoted)
 
 
@@ -223,7 +247,7 @@ def _of_documents(inside: str, documents: Documents, mixed: bool = False) -> lis
 
 
 def _is_document(name: str) -> bool:
-    return name.lower().endswith((".md", ".txt")) and "://" not in name
+    return _DOCUMENT.search(name) is not None and "://" not in name
 
 
 def _listed(inside: str) -> Iterator[str]:
@@ -234,11 +258,12 @@ def _listed(inside: str) -> Iterator[str]:
     for part in re.split(r"\s*[,;]\s*|\s+e\s+", inside):
         if match := _NAMED.fullmatch(part):
             source = match[1] or source
-            first, last = int(match[2][:9]), int((match[3] or match[2])[:9])
+            page = match[2]
+            first, last = int(match[3][:9]), int((match[4] or match[3])[:9])
             for position in range(first, min(last, first + 20) + 1):
-                yield f"{source}#{position}"
-        elif source and part.isdecimal():
-            yield f"{source}#{part}"
+                yield f"{source}#{page}{position}"
+        elif source and _NUMBER.fullmatch(part):
+            yield f"{source}#{page}{part.removeprefix('p')}"
 
 
 def _holds(quoted: str, text: str) -> bool:
@@ -263,6 +288,11 @@ def source_lines(answer: str, runs: Iterable[AgentRun]) -> list[str]:
         if one.citation is None:
             lines.append(one_line(f"[citation not verified: {one.quoted}]"))
         else:
-            day = one.date.isoformat() if one.date else "no date"
-            lines.append(one_line(f"[source: {one.citation.source_ref}, {day}: «{one.quoted}»]"))
+            origin = [one.citation.source_ref]
+            if one.page is not None:
+                origin.append(f"page {one.page}")
+            origin.append(one.date.isoformat() if one.date else "no date")
+            if one.seen:
+                origin.append("read from an image")
+            lines.append(one_line(f"[source: {', '.join(origin)}: «{one.quoted}»]"))
     return lines

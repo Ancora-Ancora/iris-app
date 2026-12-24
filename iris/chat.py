@@ -19,6 +19,7 @@ except ImportError:  # e.g. Windows, whose terminal edits the line itself
 from iris.accounts import open_accounts
 from iris.config import ConfigError, Settings, context_policy, load_settings
 from iris.exchange import Exchange, Limits, read_exchanges
+from iris.files import open_files
 from iris.gates.approval import ApprovalGate, ask_on_terminal, deny_all
 from iris.harness.budget import Meter
 from iris.harness.context_archive import ContextArchive
@@ -26,6 +27,7 @@ from iris.harness.context_manager import ContextManager
 from iris.harness.database import DatabaseError
 from iris.harness.gateway import ProviderError, create_provider
 from iris.harness.loop import AgentLoop
+from iris.harness.multimodal import Readings
 from iris.harness.problems import one_line
 from iris.harness.prompt_loader import load_system_prompt
 from iris.harness.state_manager import Changed, Checkpoint, StateManager
@@ -39,7 +41,7 @@ from iris.run_output import context_log, documents_warning, limits_warning, meas
 from iris.schemas.context import BUDGET_EXCEEDED
 from iris.schemas.run import AgentRun, StopReason
 from iris.schemas.text import is_blank, visible_only, writable
-from iris.tools import build_registry
+from iris.tools import build_registry, read_document
 from iris.verification.goal import without_marker
 
 _Pursue = Callable[[str], AgentRun]
@@ -178,7 +180,9 @@ def _open(args: argparse.Namespace) -> tuple[Settings, Kept, ContextManager, _Pu
     web = web_search(settings)
     archive = ContextArchive(limit) if found is None else found.archive
     indexed = Documents(settings).now()
-    registry = build_registry(kept.store, archive, kept.memory, indexed.retriever, web and web(meter))
+    files = open_files(settings)
+    reader = read_document.make(files, meter, settings.model, Readings(settings.readings_path))
+    registry = build_registry(kept.store, archive, kept.memory, indexed.retriever, web and web(meter), reader)
     gate = ApprovalGate(registry, deny_all if args.nega else ask_on_terminal)
     context = ContextManager(
         identity,

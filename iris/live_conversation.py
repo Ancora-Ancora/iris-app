@@ -20,6 +20,7 @@ from typing import Any
 from iris.config import ConfigError
 from iris.accounts import Accounts
 from iris.exchange import Answer, Asked, Exchange, Failure, Fault, Limits, read_exchanges
+from iris.files import Files
 from iris.gates.approval import ApprovalGate
 from iris.harness.budget import Meter
 from iris.harness.context_archive import ContextArchive
@@ -27,6 +28,7 @@ from iris.harness.context_manager import ContextManager
 from iris.harness.database import DatabaseError
 from iris.harness.gateway import LLMProvider
 from iris.harness.loop import AgentLoop
+from iris.harness.multimodal import Readings
 from iris.harness.problems import one_line
 from iris.harness.state_manager import Changed, Checkpoint, Saved
 from iris.harness.tool_turn import DENIED, Outcome
@@ -44,7 +46,7 @@ from iris.schemas.memory import MemoryEntry, UserProfile
 from iris.schemas.run import AgentRun, Turn
 from iris.schemas.text import is_blank, writable
 from iris.schemas.tools import RiskLevel, ToolResult, ToolSpec
-from iris.tools import build_registry, send_message
+from iris.tools import build_registry, read_document, send_message
 from iris.tools.registry import ToolRegistry
 
 _LATEST = 50  # Memories and Runs shown
@@ -254,6 +256,8 @@ class _Conversation:
         exchanges: tuple[Exchange, ...] = (),
         documents: Documents | None = None,
         web: Callable[[Meter], Tool] | None = None,
+        files: Files | None = None,
+        readings: Readings | None = None,
     ) -> None:
         controller = self.controller = _PausingController(shared)
         memory = None if kept is None else kept.memory
@@ -273,6 +277,7 @@ class _Conversation:
                 memory,
                 None if documents is None else documents.now().retriever,
                 web and web(self.meter),
+                files and read_document.make(files, self.meter, model, readings),
             ),
             lambda outcome: on_step(self, outcome),
             lambda: self.provider.abandoned,
@@ -353,6 +358,8 @@ class LiveConversation:
         accounts: Accounts | None = None,
         documents: Documents | None = None,
         web: Callable[[Meter], Tool] | None = None,
+        files: Files | None = None,
+        readings: Readings | None = None,
         on_run: Callable[[AgentRun, ContextMeasures], None] | None = None,
         spawn: Callable[[Callable[[], None]], None] = _start_thread,
     ) -> None:
@@ -380,6 +387,8 @@ class LiveConversation:
             exchanges,
             documents,
             web,
+            files,
+            readings,
         )
         self._open = self._new()
         self._at_start = None if kept is None else self._open.at_start  # what is kept outlives each one

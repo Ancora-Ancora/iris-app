@@ -12,7 +12,7 @@ SPEC = ToolSpec(
     description=(
         "Sets a reminder. due_at needs a date and a time with UTC offset (for example "
         "2026-01-20T10:00:00+01:00), worked out from the current date. If the person gave no "
-        "time, ask them instead of calling this tool."
+        "time, ask them instead of calling this tool. Taken from a file, its text names the file."
     ),
     parameters={
         "type": "object",

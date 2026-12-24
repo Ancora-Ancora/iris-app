@@ -16,6 +16,8 @@ from dataclasses import replace
 from iris.accounts import open_accounts
 from iris.config import ConfigError, context_policy, load_settings
 from iris.effects import print_effects
+from iris.files import open_files
+from iris.harness.multimodal import Readings
 from iris.harness.database import DatabaseError
 from iris.harness.gateway import ProviderError, create_provider
 from iris.harness.problems import one_line
@@ -157,6 +159,8 @@ def _run(args: argparse.Namespace) -> int:
             accounts=open_accounts(settings, kept),
             documents=documents,
             web=web_search(settings),
+            files=open_files(settings),
+            readings=Readings(settings.readings_path),
             on_run=report.run_ended if args.verbose else None,
         )
         listener = open_socket(port)

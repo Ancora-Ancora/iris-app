@@ -513,13 +513,13 @@ def test_tight_budget(pipe, capsys, monkeypatch, tmp_path):
     monkeypatch.setenv("IRIS_CONTEXT_MAX_TOKENS", "90000")
     (tmp_path / "identity.md").write_text(SYSTEM)
     pipe("".join(("!" if e.protected else "") + e.request + "\n" for e in EXCHANGES))
-    assert main(["--identity", "identity.md", "--budget", "2400", "--verbose"]) == 0
+    assert main(["--identity", "identity.md", "--budget", "2850", "--verbose"]) == 0
     err = capsys.readouterr().err
     sizes = [int(n) for n in re.findall(r"^\[context \d+: about (\d+) tokens", err, re.M)]
     assert len(sizes) == len(sample.requests) == len(EXCHANGES)
-    assert max(sizes) <= 2400
+    assert max(sizes) <= 2850
     assert "[compaction: " in err
-    assert "IRIS_MAX_TOOL_RESULT_TOKENS (2000) is above half of IRIS_CONTEXT_MAX_TOKENS (2400)" in err
+    assert "IRIS_MAX_TOOL_RESULT_TOKENS (2000) is above half of IRIS_CONTEXT_MAX_TOKENS (2850)" in err
 
 
 def test_measures_after_every_answer_with_verbose(script, pipe, capsys):
@@ -541,13 +541,13 @@ def test_too_much_protected_content(script, pipe, capsys, monkeypatch):
     monkeypatch.setenv("IRIS_MAX_TOOL_RESULT_TOKENS", "500")
     provider = script(answer("ok"))
     pipe("!" + "keep this " * 250 + "\n" + "!" + "and this " * 250 + "\nTwo\n")
-    assert main(["--budget", "3530"]) == 0
+    assert main(["--budget", "3980"]) == 0
     captured = capsys.readouterr()
     assert len(provider.requests) == 1
     assert captured.out.count("the context does not fit its budget") == 2
     lines = captured.err.splitlines()
     assert lines.count(HINT) == 2
-    assert lines[lines.index(HINT) - 1].startswith("stop: error (context budget of 3530 tokens")
+    assert lines[lines.index(HINT) - 1].startswith("stop: error (context budget of 3980 tokens")
 
 
 def test_no_hint_for_another_error(script, pipe, capsys):

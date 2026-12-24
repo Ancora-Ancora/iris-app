@@ -8,7 +8,7 @@ from iris.schemas.tools import RiskLevel, ToolSpec
 
 SPEC = ToolSpec(
     name="save_note",
-    description="Saves a note for the person, with optional tags.",
+    description="Saves a note for the person, with optional tags. Taken from a file, it names the file.",
     parameters={
         "type": "object",
         "properties": {

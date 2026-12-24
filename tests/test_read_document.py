@@ -1,0 +1,221 @@
+import json
+from datetime import datetime, timezone
+
+import pytest
+
+from iris.config import load_settings
+from iris.files import Files
+from iris.gates.approval import ApprovalGate
+from iris.harness.budget import Meter, RunBudget
+from iris.harness.context_archive import ContextArchive
+from iris.harness.context_manager import ContextManager
+from iris.harness.gateway import ProviderError
+from iris.harness.loop import AgentLoop
+from iris.harness.multimodal import Readings
+from iris.harness.scripted import ScriptedProvider, answer, calls
+from iris.mock_backend.store import Store
+from iris.rag.citations import check, found_segments, source_lines
+from iris.schemas.llm import ToolCall, Usage
+from iris.schemas.run import AgentRun, StopReason, Turn
+from iris.schemas.tools import RiskLevel, ToolResult
+from iris.tools import build_registry, read_document
+from tests.draw_fixtures import MEDIA, PROSE, pdf, prose, scanned
+
+NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
+PAGE = "Distanza: 115 km\nDurata: 2 ore"
+
+
+@pytest.fixture
+def desk(tmp_path):
+    """The files of one Owner, and a call of the Tool with a scripted model."""
+
+    class Desk:
+        docs = tmp_path / "docs"
+        files = Files(tmp_path / "files", "anna", docs)
+        meter = Meter(ScriptedProvider([answer(PAGE, Usage(2600, 40))]), "m")
+        readings = Readings(tmp_path / "readings")
+
+        @property
+        def sent(self):
+            return self.meter._provider.requests
+
+        def model(self, *steps):
+            self.meter = Meter(ScriptedProvider(steps), "m")
+
+        def registry(self):
+            reader = read_document.make(self.files, self.meter, "m", self.readings)
+            return build_registry(Store(), ContextArchive(), reader=reader)
+
+        def read(self, path, **more):
+            return self.registry().execute(ToolCall("c", "read_document", json.dumps({"path": path, **more})))
+
+    Desk.docs.mkdir()
+    return Desk()
+
+
+def test_a_request_on_a_pdf_goes_through_the_registry(desk):  # AC6
+    desk.files.attach("scheda.pdf", (MEDIA / "scansione.pdf").read_bytes())
+    registry = desk.registry()
+    assert registry.risk("read_document") is RiskLevel.READ_ONLY
+    model = ScriptedProvider(
+        [calls(("read_document", {"path": "allegati/scheda.pdf", "pages": [2]})), answer("«115 km» [scheda.pdf#p2]")]
+    )
+    gate = ApprovalGate(registry, lambda call: pytest.fail("nobody is asked"))
+    run = AgentLoop(model, registry, gate, ContextManager("I")).run("Quanto dista?")
+    assert run.stop_reason is StopReason.COMPLETED
+    given = json.loads(run.turns[0].results[0].content)
+    assert list(given)[:4] == ["source", "mode", "rule", "cost"]
+    assert (given["source"], given["mode"]) == ("scheda.pdf", "visual")
+    assert given["rule"] == "page 2 is an image without text"
+    assert given["cost"]["input_tokens"] == 2600 and given["cost"]["requests"] == 1
+    assert given["pages"] == [{"id": "scheda.pdf#p2", "page": 2, "seen": True, "text": PAGE}]
+    assert desk.meter.budget.snapshot().tokens_used == 2640
+
+
+def test_a_document_read_by_its_text(desk):
+    (desk.docs / "sub").mkdir()
+    (desk.docs / "sub" / "lineare.pdf").write_bytes((MEDIA / "lineare.pdf").read_bytes())
+    given = json.loads(desk.read("sub/lineare.pdf").content)
+    assert (given["source"], given["mode"], given["cost"]["input_tokens"]) == ("sub/lineare.pdf", "text", 0)
+    assert [p["id"] for p in given["pages"]] == ["sub/lineare.pdf#p1", "sub/lineare.pdf#p2"]
+    assert "seen" not in given["pages"][0]
+    assert desk.sent == []
+
+
+def test_at_most_ten_pages_are_looked_at(desk):
+    (desk.docs / "lungo.pdf").write_bytes(pdf([scanned([f"pagina {n}"]) for n in range(1, 13)]))
+    refused = desk.read("lungo.pdf", mode="visual")
+    assert "at most 10" in refused.error and "12" in refused.error
+    assert desk.sent == []
+    assert desk.read("lungo.pdf", pages=list(range(1, 11))).error is None
+    assert len(desk.sent) == 10
+    assert desk.read("lungo.pdf").error is None  # two are left to look at, the others were kept
+    assert len(desk.sent) == 12
+
+
+@pytest.mark.parametrize("path", ["/etc/passwd", "../segreto.md", "link.md", "../files/bruno/allegati/x.png"])
+def test_nothing_is_read_outside(desk, tmp_path, path):
+    (tmp_path / "segreto.md").write_text("segreto")
+    (desk.docs / "link.md").symlink_to(tmp_path / "segreto.md")
+    Files(tmp_path / "files", "bruno").attach("x.png", (MEDIA / "appunti.png").read_bytes())
+    refused = desk.read(path)
+    assert refused.content == "" and "not a document nor an attachment" in refused.error
+    assert desk.sent == []
+
+
+def test_files_that_cannot_be_read_are_errors(desk):
+    whole = (MEDIA / "lineare.pdf").read_bytes()
+    (desk.docs / "rotto.pdf").write_bytes(whole[:400])
+    (desk.docs / "chiuso.pdf").write_bytes(pdf([prose(PROSE)], locked=True))
+    (desk.docs / "buono.pdf").write_bytes(whole)
+    (desk.docs / "foglio.xlsx").write_bytes(b"PK")
+    for path, more, why in (
+        ("rotto.pdf", {}, "damaged"),
+        ("chiuso.pdf", {}, "password"),
+        ("buono.pdf", {"pages": [7]}, "2 pages"),
+        ("manca.pdf", {}, "not there"),
+        ("foglio.xlsx", {}, "only PDF"),
+        ("buono.pdf", {"mode": "ocr"}, "mode"),
+        ("buono.pdf", {"pages": [0]}, "pages"),
+    ):
+        assert why in desk.read(path, **more).error
+
+
+def test_a_model_that_fails_is_an_error_without_its_text(desk):
+    (desk.docs / "s.pdf").write_bytes((MEDIA / "scansione.pdf").read_bytes())
+    desk.model(ProviderError("the text of the vendor"))
+    refused = desk.read("s.pdf")
+    assert "could not be reached" in refused.error and "vendor" not in refused.error
+
+
+def test_nothing_is_asked_with_the_budget_used_up(desk):
+    (desk.docs / "s.pdf").write_bytes((MEDIA / "scansione.pdf").read_bytes())
+    desk.meter.budget = RunBudget(max_tokens=10)
+    desk.meter.budget.charge(Usage(10, 0), "m")
+    refused = desk.read("s.pdf")
+    assert "spending limit" in refused.error and desk.sent == []
+
+
+def test_the_tools_that_save_ask_for_the_origin(desk):
+    said = {s.name: s.description for s in desk.registry().specs()}
+    assert all("Taken from a file" in said[name] for name in ("save_note", "set_reminder"))
+
+
+def given_page(source="scheda.pdf", pages=((2, PAGE),), seen=True):
+    shown = [{"id": f"{source}#p{n}", "page": n, "text": text} | ({"seen": True} if seen else {}) for n, text in pages]
+    content = json.dumps({"source": source, "mode": "visual", "pages": shown})
+    turn = Turn(1, [ToolCall("c", "read_document", "{}")], [ToolResult("c", content, None)], None)
+    return AgentRun("r", [turn], "x", StopReason.COMPLETED, Usage(0, 0), NOW, NOW)
+
+
+@pytest.mark.parametrize(
+    "answered",
+    [
+        "Sono «115 km» [scheda.pdf#p2].",
+        "Sono «115 km» [scheda.pdf#p1, #p2].",
+        "Sono «115 km» [scheda.pdf#p1, p2].",
+        "Sono «115 km» [scheda.pdf#p1-2].",
+        "Sono «115 km» [scheda.pdf#p1-p2].",
+        "Sono «115 km» (scheda.pdf#p2).",
+        "Sono «115 km» scheda.pdf#p2",
+        "Sono «115 km» [scheda.pdf].",
+        "Sono 115 km. «115 km» [`scheda.pdf#p2`]",
+    ],
+)
+def test_a_citation_of_a_page_holds(answered):
+    (one,) = check(answered, found_segments([given_page()]))
+    assert one.citation is not None
+    assert (one.citation.source_ref, one.page, one.seen, one.date) == ("scheda.pdf", 2, True, None)
+
+
+@pytest.mark.parametrize("name", ["scheda tecnica (1).pdf", "foto #2.jpeg", "a, b.webp", "x.PNG"])
+def test_names_of_every_kind_are_cited(name):
+    found = found_segments([given_page(name)])
+    for answered in (f"«115 km» [{name}#p2]", f"«115 km» [{name}]"):
+        (one,) = check(answered, found)
+        assert one.citation is not None and one.citation.source_ref == name
+
+
+@pytest.mark.parametrize(
+    "answered", ["«115 km» [scheda.pdf#p9]", "«115 km» [scheda.pdf#2]", "«116 km» [scheda.pdf#p2]", "«115 km» [altro.pdf]"]
+)
+def test_a_citation_of_a_page_that_does_not_hold(answered):
+    (one,) = check(answered, found_segments([given_page()]))
+    assert one.citation is None
+
+
+def test_a_page_mentioned_without_words_is_not_verified_and_a_document_is_a_mention():
+    found = found_segments([given_page()])
+    assert [c.quoted for c in check("Vedi [scheda.pdf#p2].", found)] == ["[scheda.pdf#p2]"]
+    assert check("Vedi [scheda.pdf].", found) == []
+
+
+def test_the_origin_says_page_and_image():
+    assert source_lines("«115 km» [scheda.pdf#p2]", [given_page()]) == [
+        "[source: scheda.pdf, page 2, no date, read from an image: «115 km»]"
+    ]
+    plain = given_page("nota.md", ((1, PAGE),), seen=False)
+    assert source_lines("«115 km» [nota.md#p1]", [plain]) == ["[source: nota.md, no date: «115 km»]"]
+    photo = given_page("foto.png", ((1, PAGE),))
+    assert source_lines("«115 km» [foto.png]", [photo]) == ["[source: foto.png, no date, read from an image: «115 km»]"]
+
+
+def test_an_archived_reading_can_still_be_cited(desk):
+    long = "\n".join(f"riga {n} della pagina con molte parole" for n in range(900)) + "\nDistanza: 115 km"
+    (desk.docs / "lungo.txt").write_text(long)
+    registry = desk.registry()
+    model = ScriptedProvider([calls(("read_document", {"path": "lungo.txt"})), answer("«115 km» [lungo.txt#p1]")])
+    run = AgentLoop(model, registry, ApprovalGate(registry), ContextManager("I")).run("Quanto?")
+    assert "archived result" in model.requests[1][0][-1]["content"]
+    assert check(run.final_message, found_segments([run]))[0].citation is not None
+
+
+def test_the_commands_offer_it(fake_provider, capsys):
+    from iris import agent_hello, tools_hello
+
+    agent_hello.main(["ciao"])
+    offered = [t["name"] for t in fake_provider.tools_seen[-1]]
+    assert len(offered) == 9 and "read_document" in offered
+    tools_hello.main(["ciao"])
+    assert len(fake_provider.tools_seen[-1]) == 5
+    assert load_settings().files_path.name == "files"

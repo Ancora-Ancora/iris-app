@@ -165,11 +165,11 @@ def test_call_proposed_after_a_denial_is_shown_as_not_run(script, ask, capsys):
 READ = ("read_archive", {"ref": "arc-9"})
 
 
-def test_first_request_offers_eight_tools_and_reading_asks_nobody(script, ask):
+def test_first_request_offers_nine_tools_and_reading_asks_nobody(script, ask):
     provider = script(calls(READ), answer("Done."))
     assert main(["Read it"]) == 0
     names = [t["function"]["name"] if "function" in t else t["name"] for t in provider.requests[0][1]]
-    assert len(names) == 8 and names[-3:] == ["read_archive", "remember", "update_profile"]
+    assert len(names) == 9 and names[-4:] == ["read_archive", "read_document", "remember", "update_profile"]
     assert ask == []
 
 
