@@ -269,7 +269,7 @@ mkdir -p documenti                               # put the files here, in subfol
   `name: value` a line. A date that cannot be read is an error of that file; text between two rules with neither
   a date nor a title is text of the document. A date that is indented or in a list is an error too, unless it
   is under another name (`meta:`): then it is not the document's. `data:` is the same as `date:`, and only the form
-  `2025-03-10` counts: any other (`10/03/2025`), two different dates, or a date written `date = ...` or `**Data:** ...`
+  `2025-03-10` counts: any other (`10/03/2025`), two different dates, or a date written `date = ...`, `**Data:** ...` or `* data: ...`
   is an error of that file. Other names (`created:`, `data di pubblicazione:`) are ignored. Without one the date is unknown: that of the file on disk is never used.
 - The whole-folder command also drops the documents that are no longer there. A file with an error is not indexed;
   one whose embeddings failed stays as it was. A file outside the folder is refused.

@@ -28,11 +28,13 @@ _LARGEST = 5_000_000  # bytes
 _KEY = re.compile(r"""["']?([\w.][\w .-]*?)["']?[ \t]*:(?:\s+(.*))?$""")  # a line `name: value` of a header
 _CLOSE = re.compile(r"""["']?(date|data|title)["']?[ \t]*:(\S.*)$""", re.I)  # the same with no space: only these, `10:30` is text
 _MORE = re.compile(r"\s|- |#|$")  # and a line that goes on from it
-_INNER = re.compile(r"""(?:\s+(?:-\s+)?|-\s+)["']?dat[ea]["']?[ \t]*:""", re.I)  # a date in such a line
-# A pair in another shape, `name = value` or `**name:** value`: its name, and the digit its value begins with.
+_INNER = re.compile(r"""(?:\s+(?:[-*+]\s+)?|-\s+)["']?dat[ea]["']?[ \t]*:""", re.I)  # a date in such a line
+_STARRED = re.compile(r"[*+]\s+")  # a list too, but not one of a header
+_NAME = r"([\w.](?:[\w .-]*[\w.-])?)"
+# A pair in another shape: `name = value`, `**name:** value`, `**name**: value`, `**name: value**`.
 _OTHER = re.compile(
-    r"""(\s+(?:-\s+)?|-\s+)?(?:["']?([\w.](?:[\w .-]*[\w.-])?)["']?[ \t]*="""
-    r"""|([*_]{1,2})([\w.](?:[\w .-]*[\w.-])?)(?::\3|\3[ \t]*:))\s*["']?(\d?)"""
+    rf"""(\s+(?:[-*+]\s+)?|-\s+)?(?:["']?{_NAME}["']?[ \t]*="""
+    rf"""|([*_]{{1,3}}){_NAME}[ \t]*(?:[:=]\3|\3[ \t]*[:=]|[:=](?=.*\3[ \t]*$)))"""
 )
 _PARENT = re.compile(r"\s*(?:[#|>].*)?$")  # the value of a name whose own lines follow
 _JOINED = str.maketrans("", "", "\u00ad\u2060")  # inside a word: not even a space
@@ -115,8 +117,8 @@ def _header(text: str) -> tuple[date | None, str]:
     whole, prose, sentence = True, False, False
     parent = misplaced = misshapen = False
     for line in lines[:end]:
-        other = _OTHER.match(line)
-        shaped = other is not None and _named(other[2] or other[4]) == "date"
+        other, within, dated = _other(line)
+        shaped = other == "date"
         if not shaped and (found := _KEY.match(line) or _CLOSE.match(line)):
             names.add(name := _named(found[1]))
             if name == "date":
@@ -124,8 +126,8 @@ def _header(text: str) -> tuple[date | None, str]:
             parent = _PARENT.match(found[2] or "") is not None
             continue
         inner = _INNER.match(line) is not None
-        if shaped and other[5]:
-            inner, misshapen = inner or bool(other[1]), misshapen or not other[1]
+        if shaped and dated:
+            inner, misshapen = inner or within, misshapen or not (within or (parent and _STARRED.match(line)))
         prose = prose or not _MORE.match(line)
         sentence = sentence or not (other or _MORE.match(line))
         if not names or prose:
@@ -150,6 +152,19 @@ def _header(text: str) -> tuple[date | None, str]:
     if len(declared) > 1:
         raise _BadFile("it declares two different dates: leave one, written as 2025-03-10")
     return next(iter(declared), None), "\n".join(lines[end + 1 :])
+
+
+def _other(line: str) -> tuple[str | None, bool, bool]:
+    """The name of a pair in another shape, if it is indented or in a list, and if its value has a digit."""
+    starred = _STARRED.match(line)
+    start = starred.end() if starred else 0
+    if found := _OTHER.match(line, start):
+        name, value, within = found[2] or found[4], line[found.end() :], found[1] is not None
+    elif starred and (found := _KEY.match(line, start) or _CLOSE.match(line, start)):
+        name, value, within = found[1], found[2] or "", False
+    else:
+        return None, False, False
+    return _named(name), within, re.search(r"\d", value) is not None
 
 
 def _named(name: str) -> str:
