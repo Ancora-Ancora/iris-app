@@ -663,7 +663,7 @@ async function send(text, { fromBox }) {
     if (fromBox && chosen.length > 0) drawRefusal("attachment_alone");
     return;
   }
-  const files = fromBox ? chosen : [];
+  const files = fromBox ? [...chosen] : []; // those of now: a dialog still open may add others
   const request = { conversation, text, keep: keep.checked, attachments: [] };
   let refused = "";
   const code = await during(async () => {
@@ -679,7 +679,7 @@ async function send(text, { fromBox }) {
   });
   if (code === null) {
     if (files.length > 0) {
-      chosen = [];
+      chosen = chosen.filter((file) => !files.includes(file));
       keepingFocus(drawChosen);
     }
     if (fromBox && draft.value.startsWith(text)) {
