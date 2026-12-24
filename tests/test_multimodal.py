@@ -228,3 +228,13 @@ def test_an_enormous_page_is_drawn_small(tmp_path):
 def test_a_photo_named_as_something_else_is_read_as_what_it_is(tmp_path):
     ref = made(tmp_path, jpeg(picture(["x"])), "foto.txt")
     assert ref.mime_type == "image/jpeg"
+
+
+def test_a_reading_kept_whole_needs_no_model(tmp_path, monkeypatch):
+    from iris.harness import multimodal
+
+    monkeypatch.setenv("IRIS_MODEL", "m")
+    monkeypatch.setattr(multimodal, "create_provider", lambda settings: pages_answered("uno"))
+    assert extract(fixture("appunti.png")).content == "uno"
+    monkeypatch.setattr(multimodal, "create_provider", lambda settings: pytest.fail("a model is made"))
+    assert extract(fixture("appunti.png")).cost_hint.kept

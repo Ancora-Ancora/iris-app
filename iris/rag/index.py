@@ -241,6 +241,8 @@ class DocumentIndex:
                     metadatas=[
                         {"source": c.source_ref, "position": c.position, "digest": digest, "of": len(chunks)}
                         | ({} if c.date is None else {"date": _number(c.date)})
+                        | ({} if c.page is None else {"page": c.page})
+                        | ({"seen": True} if c.seen else {})
                         for c in part
                     ],
                 )
@@ -273,7 +275,10 @@ class DocumentIndex:
         if found is None:
             return []
         rows = zip(found["ids"][0], found["documents"][0], found["metadatas"][0], found["distances"][0], strict=True)
-        return [Chunk(i, text, m["source"], m["position"], 1 - d, _date(m.get("date"))) for i, text, m, d in rows]
+        return [
+            Chunk(i, text, m["source"], m["position"], 1 - d, _date(m.get("date")), m.get("page"), m.get("seen", False))
+            for i, text, m, d in rows
+        ]
 
     def _metadatas(self) -> list[dict]:
         return self._reading(lambda segments: segments.get(include=["metadatas"])["metadatas"], [])

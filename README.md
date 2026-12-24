@@ -251,13 +251,14 @@ printf 'Cerca notizie su Python\nRiassumile\n' | .venv/bin/python -m iris.chat
 - A character that the encoding of standard output cannot hold is printed as `?`. When standard
   output is closed (e.g. `| head -1`) the chat ends as at the end of the input.
 
-Documents (`07-framework-rag-b`): IRIS searches your `.md` and `.txt` files and cites them.
+Documents (`07-framework-rag-b`): IRIS searches your texts (`.md`, `.txt`), PDFs and images (`.png`, `.jpg`, `.webp`) and cites them.
 
 ```bash
 mkdir -p documenti                               # put the files here, in subfolders too
 .venv/bin/python -m iris.rag.ingest              # index the whole folder; again after any change
 .venv/bin/python -m iris.rag.ingest documenti/a.md   # these files only
 .venv/bin/python -m iris.rag.ingest --anew       # everything again, e.g. when a search misses what is there
+.venv/bin/python -m iris.rag.ingest --max-pages 80   # let up to 80 pages of PDFs and images be shown to the model (default 50)
 .venv/bin/python -m iris.agent_hello "Quanti giorni posso lavorare da casa?"
 .venv/bin/python -m iris.demo_conoscenza         # no key, no network; also: citazione, assente, versioni
 ```
@@ -272,6 +273,13 @@ mkdir -p documenti                               # put the files here, in subfol
   `2025-03-10` counts: any other (`10/03/2025`) or two different dates are an error of that file, and so is a date
   written `date = ...`, `**Data:** ...` or `* data: ...` with a digit in it. With no digit (`data = da definire`), or with a
   sentence between the same two rules, these last ones stay text of the document, which has no date. Other names (`created:`, `data di pubblicazione:`) are ignored. Without one the date is unknown: that of the file on disk is never used.
+- A PDF of running text is read on this computer. One with a table, columns, a scan or a large image, and every
+  image, is **shown to the model a page at a time**, which costs a request a page, outside `IRIS_BUDGET_MAX_COST`:
+  the command says how many pages before sending any, and above 50 sends none unless `--max-pages` says so. A page
+  is read once, also with `--anew`, until the file or `IRIS_MODEL` changes. When the model cannot read a file its
+  earlier passages stay. How the choice is made: `docs/reading.md`.
+- The date of a PDF or an image is the one in its name, `verbale-2023-11-28.pdf`; with none, one that is not a day or
+  two that differ, it is unknown.
 - The whole-folder command also drops the documents that are no longer there. A file with an error is not indexed;
   one whose embeddings failed stays as it was. A file outside the folder is refused.
 - With another `IRIS_EMBEDDING_MODEL`, or a damaged index, the whole-folder command makes a new index, which takes
