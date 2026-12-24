@@ -308,8 +308,8 @@ Images and PDFs (`08-multimodal-a`): attach them to a request, and IRIS reads th
 
 - In `iris.chat`, `/attach FILE` sends the file with the next message.
 - Images (PNG, JPEG, WebP) and PDFs, up to 20 MB each and 4 in a request. A copy is kept in `IRIS_FILES`, readable
-  by you only, until you delete it; one with the same name replaces nothing (`appunti-2.png`). A damaged file, or a
-  PDF with a password, is refused at once.
+  by you only, until you delete it; one with the same name replaces nothing (`appunti-2.png`). A damaged file, a
+  PDF with a password or an image of over about 89 million pixels is refused at once.
 - **An image attached is sent to the model**, turned upright, reduced to 2048 pixels a side and without its place and
   camera, with every request of the conversation until the context is compacted: from then on only its name stays,
   unless the message was protected with `!`. A photo takes about 1,000 to 5,000 tokens at each request.

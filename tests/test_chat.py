@@ -14,7 +14,7 @@ import pytest
 
 import iris.chat
 from iris.chat import main
-from iris.config import PROJECT_ROOT, ConfigError
+from iris.config import PROJECT_ROOT, ConfigError, load_settings
 from iris.harness.gateway import LLMProvider, ProviderError
 from iris.harness.sample import EXCHANGES, SYSTEM, SampleProvider, simulated_summary
 from iris.harness.scripted import FakeClock, ScriptedProvider, answer, calls
@@ -680,6 +680,7 @@ def test_a_request_takes_four_files(script, pipe, capsys, tmp_path):
     err = capsys.readouterr().err
     assert err.count("[attached: ") == 5 and "at most 4 files" in err
     assert len(images_of(provider.requests[0])) == 4
+    assert [p.name for p in load_settings().files_path.rglob("foto 4*")] == []
 
 
 def test_a_saved_conversation_with_an_image_is_taken_up(script, pipe, capsys):

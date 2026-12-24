@@ -255,9 +255,9 @@ def _attach(files: Files, path: str, waiting: list[str]) -> str:
     try:
         if not path:
             raise NotAttachable(f"write {_ATTACH} and a file", "missing")
+        check_count(len(waiting) + 1)  # before a copy is kept
         name = files.attach_file(os.path.expanduser(path))
         if name not in waiting:
-            check_count(len(waiting) + 1)
             waiting.append(name)
     except NotAttachable as error:
         return f"iris: not attached: {one_line(str(error))}"

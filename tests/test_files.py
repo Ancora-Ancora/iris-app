@@ -192,3 +192,11 @@ def test_the_folders_are_settings(monkeypatch, tmp_path):
     assert settings.files_path == PROJECT_ROOT / "data" / "files"
     assert settings.readings_path == PROJECT_ROOT / "data" / "readings"
     assert "/data/" in (PROJECT_ROOT / ".gitignore").read_text().split()
+
+
+def test_a_link_that_leads_nowhere_blocks_nothing(tmp_path):
+    files = Files(tmp_path / "files", "anna")
+    files.attach("a.png", (MEDIA / "appunti.png").read_bytes())
+    (kept,) = (tmp_path / "files").rglob("a.png")
+    (kept.parent / "rotto.png").symlink_to(tmp_path / "manca")
+    assert files.attach("b.png", (MEDIA / "tabella.png").read_bytes()) == "b.png"

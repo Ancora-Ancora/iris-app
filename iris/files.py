@@ -64,7 +64,7 @@ class Files:
             for folder in (self._root, self._folder.parent, self._folder):
                 private_folder(folder)
             for path in sorted(self._folder.iterdir()):
-                if path.stat().st_size == len(data) and path.read_bytes() == data:
+                if path.is_file() and path.stat().st_size == len(data) and path.read_bytes() == data:
                     return path.name
             number = 1
             while True:
