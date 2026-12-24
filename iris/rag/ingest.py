@@ -103,8 +103,8 @@ def _header(text: str) -> tuple[date | None, str]:
 
     Only lines `name: value` with a title or a date are a header: any other text between two rules
     is kept. Before it there may be only what is not seen. `data` is `date`. A date that cannot be
-    read, two that differ, or one in another shape among pairs only are an error, never ignored; one
-    under another name is not of the document.
+    read, two that differ, or one in another shape, with a digit and among pairs only, are an error,
+    never ignored; one under another name is not of the document.
     """
     lines = text.split("\n")
     start = next((i for i, line in enumerate(lines) if not is_blank(line)), 0)

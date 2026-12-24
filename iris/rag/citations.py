@@ -187,7 +187,10 @@ def _names(answer: str, at: int, found: Found, documents: Documents) -> tuple[li
 
 
 def _only_documents(answer: str, at: int, documents: Documents) -> tuple[list[str], int]:
-    """The identifiers for the brackets that begin here and hold only names of documents, and where they end."""
+    """The identifiers for the brackets that begin here and hold only names of documents, and where they end.
+
+    Any text that ends as a document does counts as the name of one.
+    """
     start = _OPENS.match(answer, at).end()
     for source, names in documents.items():  # a name may hold any character
         if answer.startswith(source, start) and (close := _CLOSES.match(answer, start + len(source))):
