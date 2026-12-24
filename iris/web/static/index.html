@@ -78,6 +78,13 @@
         <p class="alert" data-refusal="closed" hidden>Richiesta non inviata: la conversazione che vedevi è finita. Qui sopra c'è quella nuova.</p>
         <p class="alert" data-refusal="silent" hidden>Non so se la richiesta è arrivata: prima di inviarla di nuovo, controlla se compare qui sopra.</p>
         <p class="alert" data-refusal="other" hidden>Richiesta non inviata: IRIS non può accettare questo testo.</p>
+        <p class="alert" data-refusal="attachment_type" hidden>Posso leggere solo immagini PNG, JPEG o WebP e PDF.</p>
+        <p class="alert" data-refusal="attachment_size" hidden>Il file supera i 20 MB.</p>
+        <p class="alert" data-refusal="attachment_count" hidden>Puoi allegare al massimo 4 file.</p>
+        <p class="alert" data-refusal="attachment_alone" hidden>Scrivi anche cosa devo fare con i file.</p>
+        <p class="alert" data-refusal="attachment_damaged" hidden>Richiesta non inviata: non riesco ad aprire <span class="name"></span>. È danneggiato, protetto da password o di un altro tipo.</p>
+        <p class="alert" data-refusal="attachment_failed" hidden>Richiesta non inviata: non sono riuscita a ricevere <span class="name"></span>.</p>
+        <p class="alert" data-refusal="attachment_missing" hidden>Richiesta non inviata: non trovo più un file allegato. Riprova.</p>
         <p class="alert" data-refusal="restart-closed" hidden>La conversazione che vedevi era già finita. Qui sopra c'è quella aperta ora.</p>
         <p class="alert" data-refusal="decide-closed" hidden>Con la tua risposta non è stato inviato niente: la conversazione che vedevi era già finita. Qui sopra c'è quella aperta ora.</p>
         <p class="alert" data-refusal="restart-silent" hidden>Non so se la conversazione è cambiata: guarda quale vedi qui sopra.</p>
@@ -85,11 +92,13 @@
         <p class="alert" data-refusal="memory" hidden>Non riesco a leggere quello che è salvato. Sei ancora nella conversazione di prima.</p>
 
         <form class="composer" id="composer">
+          <ul class="chosen" id="chosen" aria-label="File da inviare con la richiesta" aria-live="polite" hidden></ul>
           <label class="sr" for="draft">Richiesta</label>
           <textarea id="draft" rows="2" placeholder="Scrivi a IRIS. Invio per mandare, Maiusc+Invio per andare a capo" data-working="IRIS sta lavorando" data-pending="Prima decidi sul messaggio in attesa"></textarea>
           <p class="hold" id="hold" hidden>Prima decidi sul messaggio in attesa</p>
           <div class="row">
-            <span class="attach off" title="Non ancora disponibile">Allega <span class="sr">Non ancora disponibile</span></span>
+            <button type="button" class="attach" id="attach" disabled>Allega</button>
+            <input type="file" id="files" multiple hidden accept=".png,.jpg,.jpeg,.webp,.pdf">
             <label class="keep"><input type="checkbox" id="keep"> Tieni a mente</label>
             <button class="send" id="send" disabled>Invia</button>
           </div>
@@ -138,7 +147,7 @@
     </section>
     <section class="view" data-view="conoscenza" data-title="Conoscenza" hidden>
       <div class="scroll" tabindex="0" role="region" aria-label="Conoscenza"><div class="column">
-      <p class="simulated">Metti i documenti, in formato .md o .txt, nella cartella <code>documenti</code> (o in quella indicata da <code>IRIS_DOCS</code>) e avvia dal terminale: <code>python -m iris.rag.ingest</code>. I testi vengono inviati a OpenAI per essere indicizzati, e così le domande con cui IRIS li cerca.</p>
+      <p class="simulated">Metti i documenti (testi .md o .txt, PDF, immagini PNG, JPEG o WebP) nella cartella <code>documenti</code> (o in quella indicata da <code>IRIS_DOCS</code>) e avvia dal terminale: <code>python -m iris.rag.ingest</code>. I testi vengono inviati a OpenAI per essere indicizzati, e così le domande con cui IRIS li cerca. Le pagine con tabelle o immagini vengono mostrate al modello, una alla volta.</p>
       <p class="alert" id="not-searched" role="status" hidden></p>
       <section class="pile" id="documents" hidden><h2>Documenti</h2><ul></ul></section>
       <p class="nothing" hidden>Qui troverai i documenti che IRIS può consultare.</p>
@@ -185,6 +194,7 @@
     <p class="notice"></p>
     <article class="exchange">
       <p class="request" tabindex="-1"></p>
+      <ul class="files" aria-label="File allegati"></ul>
       <p class="kept">Tenuto a mente per tutta la conversazione</p>
       <ul class="steps"></ul>
       <div class="asked"></div>
@@ -196,6 +206,10 @@
       <p class="working">IRIS ci sta lavorando</p>
     </article>
   </div>
+</template>
+
+<template id="chosen-one">
+  <li><span class="name"></span><button type="button"><span class="sr">Togli <span class="which"></span></span><span aria-hidden="true">×</span></button></li>
 </template>
 
 <template id="step">

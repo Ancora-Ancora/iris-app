@@ -206,7 +206,7 @@ def test_twenty_requests_summarise_without_a_restart(client):
 
 def test_main_says_the_model_is_simulated(monkeypatch, capsys):
     served = []
-    monkeypatch.setattr(demo, "serve", lambda live, listener, port: (served.append(port), listener.close()))
+    monkeypatch.setattr(demo, "serve", lambda live, listener, port, files: (served.append(port), listener.close()))
     port = free_port()
     before = signal.getsignal(signal.SIGINT)
     assert demo.main(["--port", str(port)]) == 0
@@ -219,7 +219,7 @@ def test_main_says_the_model_is_simulated(monkeypatch, capsys):
 def test_main_needs_no_environment(monkeypatch, capsys):
     for name in ("IRIS_PROVIDER", "IRIS_MODEL", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(demo, "serve", lambda live, listener, port: listener.close())
+    monkeypatch.setattr(demo, "serve", lambda live, listener, port, files: listener.close())
     assert demo.main(["--port", str(free_port())]) == 0
 
 

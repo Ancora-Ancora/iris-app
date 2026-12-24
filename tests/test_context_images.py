@@ -208,7 +208,7 @@ def test_the_page_attaches_by_name(files):
     assert len(images_in(provider.requests[0][0])) == 1
 
 
-@pytest.mark.parametrize("names", [["manca.png"], ["appunti.png"] * 5])
+@pytest.mark.parametrize("names", [["manca.png"], [f"{n}.png" for n in range(5)]])
 def test_what_cannot_be_attached_changes_nothing(files, names):
     provider = ScriptedProvider([answer("Ok.")])
     talk_ = live(provider, files)

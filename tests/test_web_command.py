@@ -91,7 +91,7 @@ def started(monkeypatch):
     def run(*steps, args=(), visit=lambda client: None, end=None, provider=None):
         served = []
 
-        def serve(live, listener, port):
+        def serve(live, listener, port, files):
             served.append(port)
             with listener:
                 here = f"http://localhost:{port}"

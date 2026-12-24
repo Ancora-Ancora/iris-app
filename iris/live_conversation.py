@@ -443,7 +443,7 @@ class LiveConversation:
         `attachments` are names given by `Files.attach`. Raises `Closed`, `Busy`, `ValueError` for a
         blank text or `NotAttachable`: nothing changes then.
         """
-        request, names = writable(text).strip(), tuple(attachments)
+        request, names = writable(text).strip(), tuple(dict.fromkeys(attachments))
         with self._lock:  # refused before any file is read
             self._check_ready(conversation, request)
         content = self._content(request, names)  # it reads the files: not with the lock held

@@ -19,15 +19,18 @@ from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 from starlette.datastructures import Headers, MutableHeaders
+from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from starlette.websockets import WebSocketClose
 
 from iris.config import ConfigError
+from iris.files import LARGEST, Files, NotAttachable
 from iris.harness.database import DatabaseError
 from iris.live_conversation import Busy, Closed, LiveConversation, NotOpen, NotSaved
 from iris.runtime import reports
@@ -38,6 +41,7 @@ _DEFAULT_PORT = 8700
 _LOWEST_PORT, _HIGHEST_PORT = 1024, 65535
 _PORT = re.compile(r"[0-9]{1,5}")
 _REPORTS = 20  # shown in the page
+_REFUSED_WITH = {"size": 413}  # an Attachment; for any other reason 422
 _SECONDS_TO_END = 2  # for the answers in progress, once interrupted
 _STATIC = Path(__file__).parent / "static"
 _SECURITY_HEADERS = {
@@ -109,6 +113,7 @@ class _NewRequest(_Body):
     conversation: str
     text: str
     keep: bool
+    attachments: list[str] = []  # the names given by `/api/attachments`
 
 
 class _Decision(_Body):
@@ -126,8 +131,24 @@ def _refusal(status: int, code: str) -> JSONResponse:
     return JSONResponse({"error": code}, status_code=status)
 
 
-def create_app(live: LiveConversation, port: int) -> FastAPI:
-    """The application that serves the page of `live` at `port` of this computer."""
+async def _body_within(request: Request, most: int) -> bytes | None:
+    """The body, or None as soon as it is known to be longer."""
+    declared = request.headers.get("content-length", "")
+    if declared.isdecimal() and int(declared) > most:
+        return None
+    body = bytearray()
+    async for piece in request.stream():
+        body += piece
+        if len(body) > most:
+            return None
+    return bytes(body)
+
+
+def create_app(live: LiveConversation, port: int, files: Files | None = None) -> FastAPI:
+    """The application that serves the page of `live` at `port` of this computer.
+
+    `files` keeps what the page attaches, and must be the one `live` was given.
+    """
     app = _ProtectedApp(port)
     app.mount("/static", StaticFiles(directory=_STATIC))
 
@@ -146,6 +167,10 @@ def create_app(live: LiveConversation, port: int) -> FastAPI:
     @app.exception_handler(NotSaved)
     def not_saved(request: Request, error: Exception) -> JSONResponse:
         return _refusal(404, "not_saved")
+
+    @app.exception_handler(NotAttachable)
+    def not_attachable(request: Request, error: NotAttachable) -> JSONResponse:
+        return _refusal(_REFUSED_WITH.get(error.code, 422), f"attachment_{error.code}")
 
     @app.exception_handler(LookupError)
     def not_there(request: Request, error: Exception) -> JSONResponse:
@@ -179,10 +204,25 @@ def create_app(live: LiveConversation, port: int) -> FastAPI:
     def one_report(name: str) -> JSONResponse:
         return JSONResponse(report_cases(reports.named(reports.REPORTS, name)))
 
+    @app.post("/api/attachments")
+    async def attach(request: Request, name: str) -> Response:
+        if files is None:
+            raise NotAttachable("no file can be attached here", "missing")
+        try:
+            data = await _body_within(request, LARGEST)
+        except ClientDisconnect:
+            return Response(status_code=400)  # nobody is there to read it
+        if data is None:
+            raise NotAttachable("the file is too large", "size")
+        try:
+            return JSONResponse({"name": await run_in_threadpool(files.attach, name, data)})
+        except OSError:
+            return _refusal(503, "attachment_failed")
+
     @app.post("/api/requests")
     def ask(body: _NewRequest) -> JSONResponse:
         try:
-            live.ask(body.conversation, body.text, protected=body.keep)
+            live.ask(body.conversation, body.text, protected=body.keep, attachments=body.attachments)
         except ValueError:
             return _refusal(422, "blank")
         return state()
@@ -242,7 +282,7 @@ def _faults_only(server: uvicorn.Server) -> Iterator[None]:
         logger.removeFilter(wanted)
 
 
-def serve(live: LiveConversation, listener: socket.socket, port: int) -> None:
+def serve(live: LiveConversation, listener: socket.socket, port: int, files: Files | None = None) -> None:
     """Print the address of the page and serve it on `listener` until interrupted.
 
     From the main thread it takes over SIGINT, and does not give it back: an interruption ends the
@@ -251,7 +291,7 @@ def serve(live: LiveConversation, listener: socket.socket, port: int) -> None:
     """
     server = uvicorn.Server(
         uvicorn.Config(
-            create_app(live, port),
+            create_app(live, port, files),
             access_log=False,
             log_config=None,
             lifespan="off",

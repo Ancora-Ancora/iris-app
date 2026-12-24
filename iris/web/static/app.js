@@ -6,6 +6,10 @@ import { currentView, markMenu, nameView, openShell, showView } from "./shell.js
 
 const PAUSE = 1000; // ms between the end of an update and the next one
 const PATIENCE = 5000; // ms after which the server is taken as not answering
+const PATIENCE_WITH_FILES = 60000; // while it receives a file, or prepares those of a request
+const MOST_FILES = 4; // of a request, as the server says
+const LARGEST_FILE = 20_000_000; // bytes
+const READABLE = /\.(png|jpe?g|webp|pdf)$/i; // a first look at the name: the server looks inside
 const NOTICING = 1000; // ms before a message just shown or uncovered can be answered: longer than the slowest double click
 const SILENT = "silent"; // the refusal of a server that does not answer
 
@@ -23,11 +27,14 @@ const dialog = byId("restart");
 const restartButton = byId("new");
 const confirmButton = byId("confirm");
 const cancelButton = byId("cancel");
-const needServer = document.querySelectorAll("#send, .examples button");
+const needServer = document.querySelectorAll("#send, #attach, .examples button");
 const refusals = document.querySelectorAll("[data-refusal]");
 const hold = byId("hold");
 const leavingLine = dialog.querySelector(".leaving");
 const savedList = byId("saved");
+const attach = byId("attach");
+const picker = byId("files");
+const chosenList = byId("chosen");
 const placeholder = draft.placeholder;
 const pageTitle = document.title;
 const things = new WeakMap(); // the entry each item of a view or box was drawn from, as text
@@ -50,6 +57,7 @@ let place = 0; // where the thread was scrolled to: hidden by another view, it f
 let outdated = false; // the state is wanted again at once
 let leaving = null; // the id of the Conversation the open dialog is about
 let wanted = null; // the id of the saved one to open in its place, null for a new one
+let chosen = []; // the files for the next request, still only in the browser
 let endPause = () => {};
 
 // The keyboard
@@ -180,6 +188,10 @@ function fill(element, exchange) {
   const find = (name) => element.querySelector(`.${name}`);
   put(element, "notice", exchange.notice);
   put(element, "request", exchange.request);
+  find("files").replaceChildren(
+    ...exchange.attachments.map((name) => Object.assign(document.createElement("li"), { textContent: name })),
+  );
+  find("files").hidden = exchange.attachments.length === 0;
   find("kept").hidden = !exchange.kept;
   drawMessages(find("asked"), exchange.messages);
   put(element, "stopped", exchange.stopped);
@@ -490,6 +502,7 @@ function drawControls() {
     confirmButton.disabled = !online || sending;
     for (const button of savedButtons()) button.disabled = !online || sending;
     for (const button of thread.querySelectorAll(".decide button")) button.disabled = !canDecide();
+    for (const button of chosenList.querySelectorAll("button")) button.disabled = sending;
   });
   draft.placeholder = pending ? draft.dataset.pending : working ? draft.dataset.working : placeholder;
   drawHold();
@@ -508,13 +521,58 @@ function drawOnline(answers) {
   notice.hidden = online;
 }
 
-/** Show the notice for the refusal `code`, or none. */
-function drawRefusal(code) {
+/** The files that go with the next request, each with the button that removes it. */
+function drawChosen() {
+  chosenList.replaceChildren(
+    ...chosen.map((file) => {
+      const item = copy("chosen-one");
+      item.querySelector(".name").textContent = item.querySelector(".which").textContent = item.title = file.name;
+      item.querySelector("button").addEventListener("click", () => remove(file));
+      return item;
+    }),
+  );
+  chosenList.hidden = chosen.length === 0;
+}
+
+function remove(file) {
+  if (sending) return;
+  const place = chosen.indexOf(file);
+  chosen = chosen.filter((other) => other !== file);
+  drawRefusal(null);
+  drawChosen();
+  const beside = chosenList.querySelectorAll("button")[Math.min(place, chosen.length - 1)];
+  (beside ?? (attach.disabled ? draft : attach)).focus();
+}
+
+/** Add to those chosen the files that can be read; the first refusal is told. */
+function choose(files) {
+  let code = null;
+  for (const file of files) {
+    const same = (other) => ["name", "size", "lastModified"].every((key) => other[key] === file[key]);
+    if (chosen.some(same)) continue;
+    const refused = !READABLE.test(file.name)
+      ? "attachment_type"
+      : file.size > LARGEST_FILE
+        ? "attachment_size"
+        : chosen.length === MOST_FILES
+          ? "attachment_count"
+          : null;
+    if (refused === null) chosen.push(file);
+    code ??= refused;
+  }
+  drawRefusal(code);
+  drawChosen();
+}
+
+/** Show the notice for the refusal `code`, or none; `name` is the file it is about. */
+function drawRefusal(code, name = "") {
   let told = "";
   const known = [...refusals].some((notice) => notice.dataset.refusal === code);
   for (const notice of refusals) {
     notice.hidden = code === null || notice.dataset.refusal !== (known ? code : "other");
-    if (!notice.hidden) told = notice.textContent;
+    if (notice.hidden) continue;
+    for (const about of notice.querySelectorAll(".name")) about.textContent = name;
+    told = notice.textContent;
   }
   announce(told, refusal); // emptied with the notice, so that the same one is told again
 }
@@ -526,9 +584,9 @@ function drawRefusal(code) {
  * The outcome of a request older than the last one used is not drawn: it would bring back a past
  * state.
  */
-async function call(path, body) {
+async function call(path, body, patience = PATIENCE) {
   const number = ++sent;
-  const options = { signal: AbortSignal.timeout(PATIENCE) };
+  const options = { signal: AbortSignal.timeout(patience) };
   if (body) {
     options.method = "POST";
     options.headers = { "Content-Type": "application/json" };
@@ -558,14 +616,34 @@ function updateNow() {
   endPause();
 }
 
-/** Do one action of the person, with no update beside it. Return the refusal, or null. */
-async function act(path, body) {
+/** Give a file to the server: its name there, or the refusal. */
+async function upload(file) {
+  try {
+    const response = await fetch(`/api/attachments?name=${encodeURIComponent(file.name)}`, {
+      method: "POST",
+      body: file,
+      headers: { "Content-Type": "application/octet-stream" },
+      signal: AbortSignal.timeout(PATIENCE_WITH_FILES),
+    });
+    const { name, error } = await response.json();
+    if (response.ok) return { name };
+    return { code: error === "attachment_type" ? "attachment_damaged" : error };
+  } catch {
+    return { code: "attachment_failed" }; // the server is silent, or the file is no longer on the disk
+  }
+}
+
+/** Do one action of the person. Return the refusal, or null. */
+const act = (path, body) => during(() => call(path, body));
+
+/** Wait for an action with no update beside it, and no other action; what it returns. */
+async function during(action) {
   const focused = document.activeElement; // the button just used is disabled meanwhile
   sending = true;
   drawControls();
   drawRefusal(null);
   try {
-    return await call(path, body);
+    return await action();
   } finally {
     sending = false;
     drawControls();
@@ -575,18 +653,42 @@ async function act(path, body) {
   }
 }
 
-/** Send a request: the text in the box, or an example, which leaves the box alone. */
+/** Send a request: the text and the files of the box, or an example, which leaves the box alone.
+ *
+ * The files go to the server only now, one after the other, and the request names them.
+ */
 async function send(text, { fromBox }) {
-  if (!online || working || sending || !text.trim()) return;
-  const code = await act("/api/requests", { conversation, text, keep: keep.checked });
+  if (!online || working || sending) return;
+  if (!text.trim()) {
+    if (fromBox && chosen.length > 0) drawRefusal("attachment_alone");
+    return;
+  }
+  const files = fromBox ? chosen : [];
+  const request = { conversation, text, keep: keep.checked, attachments: [] };
+  let refused = "";
+  const code = await during(async () => {
+    for (const file of files) {
+      const { name, code } = await upload(file);
+      if (code) {
+        refused = file.name;
+        return code;
+      }
+      request.attachments.push(name);
+    }
+    return call("/api/requests", request, files.length > 0 ? PATIENCE_WITH_FILES : PATIENCE);
+  });
   if (code === null) {
+    if (files.length > 0) {
+      chosen = [];
+      keepingFocus(drawChosen);
+    }
     if (fromBox && draft.value.startsWith(text)) {
       draft.setRangeText("", 0, text.length, "preserve"); // what was added meanwhile stays
     }
     keep.checked = false;
     scrollToEnd();
   } else {
-    drawRefusal(code);
+    drawRefusal(code, refused);
     updateNow();
   }
 }
@@ -649,6 +751,12 @@ draft.addEventListener("keydown", (event) => {
 draft.addEventListener("input", () => {
   drawRefusal(null);
   drawHold();
+});
+
+attach.addEventListener("click", () => picker.click());
+picker.addEventListener("change", () => {
+  choose([...picker.files]);
+  picker.value = ""; // so that a file removed can be chosen again
 });
 
 thread.addEventListener("click", (event) => {

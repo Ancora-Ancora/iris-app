@@ -177,7 +177,8 @@ def test_menu_has_the_entries_of_the_reference_in_order():
 def test_entries_not_yet_available_say_so_and_cannot_be_chosen():
     document = (STATIC / "index.html").read_text(encoding="utf-8")
     off = re.findall(r'<span class="([^"]*\boff\b[^"]*)" title="([^"]*)">(.*?)</span></span>', document)
-    assert len(off) == 10  # nine of the menu, and `Allega`
+    assert len(off) == 9 and not any("Allega" in inside for _, _, inside in off)
+    assert any("Impostazioni" in inside for _, _, inside in off)
     assert {title for _, title, _ in off} == {"Non ancora disponibile"}
     for _, _, inside in off:
         assert '<span class="sr">Non ancora disponibile' in inside
@@ -404,3 +405,22 @@ def test_a_page_of_the_web_is_a_link_that_opens_apart():
     template = page.split('<template id="web-page">')[1].split("</template>")[0]
     assert '<a target="_blank" rel="noopener noreferrer"></a>' in template and "si apre in un'altra scheda" in template
     assert "link.href = url" in script and "...pages.map(drawPage)" in script and "scheda" not in script
+
+
+def test_files_are_chosen_with_a_button_and_every_refusal_has_its_words(start):
+    document = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert re.search(r'<button type="button" class="attach" id="attach"[^>]*>Allega</button>', document)
+    assert re.search(r'<input type="file" id="files" multiple hidden accept="\.png,\.jpg,\.jpeg,\.webp,\.pdf"', document)
+    for code, words in {
+        "attachment_type": "Posso leggere solo immagini PNG, JPEG o WebP e PDF.",
+        "attachment_size": "Il file supera i 20 MB.",
+        "attachment_count": "Puoi allegare al massimo 4 file.",
+    }.items():
+        assert f'data-refusal="{code}" hidden>{words}</p>' in document
+    for code in ("attachment_missing", "attachment_failed", "attachment_damaged", "attachment_alone"):
+        assert f'data-refusal="{code}"' in document
+
+
+def test_the_view_of_the_documents_says_what_is_sent():
+    view = (STATIC / "index.html").read_text(encoding="utf-8").split('data-view="conoscenza"')[1].split("</section>")[0]
+    assert "PDF" in view and "OpenAI" in view and "Le pagine con tabelle o immagini vengono mostrate al modello" in view

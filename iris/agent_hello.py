@@ -104,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         controller = TurnController(settings.max_turns, settings.max_seconds, settings.max_tokens)
         check_count(len(args.allegato))
-        attached = [files.attach_file(path) for path in args.allegato]
+        attached = list(dict.fromkeys(files.attach_file(path) for path in args.allegato))
         content = files.content(request, attached)
     except (ConfigError, FileNotFoundError, ValueError, ProviderError, DatabaseError, NotAttachable) as error:
         print(f"iris: {one_line(str(error))}", file=sys.stderr)

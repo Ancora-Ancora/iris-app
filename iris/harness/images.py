@@ -41,8 +41,8 @@ def kind_of(data: bytes) -> str | None:
     return None
 
 
-def prepare(data: bytes) -> Prepared:
-    """The copy to send; the same bytes give the same copy."""
+def prepare(data: bytes, longest: int = LONGEST) -> Prepared:
+    """The copy to send, at most `longest` pixels a side; the same bytes give the same copy."""
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
@@ -55,7 +55,7 @@ def prepare(data: bytes) -> Prepared:
     except Exception:  # each format has errors of its own
         raise BadImage("the image is damaged or cannot be read") from None
     copy = _ordinary(copy)
-    copy.thumbnail((LONGEST, LONGEST), Image.Resampling.LANCZOS)
+    copy.thumbnail((longest, longest), Image.Resampling.LANCZOS)
     clean = Image.new(copy.mode, copy.size)  # nothing of the original but its pixels
     clean.paste(copy)
     return encoded(clean, kind)

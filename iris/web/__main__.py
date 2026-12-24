@@ -148,6 +148,7 @@ def _run(args: argparse.Namespace) -> int:
         kept = open_kept(settings)
         documents = Documents(settings)
         indexed = documents.now()
+        files = open_files(settings)
         live = LiveConversation(
             provider,
             identity,
@@ -159,7 +160,7 @@ def _run(args: argparse.Namespace) -> int:
             accounts=open_accounts(settings, kept),
             documents=documents,
             web=web_search(settings),
-            files=open_files(settings),
+            files=files,
             readings=Readings(settings.readings_path),
             on_run=report.run_ended if args.verbose else None,
         )
@@ -185,7 +186,7 @@ def _run(args: argparse.Namespace) -> int:
                 for warning in (limits_warning(settings), documents_warning(indexed)):
                     if warning:
                         print(warning, file=sys.stderr)
-                serve(live, listener, port)
+                serve(live, listener, port, files)
             finally:
                 _ignore_interruptions()
         except KeyboardInterrupt:

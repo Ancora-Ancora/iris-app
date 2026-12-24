@@ -36,6 +36,7 @@ NO_RESULTS = "Nessun risultato"
 NO_MEMORIES = "Nessun ricordo"
 NO_DOCUMENTS = "Niente di simile nei documenti"
 UNDATED = "data non indicata"
+READ_FROM_IMAGE = "letta da un'immagine"
 NOT_VERIFIED = "Citazione non verificata"
 INDEX_OF_ANOTHER_MODEL = "I documenti vanno indicizzati di nuovo: il modello è cambiato."
 INDEX_WITHOUT_KEY = "IRIS non può cercare nei documenti: serve una chiave di OpenAI."
@@ -74,8 +75,16 @@ def document_text(day: date | None, segments: int) -> str:
     return f"{day_text(day)}, {'1 segmento' if segments == 1 else f'{number(segments)} segmenti'}"
 
 
-def source_title(name: str, day: date | None) -> str:
-    return f"{name}, {day_text(day)}"
+def source_title(name: str, day: date | None, page: int | None = None, seen: bool = False) -> str:
+    """`scheda.pdf, pagina 2, data non indicata, letta da un'immagine`"""
+    parts = [name, None if page is None else f"pagina {page}", day_text(day), READ_FROM_IMAGE if seen else None]
+    return ", ".join(part for part in parts if part)
+
+
+def pages_read(count: int, seen: bool) -> str:
+    one = count == 1
+    looked = (", guardata come immagine" if one else ", guardate come immagini") if seen else ""
+    return f"{'1 pagina' if one else f'{number(count)} pagine'}{looked}"
 
 
 def memory_text(kind: str, moment: datetime) -> str:
@@ -190,8 +199,10 @@ def steps_title(count: int, not_done: int) -> str:
 _STATUS_WORDS = {"done": "fatto", "denied": "negato", "failed": "non riuscito"}
 
 
-def step_text(tool: str, status: str, *, query: str | None = None, name: str | None = None) -> str:
-    """The sentence of a step; `query` and `name` are left out of it when not known."""
+def step_text(
+    tool: str, status: str, *, query: str | None = None, name: str | None = None, file: str | None = None
+) -> str:
+    """The sentence of a step; `query`, `name` and `file` are left out of it when not known."""
     done = status == "done"
     if tool == "search_web":
         if done:
@@ -201,6 +212,10 @@ def step_text(tool: str, status: str, *, query: str | None = None, name: str | N
         if done:
             return f"Ha cercato «{query}» nei documenti" if query else "Ha cercato nei documenti"
         return "Ricerca nei documenti non riuscita"
+    if tool == "read_document":
+        if done:
+            return f"Ha letto {file}" if file else "Ha letto un documento"
+        return f"Lettura di {file} non riuscita" if file else "Lettura non riuscita"
     fixed = {
         "save_note": ("Ha salvato una nota", "Nota non salvata"),
         "set_reminder": ("Ha creato un promemoria", "Promemoria non creato"),

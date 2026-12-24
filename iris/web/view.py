@@ -10,6 +10,7 @@ from typing import Any
 
 from iris.config import ConfigError
 from iris.exchange import Answer, Asked, Exchange, Fault, Limits
+from iris.files import ATTACHMENTS
 from iris.harness.budget import is_spending_limit
 from iris.harness.tool_turn import Outcome
 from iris.live_conversation import ConversationState, Earlier, Known
@@ -93,6 +94,9 @@ def _detail(tool: str, content: str) -> str | None:
             return None
         names = dict.fromkeys(t for s in found if (t := _text(_field(s, "source"))))
         return "\n".join(names) or texts.NO_DOCUMENTS
+    if tool == "read_document":
+        read = _field(data, "pages")
+        return texts.pages_read(len(read), _field(data, "mode") == "visual") if isinstance(read, list) else None
     if tool == "save_note":
         return _text(_field(data, "content"))
     if tool == "set_reminder":
@@ -139,14 +143,16 @@ def _item(tool: str, status: str, text: str, detail: str | None, arguments: Any,
 def _read(turn: int, position: int, outcome: Outcome, exchange: Exchange) -> Step:
     call, status = outcome.call, outcome.status
     arguments = _json(call.arguments)
-    query = name = asked_text = None
+    query = name = asked_text = file = None
     if call.name in ("search_web", "search_docs"):
         query = _text(_field(arguments, "query"))
+    elif call.name == "read_document":
+        file = (_text(_field(arguments, "path")) or "").removeprefix(f"{ATTACHMENTS}/") or None
     elif call.name == "send_message":
         asked = next((a for a in exchange.asked if (a.turn, a.position) == (turn, position)), None)
         name = asked.name if asked else (_text(_field(arguments, "to")) if status == "done" else None)
         asked_text = asked.text if asked else None
-    text = texts.step_text(call.name, status, query=query, name=name)
+    text = texts.step_text(call.name, status, query=query, name=name, file=file)
     if status == "done":
         detail = _detail(call.name, outcome.result.content)
     else:
@@ -268,7 +274,7 @@ def _sources(answer: str | None, found: Found) -> list[dict]:
         {
             "title": texts.NOT_VERIFIED
             if one.citation is None
-            else visible_only(texts.source_title(one.citation.source_ref, one.date)),
+            else visible_only(texts.source_title(one.citation.source_ref, one.date, one.page, one.seen)),
             "quoted": visible_only(one.quoted),
             "holds": one.citation is not None,
         }
@@ -295,6 +301,7 @@ def _exchange(exchange: Exchange, limits: Limits, found: Found) -> dict:
         stopped, answer, details = _outcome(exchange, limits, bool(steps))
     return {
         "request": visible_only(exchange.request),
+        "attachments": [visible_only(name) for name in exchange.attachments],
         "kept": exchange.protected and exchange.failure is None,  # a failed request is never kept
         "notice": _notice(exchange),
         "steps": [

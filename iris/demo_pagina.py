@@ -28,9 +28,12 @@ from typing import Any
 
 from iris.accounts import Accounts
 from iris.config import PROJECT_ROOT, ConfigError, load_settings
+from iris.files import Files
 from iris.harness.compaction import PENDING_INSTRUCTIONS, SUMMARY_INSTRUCTIONS
 from iris.harness.database import Database
 from iris.harness.gateway import LLMProvider, ProviderError
+from iris.harness.images import Prepared, prepare
+from iris.harness.multimodal import INSTRUCTION
 from iris.harness.problems import one_line
 from iris.harness.prompt_loader import load_system_prompt
 from iris.harness.tokens import tools_tokens
@@ -44,7 +47,8 @@ from iris.rag.ingest import ingest
 from iris.rag.scripted import WordEmbeddings
 from iris.schemas.context import ContextPolicy
 from iris.schemas.llm import LLMResponse, Price, ToolCall, Usage
-from iris.tools import search_docs
+from iris.schemas.tools import ToolSpec
+from iris.tools import read_document, search_docs
 from iris.web.server import open_socket, parse_port, serve
 
 REQUESTS: tuple[str, ...] = (
@@ -70,7 +74,16 @@ _DATE_LINE = re.compile(r"\ACurrent date and time: [^\n]*\n\n")  # what the Cont
 # Tokens of one request, measured with the seven requests: 4300 is safe in all 5040 orders and in twenty
 # requests in a row, 4100-4500 in samples of 300 orders; at 4000 twenty in a row restart.
 _BUDGET = 4300
-_SEARCH_DOCS = tools_tokens([{"name": s.name, "description": s.description, "parameters": s.parameters} for s in [search_docs.SPEC]])  # what the Tool adds to each
+
+
+def _tool_tokens(spec: ToolSpec) -> int:
+    """What a Tool adds to each request."""
+    return tools_tokens([{"name": spec.name, "description": spec.description, "parameters": spec.parameters}])
+
+
+_IMAGE_SIDE = 512  # pixels: a photo as it is would take the whole budget
+_ATTACHED = re.compile(r"\[(image|attached): ([^;\]]+)")
+_TRANSCRIPTION = "Trascrizione simulata: questa pagina è stata guardata come immagine."
 _SUMMARY = "Riassunto simulato: la persona ha chiesto ricette, promemoria, messaggi e storie."
 _STORY_TEXT = "\n\n".join(
     f"Capitolo {number}. C'era una volta un assistente che teneva un taccuino sulla scrivania "
@@ -127,11 +140,46 @@ class DemoProvider(LLMProvider):
     ) -> LLMResponse:
         if not tools and _is_summary_request(messages):
             return _text(_SUMMARY)
+        if messages and messages[0]["content"] == INSTRUCTION:
+            return _text(_TRANSCRIPTION)
         time.sleep(self._pause)  # so that the steps can be followed on the page
         last = max((i for i, m in enumerate(messages) if m["role"] == "user"), default=-1)
-        request = _DATE_LINE.sub("", str(messages[last]["content"]), count=1).strip() if last >= 0 else ""
+        said = _written(messages[last]["content"]) if last >= 0 else ""
+        request = _DATE_LINE.sub("", said, count=1).strip()
         outcomes = [str(m["content"]) for m in messages[last + 1 :] if m["role"] == "tool"]
+        if attached := _ATTACHED.findall(said):
+            return _about_files(attached, outcomes)
         return _answer(request, outcomes)
+
+
+def _written(content: str | list[dict[str, Any]]) -> str:
+    if isinstance(content, str):
+        return content
+    return "\n".join(part["text"] for part in content if part["type"] == "text")
+
+
+def _about_files(attached: list[tuple[str, str]], outcomes: list[str]) -> LLMResponse:
+    """Read the first PDF and cite it; of the images only the names are known here."""
+    pdfs = [name for kind, name in attached if kind == "attached"]
+    if pdfs and not outcomes:
+        return _tool("read_document", {"path": f"allegati/{pdfs[0]}"}, 1)
+    if pdfs:
+        try:
+            first = json.loads(outcomes[-1])["pages"][0]
+        except (ValueError, KeyError, IndexError, TypeError):  # refused, or too long to be given whole
+            return _text(f"Non sono riuscita a leggere tutto {pdfs[0]}.")
+        words = " ".join(first["text"].split()[:6])
+        return _text(f"Ho letto {pdfs[0]}, che comincia così: «{words}» [{first['id']}].")
+    names = ", ".join(name for _, name in attached)
+    return _text(f"Ho ricevuto {names}. Sono un modello simulato: non so dire cosa si vede.")
+
+
+class DemoFiles(Files):
+    """Those of the demo: an image is shown small, so that it fits the small budget."""
+
+    def image(self, name: str) -> Prepared | None:
+        copy = super().image(name)
+        return None if copy is None else prepare(copy.data, _IMAGE_SIDE)
 
 
 def _is_summary_request(messages: list[dict[str, Any]]) -> bool:
@@ -214,10 +262,12 @@ def demo_documents() -> Iterator[Documents]:
 def demo_live(pause: float = 1.0, documents: Documents | None = None, **options: Any) -> LiveConversation:
     """The Conversation of the demo: the simulated model, the real identity, a small budget."""
     kept = kept_in(Database())  # in memory: the demo keeps nothing once it ends
+    added = [search_docs.SPEC] if documents else []
+    added += [read_document.SPEC] if options.get("files") else []
     return LiveConversation(
         DemoProvider(pause),
         load_system_prompt(str(PROJECT_ROOT / "SOUL.md")),
-        policy=ContextPolicy(max_tokens=_BUDGET + (_SEARCH_DOCS if documents else 0)),
+        policy=ContextPolicy(max_tokens=_BUDGET + sum(_tool_tokens(spec) for spec in added)),
         controller=TurnController(max_turns=_MAX_TURNS),
         kept=kept,
         documents=documents,
@@ -253,7 +303,8 @@ def _serve(argv: list[str] | None, opened: ExitStack) -> int:
     try:
         port = parse_port(args.port)
         listener = open_socket(port)
-        live = demo_live(documents=opened.enter_context(demo_documents()))
+        files = DemoFiles(Path(opened.enter_context(tempfile.TemporaryDirectory(prefix="iris-demo-"))), "local")
+        live = demo_live(documents=opened.enter_context(demo_documents()), files=files)
     except ConfigError as error:
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
         return 1
@@ -265,7 +316,8 @@ def _serve(argv: list[str] | None, opened: ExitStack) -> int:
             print("The model is simulated: no key and no network, nothing is kept once it ends. Requests to try:", file=sys.stderr)
             for request in (*REQUESTS, MEMORY_REQUEST, KNOWLEDGE_REQUEST):
                 print(f"  {request}", file=sys.stderr)
-            serve(live, listener, port)
+            print("  any text with an image or a PDF attached", file=sys.stderr)
+            serve(live, listener, port, files)
         finally:
             _ignore_interruptions()
     except KeyboardInterrupt:
