@@ -3,7 +3,7 @@
 Python code repo of IRIS. Specs, ADRs and the roadmap live in the orchestrator repo, not here.
 Everything written here (code, comments, docs, commits) is in English. Italian, what the person
 reads in the page, is written only in `iris/web/texts.py`, `iris/web/static/index.html` and the
-demo of the page (`iris/demo_pagina.py`), with one exception, `UNDATED` of `iris/rag/citations.py`, which the course fixes; the evaluation cases (`evals/`) and the example data of the
+demo of the page (`iris/demo_pagina.py`), with these exceptions: `UNDATED` of `iris/rag/citations.py`, which the course fixes, and three names of the Attachments, the folder `allegati/`, the option `--allegato` and the file name `allegato`; the evaluation cases (`evals/`) and the example data of the
 demos and tests are in Italian too, as the person's requests are.
 
 ## Commands
@@ -58,7 +58,7 @@ an empty value counts as unset. See `README.md`.
 - Runtime dependencies are limited to `openai`, `anthropic` (ADR-0003), `pydantic` v2 (ADR-0004:
   domain schemas and output validation), `jsonschema` (ADR-0005: tool arguments), `fastapi` and
   `uvicorn` (ADR-0009: the page of `iris.web`), `langchain` and `langgraph` (ADR-0014: the loop) and `chromadb` (ADR-0015: the index of the documents) at exact
-  versions, `pdfplumber` and `pillow` (ADR-0017: PDFs and images); development ones to `pytest` and `httpx2`, which the
+  versions, `pdfplumber`, with the `pypdfium2` it brings, and `pillow` (ADR-0017: PDFs and images); development ones to `pytest` and `httpx2`, which the
   test client of the server needs. No dotenv, no other agent framework.
 - Only `iris/harness/agent.py` imports the framework, and `AgentLoop.run` is the only way in. The model is
   reached through `LLMProvider`, so every Provider works in the loop; calls are handled in `after_model`, in
@@ -67,8 +67,8 @@ an empty value counts as unset. See `README.md`.
   `tests/test_equivalence.py`, whose recorded outcomes are never rewritten to make it pass.
 - Documents: only `iris/rag/index.py` imports Chroma, lazily and with its telemetry off; only
   `iris/rag/citations.py` says that a Citation holds. Reading an
-  index never writes on the disk, and a rebuild goes aside until `commit`. The model reaches the documents through `search_docs` alone,
-  offered when something is indexed. Tests, demos and simulated cases use `WordEmbeddings` (`iris/rag/scripted.py`).
+  index never writes on the disk, and a rebuild goes aside until `commit`. The model finds a passage of the documents with
+  `search_docs`, offered when something is indexed, and opens a file with `read_document`, indexed or not; no other Tool reaches them. Tests, demos and simulated cases use `WordEmbeddings` (`iris/rag/scripted.py`).
   The course's example documents are never copied here.
 - Fixed course contracts, never rename or change signatures: `LLMProvider.complete(messages,
   tools=None) -> LLMResponse` (`iris/harness/gateway.py`); `LLMResponse`, `ToolCall`, `Usage`

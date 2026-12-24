@@ -197,7 +197,7 @@ def _too_large() -> NotAttachable:
 
 
 def _checked(data: bytes) -> str:
-    """Its type, once opened: a damaged file is found out now, not in the middle of a Run."""
+    """Its type, once opened: one that cannot be opened is found out now; a page damaged inside a PDF, when it is read."""
     kind = kind_of(data)
     if kind is None:
         raise NotAttachable("only PNG, JPEG or WebP images and PDFs can be attached", "type")
