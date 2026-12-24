@@ -340,8 +340,8 @@ def ingest(
 
 
 def _to_send(files: list[_File]) -> int:
-    """The pages the model has still to be shown."""
-    return sum(len(file.choice.to_send) for file in files if file.choice is not None)
+    """The pages the model has still to be shown; those of two files with the same content are shown once."""
+    return len({(file.digest, page) for file in files if file.choice is not None for page in file.choice.to_send})
 
 
 def _ingest(

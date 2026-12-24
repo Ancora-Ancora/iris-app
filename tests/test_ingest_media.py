@@ -234,3 +234,12 @@ def test_a_pdf_damaged_inside_a_page_does_not_stop_the_others(desk, docs):
     broken = desk.add("rotto.pdf", data=data)
     report = desk.run(broken, str(docs / "nota.md"))
     assert report.indexed_files == 1 and "damaged" in report.errors[broken]
+
+
+def test_a_page_in_two_files_is_announced_once(command, docs, capsys):
+    shutil.copy(MEDIA / "scansione.pdf", docs / "a.pdf")
+    shutil.copy(MEDIA / "scansione.pdf", docs / "copia.pdf")
+    provider = command(answer("Uno"))
+    assert main(["--max-pages", "3"]) == 0
+    assert "3 pages are sent to the model" in capsys.readouterr().out
+    assert len(provider.requests) == 3 and names() == ["a.pdf", "copia.pdf"]
