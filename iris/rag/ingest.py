@@ -26,9 +26,14 @@ from iris.schemas.text import invisible, is_blank, visible_only
 SUFFIXES = (".md", ".txt")
 _LARGEST = 5_000_000  # bytes
 _KEY = re.compile(r"""["']?([\w.][\w .-]*?)["']?[ \t]*:(?:\s+(.*))?$""")  # a line `name: value` of a header
-_CLOSE = re.compile(r"""["']?(date|title)["']?[ \t]*:(\S.*)$""", re.I)  # the same with no space: only these, `10:30` is text
+_CLOSE = re.compile(r"""["']?(date|data|title)["']?[ \t]*:(\S.*)$""", re.I)  # the same with no space: only these, `10:30` is text
 _MORE = re.compile(r"\s|- |#|$")  # and a line that goes on from it
-_INNER = re.compile(r"""(?:\s+(?:-\s+)?|-\s+)["']?date["']?[ \t]*:""", re.I)  # a date in such a line
+_INNER = re.compile(r"""(?:\s+(?:-\s+)?|-\s+)["']?dat[ea]["']?[ \t]*:""", re.I)  # a date in such a line
+# A pair in another shape, `name = value` or `**name:** value`: its name, and the digit its value begins with.
+_OTHER = re.compile(
+    r"""(\s+(?:-\s+)?|-\s+)?(?:["']?([\w.](?:[\w .-]*[\w.-])?)["']?[ \t]*="""
+    r"""|([*_]{1,2})([\w.](?:[\w .-]*[\w.-])?)(?::\3|\3[ \t]*:))\s*["']?(\d?)"""
+)
 _PARENT = re.compile(r"\s*(?:[#|>].*)?$")  # the value of a name whose own lines follow
 _JOINED = str.maketrans("", "", "\u00ad\u2060")  # inside a word: not even a space
 _FAILURES = 2  # of the embeddings in a row: the service is down
@@ -95,8 +100,9 @@ def _header(text: str) -> tuple[date | None, str]:
     """The date the document declares, and its text without the header.
 
     Only lines `name: value` with a title or a date are a header: any other text between two rules
-    is kept. Before it there may be only what is not seen. A date that cannot be read is an error,
-    never ignored; one under another name is not of the document.
+    is kept. Before it there may be only what is not seen. `data` is `date`. A date that cannot be
+    read, two that differ, or one in another shape among pairs only are an error, never ignored; one
+    under another name is not of the document.
     """
     lines = text.split("\n")
     start = next((i for i, line in enumerate(lines) if not is_blank(line)), 0)
@@ -104,32 +110,50 @@ def _header(text: str) -> tuple[date | None, str]:
     if visible_only(first).strip() != "---":
         return None, text
     end = next((i for i, line in enumerate(lines) if line.rstrip() in ("---", first.rstrip())), None)
-    values: dict[str, str] = {}
-    whole, prose = True, False
-    parent = misplaced = False
+    names: set[str] = set()
+    dates: list[str] = []
+    whole, prose, sentence = True, False, False
+    parent = misplaced = misshapen = False
     for line in lines[:end]:
-        if found := _KEY.match(line) or _CLOSE.match(line):
-            values.setdefault(found[1].lower(), found[2] or "")
+        other = _OTHER.match(line)
+        shaped = other is not None and _named(other[2] or other[4]) == "date"
+        if not shaped and (found := _KEY.match(line) or _CLOSE.match(line)):
+            names.add(name := _named(found[1]))
+            if name == "date":
+                dates.append(found[2] or "")
             parent = _PARENT.match(found[2] or "") is not None
             continue
+        inner = _INNER.match(line) is not None
+        if shaped and other[5]:
+            inner, misshapen = inner or bool(other[1]), misshapen or not other[1]
         prose = prose or not _MORE.match(line)
-        if not values or prose:
+        sentence = sentence or not (other or _MORE.match(line))
+        if not names or prose:
             whole = False
             if end is None:
                 break  # the text begins here
-        misplaced = misplaced or (not parent and _INNER.match(line) is not None)
-    misplaced = misplaced and "date" not in values and (end is None or not prose)
+        misplaced = misplaced or (not parent and inner)
+    misplaced = misplaced and not dates and (end is None or not prose)
     if end is None:
-        if "date" in values or misplaced:
+        if dates or misplaced:
             raise _BadFile("its header has no end: close it with a line ---")
         return None, text
     if misplaced:
         raise _BadFile("its date is indented or in a list: write `date: 2025-03-10` at the start of a line")
-    if not whole and "date" in values:
+    if misshapen and not sentence:
+        raise _BadFile("its date is in a shape that cannot be read: write `date: 2025-03-10`")
+    if not whole and dates:
         raise _BadFile("its header cannot be read: write one `name: value` a line")
-    if not whole or not values.keys() & {"date", "title"}:
+    if not whole or not names & {"date", "title"}:
         return None, text
-    return _date(values["date"]) if "date" in values else None, "\n".join(lines[end + 1 :])
+    declared = {_date(value) for value in dates}
+    if len(declared) > 1:
+        raise _BadFile("it declares two different dates: leave one, written as 2025-03-10")
+    return next(iter(declared), None), "\n".join(lines[end + 1 :])
+
+
+def _named(name: str) -> str:
+    return "date" if name.lower() == "data" else name.lower()
 
 
 def _date(value: str) -> date:
