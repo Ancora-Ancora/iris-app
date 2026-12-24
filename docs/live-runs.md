@@ -7,6 +7,11 @@ Every live run is recorded here, failures included. A failed run is never retrie
 | 2026-12-23 01:58 | openai | 00-first-contact | gpt-6-luna | `test_ac1_answer` | passed | 354/30 | first live run on this host, at 63dd3c2 (branch `change/web-approval`) |
 | 2026-12-23 10:39 | openai | 04-context-a | gpt-6-luna | `test_detail_in_archived_result` | passed | 6432/not printed | first attempt, at c2ca275; estimate against reported input per request: 1615/961, 1899/1180, 5986/4291 (the estimate is above by 40 to 68%) |
 | 2026-12-23 10:39 | openai | 04-context-b | gpt-6-luna | `test_long_conversation_with_a_tight_budget` | passed | about 86929 estimated/not printed | first attempt, at c2ca275, 67 s; budget 4000, peak 3789, 3 compactions, 2 restarts; facts kept in the last answer 2 of 3 (4817, Ferraro; "14 March" not found word for word, though every summary holds it; the answer is not printed, it may have been in Italian); cached tokens 48054 |
+| 2026-12-24 23:05 | openai | 08-multimodal-a | gpt-6-luna | `test_a_note_and_a_table` | failed | 705/59, table not asked | first attempt, at be4a341; the model takes images; 3 tasks of 3 right, 705 tokens charged against 750 estimated, 2.75 s; then the test itself failed with `KeyError: 'appunti.png'` before asking for the table |
+| 2026-12-24 23:05 | openai | 08-multimodal-a | gpt-6-luna | course exercise 1, step 6: `agent_hello --allegato appunti.png`, "Salva come promemoria per domani alle 9 le attività di questi appunti" | failed | 4776/205 | the three tasks are right, but in one reminder instead of three, and without the name of the file |
+| 2026-12-24 23:05 | openai | 08-multimodal-a | gpt-6-luna | course exercise 1, step 7: `agent_hello`, "Leggi vendite.pdf e dimmi il valore dell'area Sud a febbraio, con la fonte", the PDF among the documents, nothing indexed | failed | 3570/118 | the model asked for `allegati/vendite.pdf`: "the file is not there"; it said so to the person and made up nothing |
+| 2026-12-24 23:06 | openai | 08-multimodal-a | gpt-6-luna | the table of `test_a_note_and_a_table`, asked apart with `extract` | passed | 497/104 | the request the test never sent; 6 values of 6 right with row and column, 497 tokens charged against 541 estimated, 1.16 s |
+| 2026-12-24 23:06 | openai | 08-multimodal-a | gpt-6-luna | the same request of step 7, with the PDF attached | passed | 3797/67, Reading 2723/79 | visual, "page 1 has a table"; answer 95, right; citation of `vendite.pdf#p1` verified |
 
 ## 03-agent-loop: live runs of the loop
 
@@ -90,4 +95,4 @@ Test: `tests/live/test_live_reading.py::test_a_note_and_a_table`, run for each P
 - A note with three tasks and a table of six values, both images drawn by us, are transcribed: two requests. Every task and every value must be right.
 - Recorded: tasks and values right, tokens charged beside those estimated, seconds.
 
-Outcome: not run yet.
+Outcome: on OpenAI on 2026-12-24 the Reading was right (3 tasks of 3, 6 values of 6), but the test failed for a mistake of its own: see the table. Claude: not run.

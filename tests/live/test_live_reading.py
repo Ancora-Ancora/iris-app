@@ -45,7 +45,7 @@ def test_a_note_and_a_table(name, monkeypatch):
 
     notes = _read("appunti.png", provider, settings.model)
     tasks = [task for task in EXPECTED["tasks"] if task.lower() in notes.lower()]
-    print(f"tasks right: {len(tasks)} of {len(EXPECTED['appunti.png'])}")
+    print(f"tasks right: {len(tasks)} of {len(EXPECTED['tasks'])}")
 
     table = _read("tabella.png", provider, settings.model)
     lines = [[cell.strip(" *") for cell in line.strip().strip("|").split("|")] for line in table.splitlines()]
