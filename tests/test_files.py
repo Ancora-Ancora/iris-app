@@ -200,3 +200,19 @@ def test_a_link_that_leads_nowhere_blocks_nothing(tmp_path):
     (kept,) = (tmp_path / "files").rglob("a.png")
     (kept.parent / "rotto.png").symlink_to(tmp_path / "manca")
     assert files.attach("b.png", (MEDIA / "tabella.png").read_bytes()) == "b.png"
+
+
+def test_a_document_named_as_an_attachment_is_found(files, docs):
+    (docs / "vendite.md").write_text("Sud 95")
+    found = files.resolve("allegati/vendite.md")
+    assert found.read_text() == "Sud 95" and files.source(found) == "vendite.md"
+    assert files.source(files.resolve("allegati/sub/nota.md")) == "sub/nota.md"
+    files.attach("appunti.png", NOTES)
+    (docs / "appunti.png").write_bytes(b"another")
+    assert files.resolve("allegati/appunti.png").read_bytes() == NOTES  # the Attachment comes first
+
+
+@pytest.mark.parametrize("path", ["a" * 300 + ".pdf", "allegati/" + "a" * 300 + ".pdf"])
+def test_a_name_too_long_leads_to_nothing(files, path):
+    with pytest.raises(Outside):
+        files.resolve(path)

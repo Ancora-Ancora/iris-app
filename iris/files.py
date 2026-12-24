@@ -88,17 +88,24 @@ class Files:
             raise NotAttachable(f"{path}: {error}", error.code) from None
 
     def resolve(self, path: str) -> Path:
-        """The file named: an Attachment as `allegati/<name>`, or a document; it may not be there."""
+        """The file named: an Attachment as `allegati/<name>`, or a document, also when named so; it may not be there."""
         given = Path(path)
         parts = given.parts
         if not parts or given.is_absolute() or "\0" in path or any(p.startswith((".", "~")) for p in parts):
             raise Outside
-        attached = self._attachment(parts[1] if len(parts) == 2 and parts[0] == ATTACHMENTS else path)
+        marked = parts[0] == ATTACHMENTS
+        attached = self._attachment(parts[1] if len(parts) == 2 and marked else path)
         document = self._document(given)
-        for found in (attached, document) if parts[0] == ATTACHMENTS else (document, attached):
-            if found is not None and found.is_file():
-                return found
-        missing = attached if len(parts) == 2 and parts[0] == ATTACHMENTS else document
+        ways = [attached, document] if marked else [document, attached]
+        if marked and len(parts) > 1:  # a model may name a document so
+            ways.append(self._document(Path(*parts[1:])))
+        try:
+            for found in ways:
+                if found is not None and found.is_file():
+                    return found
+        except OSError:  # a name longer than a name can be
+            raise Outside from None
+        missing = attached if len(parts) == 2 and marked else document
         if missing is None or given == Path(ATTACHMENTS):
             raise Outside
         return missing
