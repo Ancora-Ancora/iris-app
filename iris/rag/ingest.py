@@ -129,6 +129,16 @@ def date_in(name: str) -> date | None:
     return days.pop() if len(days) == 1 else None
 
 
+def declared_date(path: Path) -> date | None:
+    """The date of a document as the index gives it; None also when it cannot be read."""
+    if path.suffix.lower() not in SUFFIXES:
+        return date_in(path.name)
+    try:
+        return _read(path)[1]
+    except _BadFile:
+        return None
+
+
 @dataclass(frozen=True)
 class _File:
     """A file to index: what it is now, and what is to be done of it."""

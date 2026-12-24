@@ -10,6 +10,8 @@ from iris.files import ATTACHMENTS, Files, Outside
 from iris.harness.budget import BudgetExhausted
 from iris.harness.gateway import LLMProvider, ProviderError
 from iris.harness.multimodal import Readings, UnreadableDocument, choose, extract, media_ref
+from iris.rag.citations import UNDATED
+from iris.rag.ingest import declared_date
 from iris.schemas.media import ExtractMode
 from iris.schemas.tools import RiskLevel, ToolError, ToolSpec
 
@@ -75,9 +77,11 @@ def make(files: Files, provider: LLMProvider, model: str, readings: Readings | N
             raise ToolError("the model that reads the pages could not be reached") from None
         seen = {"seen": True} if read.mode_used is ExtractMode.VISUAL else {}
         shown = [{"id": f"{source}#p{p.number}", "page": p.number, **seen, "text": p.text} for p in read.pages]
+        day = declared_date(file)
         return json.dumps(
             {
                 "source": source, "mode": read.mode_used.value, "rule": read.rule, "cost": asdict(read.cost_hint),
+                "date": day.isoformat() if day else UNDATED,
                 "note": _NOTE, "pages": shown,
             },
             ensure_ascii=False,

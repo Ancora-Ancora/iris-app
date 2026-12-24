@@ -95,11 +95,14 @@ def found_segments(runs: Iterable[AgentRun]) -> Found:
     return found
 
 
+def _day(written: str) -> date | None:
+    return None if written == UNDATED else date.fromisoformat(written)
+
+
 def _given(content: str) -> Iterator[tuple[str, Segment]]:
     try:
         for item in json.loads(content)["segments"]:
-            day = None if item["date"] == UNDATED else date.fromisoformat(item["date"])
-            yield item["id"], Segment(item["source"], day, item["text"], item.get("page"), item.get("seen", False))
+            yield item["id"], Segment(item["source"], _day(item["date"]), item["text"], item.get("page"), item.get("seen", False))
     except (ValueError, TypeError, KeyError, AttributeError):
         return
 
@@ -107,10 +110,10 @@ def _given(content: str) -> Iterator[tuple[str, Segment]]:
 def _pages(content: str) -> Iterator[tuple[str, Segment]]:
     try:
         read = json.loads(content)
-        source = read["source"]
+        source, day = read["source"], _day(read.get("date", UNDATED))  # a Run of before has none
         for item in read["pages"]:
             page = item["page"] if source.lower().endswith(".pdf") else None  # any other file has only one
-            yield item["id"], Segment(source, None, item["text"], page, item.get("seen", False))
+            yield item["id"], Segment(source, day, item["text"], page, item.get("seen", False))
     except (ValueError, TypeError, KeyError, AttributeError):
         return
 

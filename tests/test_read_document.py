@@ -219,3 +219,19 @@ def test_the_commands_offer_it(fake_provider, capsys):
     tools_hello.main(["ciao"])
     assert len(fake_provider.tools_seen[-1]) == 5
     assert load_settings().files_path.name == "files"
+
+
+@pytest.mark.parametrize("name, data, day", [
+    ("verbale-2023-11-28.pdf", None, "2023-11-28"),
+    ("vecchio.md", "---\ndate: 2025-03-10\n---\nLa sede di Torino apre alle otto.", "2025-03-10"),
+    ("senza.md", "La sede di Torino apre alle otto.", None),
+    ("strano.md", "---\ndate: ieri\n---\nLa sede di Torino apre alle otto.", None),
+])  # fmt: skip
+def test_the_origin_has_the_date_of_the_document(desk, name, data, day):
+    (desk.docs / name).write_bytes((MEDIA / "lineare.pdf").read_bytes() if data is None else data.encode())
+    result = desk.read(name)
+    assert result.error is None
+    call = ToolCall("c", "read_document", json.dumps({"path": name}))
+    run = AgentRun("r", [Turn(1, [call], [result], None)], "x", StopReason.COMPLETED, Usage(0, 0), NOW, NOW)
+    (line,) = source_lines(f"«La sede di Torino» [{name}#p1]", [run])
+    assert f", {day or 'no date'}: «" in line
