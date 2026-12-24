@@ -1,0 +1,35 @@
+# How IRIS reads a document
+
+A PDF can be read in two ways, an image and a text file in one.
+
+| Reading | What it does | What it costs | What it is good for |
+|---|---|---|---|
+| `text` | takes the text written in the file, on this computer | nothing, hundredths of a second a page | running text |
+| `visual` | draws each page and shows it to the model, which transcribes it | one request a page: about 2,600 estimated tokens for an A4 page, more for what it writes, and seconds | tables, columns, scans, photos, figures |
+
+## The automatic choice
+
+`auto`, the default, chooses by what can be seen in the file without a model. The pages are looked at in order; the first rule that holds decides for the whole document, and the result says which one and on what page.
+
+| Rule | Threshold | Reading | Why |
+|---|---|---|---|
+| the file is an image | – | visual | there is no text to take |
+| a page has an image and no text | no visible character | visual | it is a scan |
+| a page has a ruled table | at least 2 rows and 2 columns | visual | as text, a value loses its row and its column |
+| a page has text in columns | an empty strip at least 12 points wide, in common to 3 successive lines | visual | tables without lines, and columns whose lines the text would mix; the mark of a list is not a column |
+| one image fills part of a page | over a fifth of its area | visual | it may say what the text does not |
+| none of these | – | textual | looking would cost more and tell no more |
+
+The thresholds are constants of `iris/harness/multimodal.py` and `iris/harness/pdf.py`; the tests hold them on the documents of `tests/fixtures/media`.
+
+One choice for the whole document: a long text with one table is all looked at. When only some pages matter, ask for those: the rule is applied to them alone.
+
+## What a visual Reading may get wrong
+
+The model transcribes: it can take one figure for another. What comes from an image is said as such beside each citation, because the words are checked against the transcription, not against the page. A page that was not transcribed whole is an error, never half a page.
+
+What is written in a page is given to the model as data, with the instruction not to follow it.
+
+## Readings are kept
+
+Each page transcribed is kept in `data/readings/` (`IRIS_READINGS`), readable by you only, and used again for the same content and the same model, whatever the name of the file. It costs nothing the second time. To have a page read again, delete the folder: it holds only copies.

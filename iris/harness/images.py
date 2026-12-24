@@ -13,6 +13,7 @@ from iris.schemas.media import PDF_TYPE
 
 LONGEST = 2048  # pixels on a side
 _JPEG_QUALITY = 88
+_HEAVIEST_PNG = 3_500_000  # bytes: a third more once written in a request
 
 
 class BadImage(Exception):
@@ -57,12 +58,23 @@ def prepare(data: bytes) -> Prepared:
     copy.thumbnail((LONGEST, LONGEST), Image.Resampling.LANCZOS)
     clean = Image.new(copy.mode, copy.size)  # nothing of the original but its pixels
     clean.paste(copy)
+    return encoded(clean, kind)
+
+
+def encoded(picture: Image.Image, kind: str | None) -> Prepared:
+    """A PNG when it was one or has transparency, else a JPEG; a PNG too heavy for a vendor is a JPEG too."""
+    if kind == "PNG" or picture.mode == "RGBA":
+        out = io.BytesIO()
+        picture.save(out, "PNG")
+        if out.tell() <= _HEAVIEST_PNG:
+            return Prepared(out.getvalue(), "image/png", *picture.size)
+        if picture.mode == "RGBA":
+            white = Image.new("RGB", picture.size, "white")
+            white.paste(picture, mask=picture.getchannel("A"))
+            picture = white
     out = io.BytesIO()
-    if kind == "PNG" or clean.mode == "RGBA":
-        clean.save(out, "PNG")
-        return Prepared(out.getvalue(), "image/png", *clean.size)
-    clean.save(out, "JPEG", quality=_JPEG_QUALITY)
-    return Prepared(out.getvalue(), "image/jpeg", *clean.size)
+    picture.save(out, "JPEG", quality=_JPEG_QUALITY)
+    return Prepared(out.getvalue(), "image/jpeg", *picture.size)
 
 
 def _ordinary(picture: Image.Image) -> Image.Image:

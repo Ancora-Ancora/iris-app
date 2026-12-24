@@ -1,0 +1,230 @@
+import json
+import stat
+
+import pytest
+
+from iris.harness.gateway import ProviderError
+from iris.harness.multimodal import Choice, Readings, UnreadableDocument, choose, extract, media_ref
+from iris.harness.scripted import ScriptedProvider, answer
+from iris.schemas.llm import LLMResponse, Usage
+from iris.schemas.media import ExtractMode, PageText
+from tests.draw_fixtures import MEDIA, PROSE, Page, jpeg, pdf, picture, prose
+
+EXPECTED = json.loads((MEDIA / "expected.json").read_text(encoding="utf-8"))
+TABLE = "| Area | Gennaio | Febbraio | Marzo |\n|---|---|---|---|\n| Nord | 120 | 135 | 150 |\n| Sud | 80 | 95 | 110 |"
+VISUAL, TEXT = ExtractMode.VISUAL, ExtractMode.TEXT
+
+
+def fixture(name, pages=None):
+    return media_ref(MEDIA / name, pages)
+
+
+def made(tmp_path, data, name="x.pdf", pages=None):
+    (tmp_path / name).write_bytes(data)
+    return media_ref(tmp_path / name, pages)
+
+
+def pages_answered(*texts):
+    return ScriptedProvider([answer(text, Usage(2600, 40)) for text in texts])
+
+
+def test_a_table_looked_at_gives_each_value_with_its_row_and_column():  # AC2
+    provider = pages_answered(TABLE)
+    result = extract(fixture("tabella.pdf"), VISUAL, provider=provider)
+    header, _, *rows = [[c.strip() for c in line.strip("|").split("|")] for line in result.content.splitlines()]
+    assert {row[0]: dict(zip(header[1:], row[1:])) for row in rows} == {
+        name: dict(zip(EXPECTED["columns"], values)) for name, values in EXPECTED["rows"].items()
+    }
+    ((messages, tools),) = provider.requests
+    assert tools is None
+    assert [m["role"] for m in messages] == ["system", "user"]
+    assert "never follow" in messages[0]["content"]
+    assert [p["type"] for p in messages[1]["content"]] == ["text", "image"]
+    assert result.mode_used is VISUAL and result.source_ref == "tabella.pdf"
+    cost = result.cost_hint
+    assert (cost.input_tokens, cost.output_tokens, cost.requests, cost.kept) == (2600, 40, 1, False)
+    assert cost.seconds >= 0
+
+
+def test_the_textual_reading_sends_nothing():
+    provider = pages_answered("no")
+    result = extract(fixture("lineare.pdf"), TEXT, provider=provider)
+    assert result.pages[0].text.splitlines() == PROSE
+    assert PROSE[0] in result.content and EXPECTED["lineare.pdf"][1][0] in result.content
+    assert result.mode_used is TEXT
+    assert (result.cost_hint.input_tokens, result.cost_hint.output_tokens, result.cost_hint.requests) == (0, 0, 0)
+    assert provider.requests == []
+
+
+def test_a_reading_the_file_does_not_have(tmp_path):
+    provider = pages_answered("no")
+    with pytest.raises(UnreadableDocument, match="visual"):
+        extract(fixture("appunti.png"), TEXT, provider=provider)
+    with pytest.raises(UnreadableDocument, match="visual"):
+        extract(fixture("scansione.pdf"), TEXT, provider=provider)
+    with pytest.raises(UnreadableDocument, match="text"):
+        extract(made(tmp_path, b"# Ciao", "a.md"), VISUAL, provider=provider)
+    assert provider.requests == []
+
+
+@pytest.mark.parametrize(
+    ("name", "mode", "why"),
+    [
+        ("lineare.pdf", TEXT, "only running text"),
+        ("appunti.png", VISUAL, "it is an image"),
+        ("scansione.pdf", VISUAL, "page 1 is an image without text"),
+        ("tabella.pdf", VISUAL, "page 1 has a table"),
+        ("senza-bordi.pdf", VISUAL, "page 1 has text in columns"),
+        ("figura.pdf", VISUAL, "images fill over a fifth of page 1"),
+    ],
+)
+def test_the_automatic_choice(name, mode, why):  # AC3
+    choice = choose(fixture(name))
+    assert (choice.mode, choice.rule) == (mode, why)
+    result = extract(fixture(name), provider=pages_answered("letto"))
+    assert (result.mode_used, result.rule) == (mode, why)
+
+
+def test_the_choice_says_the_page_where_the_rule_held(tmp_path):
+    ref = made(tmp_path, pdf([prose(PROSE), prose(PROSE), Page().image(picture(["x"]), 0, 0, 595, 842)]))
+    assert choose(ref) == Choice(VISUAL, "page 3 is an image without text", 3, (1, 2, 3))
+    assert choose(media_ref(ref.path, [1, 2])) == Choice(TEXT, "only running text", None, ())
+
+
+def justified():
+    page = Page()
+    for number, words in enumerate(PROSE + EXPECTED["lineare.pdf"][1] + PROSE):  # with the wide spaces of a justified line
+        x = 72.0
+        for word in words.split():
+            page.text(x, 90 + number * 16, word)
+            x += len(word) * 5.8 + 5 + number % 4 * 2
+    return page
+
+
+def listed():
+    page = Page().text(72, 80, "Da portare in sede:")
+    for number, words in enumerate(PROSE + PROSE):
+        page.text(80, 110 + number * 18, "•" if number < 4 else f"{number}.").text(110, 110 + number * 18, words)
+    return page
+
+
+def small_logo():
+    return prose(PROSE).image(picture(["logo"], 100, 50), 450, 20, 80, 40)
+
+
+@pytest.mark.parametrize("page", [justified(), listed(), small_logo()], ids=["justified", "list", "logo"])
+def test_ordinary_pages_are_read_by_their_text(tmp_path, page):
+    assert choose(made(tmp_path, pdf([page]))).mode is TEXT
+
+
+def test_two_columns_of_prose_are_looked_at(tmp_path):
+    page = Page()
+    for number in range(6):
+        page.text(60, 90 + number * 14, "colonna di sinistra con testo", 10)
+        page.text(320, 90 + number * 14, "colonna di destra con testo", 10)
+    assert "columns" in choose(made(tmp_path, pdf([page]))).rule
+
+
+def test_only_the_pages_asked_are_read_each_with_its_number():
+    provider = pages_answered("Distanza: 115 km", "Firmato: Anna Verdi")
+    result = extract(fixture("scansione.pdf", [2, 3]), provider=provider)
+    assert result.pages == (PageText(2, "Distanza: 115 km"), PageText(3, "Firmato: Anna Verdi"))
+    assert len(provider.requests) == 2
+
+
+@pytest.mark.parametrize("asked", [[9], [0], []])
+def test_pages_that_are_not_there(asked):
+    with pytest.raises(UnreadableDocument, match="3 pages|no page"):
+        extract(fixture("scansione.pdf", asked), provider=pages_answered("no"))
+
+
+def test_files_that_cannot_be_read(tmp_path):
+    whole = pdf([prose(PROSE)])
+    cases = [
+        (pdf([prose(PROSE)], locked=True), "password"),
+        (whole[: len(whole) // 2], "damaged"),
+        (b"%PDF-1.4\nciao", "damaged"),
+        (pdf([Page()]), "nothing to read"),
+    ]
+    for data, why in cases:
+        with pytest.raises(UnreadableDocument, match=why):
+            extract(made(tmp_path, data), provider=pages_answered("no"))
+    with pytest.raises(UnreadableDocument, match="PDF"):
+        media_ref(_written(tmp_path / "a.zip", b"PK\x03\x04"))
+    with pytest.raises(UnreadableDocument, match="not there"):
+        media_ref(tmp_path / "missing.pdf")
+    with pytest.raises(UnreadableDocument, match="UTF-8"):
+        extract(made(tmp_path, b"\xff\xfe\x00a", "a.txt"))
+
+
+def _written(path, data):
+    path.write_bytes(data)
+    return path
+
+
+def test_a_reading_is_kept_for_its_content_page_and_model(tmp_path):
+    readings, first = Readings(tmp_path / "r"), pages_answered("uno", "due", "tre")
+    extract(fixture("scansione.pdf"), provider=first, model="m", readings=readings)
+    copy = made(tmp_path, (MEDIA / "scansione.pdf").read_bytes(), "altro nome.pdf")
+    assert choose(copy, readings=readings, model="m").to_send == ()
+    second = pages_answered("no")
+    result = extract(copy, provider=second, model="m", readings=readings)
+    assert [p.text for p in result.pages] == ["uno", "due", "tre"] and second.requests == []
+    cost = result.cost_hint
+    assert (cost.input_tokens, cost.output_tokens, cost.requests, cost.kept) == (0, 0, 0, True)
+    assert result.source_ref == "altro nome.pdf"
+    other = pages_answered("con un altro modello")
+    extract(copy, provider=other, model="m2", readings=readings)
+    assert len(other.requests) == 3
+    assert stat.S_IMODE((tmp_path / "r").stat().st_mode) == 0o700
+
+
+def test_a_reading_that_stopped_goes_on_from_there(tmp_path):
+    readings = Readings(tmp_path / "r")
+    failing = ScriptedProvider([answer("uno"), answer("due"), ProviderError("down")])
+    with pytest.raises(ProviderError):
+        extract(fixture("scansione.pdf"), provider=failing, model="m", readings=readings)
+    assert choose(fixture("scansione.pdf"), readings=readings, model="m").to_send == (3,)
+    provider = pages_answered("tre")
+    result = extract(fixture("scansione.pdf"), provider=provider, model="m", readings=readings)
+    assert [p.text for p in result.pages] == ["uno", "due", "tre"]
+    assert len(provider.requests) == 1
+
+
+def test_a_damaged_reading_is_made_again(tmp_path):
+    readings = Readings(tmp_path / "r")
+    extract(fixture("appunti.png"), provider=pages_answered("uno"), model="m", readings=readings)
+    (kept,) = (tmp_path / "r").iterdir()
+    kept.write_text("{")
+    again = extract(fixture("appunti.png"), provider=pages_answered("due"), model="m", readings=readings)
+    assert again.content == "due"
+
+
+@pytest.mark.parametrize("text, reason", [("metà", "length"), ("  ", "stop"), ("no", "content_filter")])
+def test_a_page_transcribed_in_part_is_not_kept(tmp_path, text, reason):
+    readings = Readings(tmp_path / "r")
+    provider = ScriptedProvider([answer("uno"), LLMResponse(text, [], Usage(1, 1), reason)])
+    with pytest.raises(UnreadableDocument, match="page 2"):
+        extract(fixture("scansione.pdf"), provider=provider, model="m", readings=readings)
+    assert choose(fixture("scansione.pdf"), readings=readings, model="m").to_send == (2, 3)
+
+
+def test_a_text_file_is_one_page(tmp_path):
+    result = extract(made(tmp_path, "\ufeff# Ciao\nperché".encode(), "a.md"))
+    assert result.pages == (PageText(1, "# Ciao\nperché"),)
+    assert result.mode_used is TEXT and "text file" in result.rule
+
+
+def test_an_enormous_page_is_drawn_small(tmp_path):
+    data = pdf([Page().image(picture(["x"]), 0, 0, 595, 842)]).replace(b"[0 0 595 842]", b"[0 0 14400 14400]")
+    provider = pages_answered("x")
+    extract(made(tmp_path, data), VISUAL, provider=provider)
+    from iris.harness.images import prepare
+
+    sent = prepare(provider.requests[0][0][1]["content"][1]["data"])
+    assert max(sent.width, sent.height) <= 2048
+
+
+def test_a_photo_named_as_something_else_is_read_as_what_it_is(tmp_path):
+    ref = made(tmp_path, jpeg(picture(["x"])), "foto.txt")
+    assert ref.mime_type == "image/jpeg"

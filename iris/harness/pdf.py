@@ -1,0 +1,150 @@
+"""What IRIS needs of a PDF. The only module that knows the libraries that read one."""
+
+from __future__ import annotations
+
+import io
+import logging
+import re
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Any
+
+import pdfplumber
+import pypdfium2
+
+from iris.harness.images import LONGEST, Prepared, encoded
+
+DPI = 150
+STRIP = 12  # points: an empty strip this wide, between words, parts two columns
+COLUMN_LINES = 3  # successive lines that must have the strip in common
+TABLE_ROWS = TABLE_COLUMNS = 2
+_SAME_LINE = 3  # points between the tops of two words of one line
+_MARK = re.compile(r"[•◦▪■●○–—*-]|\(?(?:\d{1,3}|[A-Za-z]|[ivx]{1,5})[.)]")  # of an item of a list
+_lock = threading.RLock()  # the libraries are not made for several threads
+
+for _name in ("pdfminer", "pdfplumber"):  # they warn of each oddity of a file
+    logging.getLogger(_name).setLevel(logging.ERROR)
+
+
+class BadPdf(Exception):
+    """The PDF cannot be read; the message may be shown."""
+
+
+@dataclass(frozen=True)
+class PageLook:
+    """What tells how to read a page."""
+
+    text: str
+    has_image: bool
+    table: bool  # ruled
+    columns: bool
+    image_share: float  # of its area
+
+
+class Pdf:
+    def __init__(self, data: bytes) -> None:
+        self._data = data
+        with _reading():
+            with pdfplumber.open(io.BytesIO(data)) as pdf:
+                self.count = len(pdf.pages)
+        if not self.count:
+            raise BadPdf("the PDF is damaged or cannot be read")
+
+    def texts(self, numbers: list[int]) -> Iterator[str]:
+        for page in self._pages(numbers):
+            yield page.extract_text() or ""
+
+    def looks(self, numbers: list[int]) -> Iterator[PageLook]:
+        """Each page when it is asked: whoever has seen enough stops."""
+        for page in self._pages(numbers):
+            yield PageLook(
+                page.extract_text() or "",
+                bool(page.images),
+                any(_is_table(table) for table in page.find_tables()),
+                _in_columns(page.extract_words()),
+                _image_share(page),
+            )
+
+    def draw(self, number: int) -> Prepared:
+        """The page as an image."""
+        with _reading():
+            pdf = pypdfium2.PdfDocument(self._data)
+            try:
+                page = pdf[number - 1]
+                scale = min(DPI / 72, LONGEST / max(*page.get_size(), 1))
+                return encoded(page.render(scale=scale).to_pil().convert("RGB"), "PNG")
+            finally:
+                pdf.close()
+
+    def _pages(self, numbers: list[int]) -> Iterator[Any]:
+        with _reading():
+            pdf = pdfplumber.open(io.BytesIO(self._data))
+        try:
+            for number in numbers:
+                with _reading():
+                    page = pdf.pages[number - 1]
+                    yield page
+                    page.close()
+        finally:
+            pdf.close()
+
+
+@contextmanager
+def _reading() -> Iterator[None]:
+    with _lock:
+        try:
+            yield
+        except (BadPdf, GeneratorExit):
+            raise
+        except Exception as error:  # each library has errors of its own, and lets others through
+            if "password" in f"{error!r}{error.__cause__!r}".lower():
+                raise BadPdf("the PDF is protected by a password") from None
+            raise BadPdf("the PDF is damaged or cannot be read") from None
+
+
+def _is_table(table: Any) -> bool:
+    return len(table.rows) >= TABLE_ROWS and max(len(row.cells) for row in table.rows) >= TABLE_COLUMNS
+
+
+def _image_share(page: Any) -> float:
+    """The largest part of the page that one image fills."""
+    area = float(page.width * page.height) or 1.0
+    shares = [0.0]
+    for image in page.images:
+        width = min(image["x1"], page.width) - max(image["x0"], 0)
+        height = min(image["bottom"], page.height) - max(image["top"], 0)
+        shares.append(max(width, 0) * max(height, 0) / area)
+    return max(shares)
+
+
+def _in_columns(words: list[dict]) -> bool:
+    """Whether successive lines have an empty strip in common, with words on both its sides."""
+    open_strips: list[tuple[float, float, int]] = []  # from, to, and how many lines have it
+    for line in _lines(words):
+        gaps = [
+            (left["x1"], right["x0"])
+            for number, (left, right) in enumerate(zip(line, line[1:]))
+            if not (number == 0 and _MARK.fullmatch(left["text"]))
+        ]
+        strips = [(start, end, 1) for start, end in gaps if end - start >= STRIP]
+        for start, end, lines in open_strips:
+            for left, right in gaps:
+                low, high = max(start, left), min(end, right)
+                if high - low >= STRIP:
+                    strips.append((low, high, lines + 1))
+        if any(lines >= COLUMN_LINES for _, _, lines in strips):
+            return True
+        open_strips = list({(low, high): (low, high, lines) for low, high, lines in sorted(strips, key=lambda s: s[2])}.values())
+    return False
+
+
+def _lines(words: list[dict]) -> list[list[dict]]:
+    lines: list[list[dict]] = []
+    for word in sorted(words, key=lambda w: w["top"]):
+        if lines and word["top"] - lines[-1][0]["top"] <= _SAME_LINE:
+            lines[-1].append(word)
+        else:
+            lines.append([word])
+    return [sorted(line, key=lambda w: w["x0"]) for line in lines]
