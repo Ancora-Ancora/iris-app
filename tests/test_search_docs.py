@@ -283,6 +283,25 @@ def test_a_document_mentioned_is_not_a_citation(versions, text):
     assert checked(text) == []
 
 
+@pytest.mark.parametrize("text", [
+    'Il testo dice "le ferie sono {}" (versione vigente).', 'Tubo da 2" (acciaio): {}; da 3" (rame).',
+    'Il testo dice "le ferie sono {}" [1].',
+])  # fmt: skip
+def test_a_citation_inside_a_longer_quotation(versions, text):
+    for where in ("[a2025.md#0]", "[a2025.md]"):
+        [one] = checked(text.format(f"«tre giorni» {where}"))
+        assert (one.quoted, one.citation.chunk_id) == ("tre giorni", "a2025.md#0")
+        [one] = checked(text.format(f"«quattro giorni» {where}"))
+        assert (one.quoted, one.citation) == ("quattro giorni", None)
+
+
+@pytest.mark.parametrize("where", ["[a2025.md#0]", "[a2025.md]"])
+@pytest.mark.parametrize("outer", ["(come in b.md)", "[b.md#1]"])
+def test_two_citations_one_inside_the_other_are_both_shown(versions, where, outer):
+    whole, inner = checked(f'Il testo dice "le ferie sono «tre giorni» {where}" {outer}.')
+    assert whole.citation is None and (inner.quoted, inner.citation.chunk_id) == ("tre giorni", "a2025.md#0")
+
+
 @pytest.mark.parametrize("name", ["a [b], c.md", "orari e turni.md", "note (di casa).txt", "C#7.md", "vedi.md", "cfr.md", "vedi orari.md"])
 def test_the_first_segment_that_holds_the_words_is_the_one_cited(name):
     found = given(name, _10="sono tre giorni", _2="ora tre giorni", _1="due giorni")

@@ -105,10 +105,14 @@ def check(answer: str, found: Found) -> list[Checked]:
     documents = _documents(found)
     checked: dict[Checked, int] = {}
     taken = []
-    for match in _QUOTED.finditer(answer):
+    at = 0
+    while match := _QUOTED.search(answer, at):
+        at = match.start() + 1  # a citation may be inside these words
         names, end = _names(answer, match.end(), found, documents)
         if not names:
             continue
+        if not _QUOTED.search(answer, at, match.end(match.lastindex)):
+            at = match.end()
         taken.append((match.start(), end))
         checked.setdefault(_checked(match, names, found), match.start())
     words = {m.end(): m for m in _WORDS.finditer(answer) if not any(start <= m.start() < end for start, end in taken)}
