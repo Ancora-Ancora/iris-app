@@ -23,6 +23,8 @@ DEFAULT_PROVIDER = "openai"
 DEFAULT_DB = Path("data") / "iris.sqlite3"  # in the project; git-ignored
 DEFAULT_DOCS = Path("documenti")  # in the project; git-ignored
 DEFAULT_INDEX = Path("data") / "knowledge"
+DEFAULT_FILES = Path("data") / "files"
+DEFAULT_READINGS = Path("data") / "readings"
 DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small"
 DEFAULT_MIN_SCORE = 0.3  # right for the default model; to be tuned again for another
 DEFAULT_OWNER = "local"
@@ -63,6 +65,8 @@ class Settings:
     retrieval_min_score: float = DEFAULT_MIN_SCORE
     docs_path: Path = PROJECT_ROOT / DEFAULT_DOCS
     index_path: Path = PROJECT_ROOT / DEFAULT_INDEX
+    files_path: Path = PROJECT_ROOT / DEFAULT_FILES
+    readings_path: Path = PROJECT_ROOT / DEFAULT_READINGS
     web_search: str = SIMULATED_WEB_SEARCH
 
 
@@ -213,6 +217,8 @@ def load_settings(
         retrieval_min_score=DEFAULT_MIN_SCORE if score_raw is None else float(score_raw),
         docs_path=folder("IRIS_DOCS", DEFAULT_DOCS),
         index_path=folder("IRIS_INDEX", DEFAULT_INDEX),
+        files_path=folder("IRIS_FILES", DEFAULT_FILES),
+        readings_path=folder("IRIS_READINGS", DEFAULT_READINGS),
         web_search=search,
     )
 

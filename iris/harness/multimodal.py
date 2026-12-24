@@ -254,6 +254,7 @@ def extract(
         if provider is None:
             settings = load_settings()
             provider, model = create_provider(settings), settings.model
+            readings = readings or Readings(settings.readings_path)
         pages, usages = _transcribed(document, provider, model, readings)
         kept = len(usages) < len(pages)
     cost = Cost(
