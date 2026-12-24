@@ -118,9 +118,10 @@ def _is_table(table: Any) -> bool:
 def _image_share(page: Any) -> float:
     """The part of the page under some image: a picture may be stored in strips, or one drawn over another."""
     covered: set[tuple[int, int]] = set()
+    left, top = page.bbox[:2]  # a page may not start at 0,0
     for image in page.images:
-        across = _points(image["x0"], image["x1"], page.width)
-        covered.update((x, y) for y in _points(image["top"], image["bottom"], page.height) for x in across)
+        across = _points(image["x0"] - left, image["x1"] - left, page.width)
+        covered.update((x, y) for y in _points(image["top"] - top, image["bottom"] - top, page.height) for x in across)
     return len(covered) / _GRID**2
 
 

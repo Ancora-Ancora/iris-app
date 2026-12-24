@@ -270,3 +270,9 @@ def test_a_picture_in_strips_is_a_picture(tmp_path):
 
 def test_images_drawn_one_over_the_other_count_once(tmp_path):
     assert choose(made(tmp_path, pdf([in_strips(1, 90, times=4)]))).mode is ExtractMode.TEXT
+
+
+@pytest.mark.parametrize("corner", [(0, 0), (0, 1000), (0, -421), (300, 0)])
+def test_a_figure_is_seen_wherever_the_page_starts(tmp_path, corner):
+    drawn = prose(PROSE).image(picture(["x"]), 72, 300, 451, 350)
+    assert choose(made(tmp_path, pdf([drawn], corner=corner))).rule == "images fill over a fifth of page 1"
