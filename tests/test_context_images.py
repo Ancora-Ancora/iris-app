@@ -27,6 +27,10 @@ from PIL import Image
 
 NOTES = (MEDIA / "appunti.png").read_bytes()
 AT = datetime.fromisoformat("2026-12-18T10:00:00+01:00")
+HOW = (  # what the request says of an image attached
+    "[attached: appunti.png; if asked to save what it holds, one reminder for each thing to do, "
+    'and the text of every reminder or note ends with "(appunti.png)"]'
+)
 COMPACTING = ContextPolicy(max_tokens=100_000, compact_threshold=0, keep_recent=0)
 
 
@@ -73,7 +77,7 @@ def test_an_image_is_sent_with_each_request_of_the_conversation(files):  # AC1
     first, second = (messages for messages, _ in provider.requests)
     assert [p["type"] for p in first[-1]["content"]] == ["text", "text", "image"]
     assert first[-1]["content"][0]["text"].startswith("Current date and time")
-    assert first[-1]["content"][0]["text"].endswith("\n\nCosa devo fare?")
+    assert first[-1]["content"][0]["text"].split("\n\n")[1:] == ["Cosa devo fare?", HOW]
     assert first[-1]["content"][1]["text"] == "[image: appunti.png]"
     assert images_in(first)[0]["data"] == files.image("appunti.png").data
     assert second[: len(first)] == first
@@ -87,7 +91,7 @@ def test_a_compaction_leaves_the_name_in_the_archive(files):
     say("E poi?")
     assert context.measures.compactions == 1
     assert images_in(provider.requests[1][0]) == []
-    assert "Cosa devo fare?\n[image: appunti.png]" in archive.read("arc-1")
+    assert f"Cosa devo fare?\n\n{HOW}\n[image: appunti.png]" in archive.read("arc-1")
 
 
 def test_a_restart_leaves_the_name_in_the_archive(files):
@@ -107,7 +111,7 @@ def test_the_goal_of_a_handoff_is_text(files):
     say("Ciao")
     context.start(files.content("Cosa devo fare?", ["appunti.png"]), at=AT)
     run = AgentRun("r", [], None, None, Usage(0, 0), AT, None)
-    messages = context.restart("Cosa devo fare?\n[image: appunti.png]", run)
+    messages = context.restart(f"Cosa devo fare?\n\n{HOW}\n[image: appunti.png]", run)
     assert "Goal: the request in progress, below." in messages[1].content
     assert messages[-1].content[-1].kind == "image"
 

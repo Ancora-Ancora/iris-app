@@ -132,7 +132,7 @@ class Files:
             return None
 
     def content(self, text: str, names: Sequence[str]) -> Content:
-        """The request with its Attachments: an image is shown, a PDF is named to be read."""
+        """The request with its Attachments: an image is shown, a PDF is named to be read; each with what to do of it."""
         check_count(len(names))
         images, lines = [], []
         for name in names:
@@ -145,6 +145,10 @@ class Files:
                 lines.append(f'[attached: {name}; read it with read_document, path "{ATTACHMENTS}/{name}"]')
             else:
                 images.append(MediaRef(name, kind))
+                lines.append(  # said here: in the description of the Tools the model does not follow it
+                    f"[attached: {name}; if asked to save what it holds, one reminder for each thing to do, "
+                    f'and the text of every reminder or note ends with "({name})"]'
+                )
         if lines:
             text = "\n\n".join([text, "\n".join(lines)])
         if not images:

@@ -12,6 +12,10 @@ Every live run is recorded here, failures included. A failed run is never retrie
 | 2026-12-24 23:05 | openai | 08-multimodal-a | gpt-6-luna | course exercise 1, step 7: `agent_hello`, "Leggi vendite.pdf e dimmi il valore dell'area Sud a febbraio, con la fonte", the PDF among the documents, nothing indexed | failed | 3570/118 | the model asked for `allegati/vendite.pdf`: "the file is not there"; it said so to the person and made up nothing |
 | 2026-12-24 23:06 | openai | 08-multimodal-a | gpt-6-luna | the table of `test_a_note_and_a_table`, asked apart with `extract` | passed | 497/104 | the request the test never sent; 6 values of 6 right with row and column, 497 tokens charged against 541 estimated, 1.16 s |
 | 2026-12-24 23:06 | openai | 08-multimodal-a | gpt-6-luna | the same request of step 7, with the PDF attached | passed | 3797/67, Reading 2723/79 | visual, "page 1 has a table"; answer 95, right; citation of `vendite.pdf#p1` verified |
+| 2026-12-25 00:29 | openai | 08-multimodal-a | gpt-6-luna | `test_a_note_and_a_table` | passed | 1202/155 | with iris-aex.15.15 fixed; 3 tasks of 3, 6 values of 6 with row and column; tokens charged against estimated: 705/750 and 497/541; 3.2 s |
+| 2026-12-25 00:29 | openai | 08-multimodal-a | gpt-6-luna | course exercise 1, step 6, the same request | failed | 4856/180 | with the origin asked for in the descriptions of the parameters: again one reminder for three tasks, without the name of the file; that wording was dropped |
+| 2026-12-25 00:29 | openai | 08-multimodal-a | gpt-6-luna | course exercise 1, step 7, the same request | passed | 3829/72, Reading 2723/83 | with iris-aex.15.16 fixed: the document is found though asked as `allegati/vendite.pdf`; answer 95, right; the model named the row and the column without copying the words, so the citation was told as not verified |
+| 2026-12-25 00:30 | openai | 08-multimodal-a | gpt-6-luna | course exercise 1, step 6, the same request | passed | 5053/281 | with iris-aex.15.17 fixed, the rule said in the request beside the image: three reminders, each ending with "(appunti.png)"; one attempt, no more were made |
 
 ## 03-agent-loop: live runs of the loop
 
@@ -95,4 +99,4 @@ Test: `tests/live/test_live_reading.py::test_a_note_and_a_table`, run for each P
 - A note with three tasks and a table of six values, both images drawn by us, are transcribed: two requests. Every task and every value must be right.
 - Recorded: tasks and values right, tokens charged beside those estimated, seconds.
 
-Outcome: on OpenAI on 2026-12-24 the Reading was right (3 tasks of 3, 6 values of 6), but the test failed for a mistake of its own: see the table. Claude: not run.
+Outcome: on OpenAI on 2026-12-24 the Reading was right (3 tasks of 3, 6 values of 6), but the test failed for a mistake of its own; mended, it passed on 2026-12-25: see the table. Claude: not run.
