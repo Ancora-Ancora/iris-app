@@ -105,13 +105,29 @@ def _read_greek(fonts: Any) -> None:
     opened = fonts.get_font
 
     def get_font(objid: object, spec: Any) -> Any:
-        font = opened(objid, spec)
-        if "to_unichr" not in vars(font) and _GREEK.fullmatch(str(resolve_and_decode(spec.get("BaseFont")))):
+        if not _GREEK.fullmatch(str(resolve_and_decode(spec.get("BaseFont")))):
+            return opened(objid, spec)
+        font = opened(objid, _with_greek_code(spec))
+        if "to_unichr" not in vars(font):  # one opened before comes back as it was left
             declared = font.to_unichr
             font.to_unichr = lambda code: _greek(declared(code))
         return font
 
     fonts.get_font = get_font
+
+
+def _with_greek_code(spec: dict) -> dict:
+    """What the file says of a font Symbol, with the font's own code under what the file declares:
+    without it a character is taken for the Latin one of the same code, µ for m."""
+    encoding, held = resolve(spec.get("Encoding")), resolve(spec.get("FontDescriptor"))
+    if resolve_and_decode(spec.get("Subtype")) not in ("Type1", "MMType1", "TrueType"):
+        return spec
+    if encoding is None and isinstance(held, dict) and "FontFile" in held:  # that font says its code itself
+        return spec
+    name = type(resolve(spec["BaseFont"]))
+    own = [part for code, sign in _GREEK_CODE.items() for part in (code, name(f"uni{ord(sign):04X}"))]
+    declared = resolve(encoding.get("Differences")) if isinstance(encoding, dict) else None
+    return {**spec, "Encoding": {"Differences": own + (declared or [])}}
 
 
 def _greek(text: str) -> str:

@@ -67,11 +67,13 @@ class Page:
         return self
 
 
-def pdf(pages: list[Page], *, locked: bool = False, corner: tuple[int, int] = (0, 0), crop: str = "", rotate: int = 0, inherited: bool = False, symbols: str = "/BaseFont/ZapfDingbats") -> bytes:
+def pdf(pages: list[Page], *, locked: bool = False, corner: tuple[int, int] = (0, 0), crop: str = "", rotate: int = 0, inherited: bool = False, symbols: str = "/BaseFont/ZapfDingbats", font: bytes = b"") -> bytes:
     """The pages as a PDF; `locked` declares a password, which no one knows; `corner` is where a page starts;
     `crop`, four numbers, the part of each page that is seen, before it is turned by `rotate`; `inherited`, the pages have their box from their parent;
-    `symbols`, what the file says of its symbol font."""
+    `symbols`, what the file says of its symbol font; `font`, the start of a font to embed, which is then object 4."""
     objects = [b"<</Type/Catalog/Pages 2 0 R>>", b"", b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>"]
+    if font:
+        objects.append(b"<</Length %d/Length1 %d>>stream\n%s\nendstream" % (len(font), len(font), font))
     kids, fields = [], []
     marking = b"/F2<</Type/Font/Subtype/Type1%s>>" % symbols.encode()
     box = b"/MediaBox[%d %d %d %d]" % (*corner, corner[0] + WIDTH, corner[1] + HEIGHT)

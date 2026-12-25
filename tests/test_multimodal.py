@@ -3,6 +3,7 @@ import json
 import re
 import stat
 
+import pypdfium2
 import pytest
 
 from iris.harness.gateway import ProviderError
@@ -377,6 +378,47 @@ def test_a_list_is_not_in_columns_whatever_its_mark(tmp_path, draw, symbols, see
     ref = made(tmp_path, pdf([page], symbols=symbols))
     assert choose(ref).rule == "only running text"
     assert extract(ref, TEXT).content.splitlines() == [f"{seen} {words}" for words in items]
+
+
+@pytest.mark.parametrize(
+    "symbols",
+    [
+        "/BaseFont/Symbol",
+        "/BaseFont/Symbol/Encoding/WinAnsiEncoding",  # Symbol has a code of its own, whatever is said
+        "/BaseFont/Symbol/Encoding<</Type/Encoding/Differences[52/four]>>",
+        DESCRIBED.format("ABCDEF+SymbolMT").replace("52", "109"),
+    ],
+    ids=["bare", "named", "differences", "subset"],
+)
+def test_greek_letters_of_the_symbol_font_are_read_as_such(symbols):
+    page = Page().text(72, 100, "Dose: 5").mark(125, 100, "m").text(133, 100, "g").mark(72, 130, "a").mark(72, 160, "\u00b1").mark(72, 190, "4")
+    [text] = Pdf(pdf([page], symbols=symbols)).texts([1])
+    assert text.splitlines() == ["Dose: 5 \u00b5g", "α", "±", "4"]
+
+
+def test_a_character_of_the_symbol_font_that_the_file_declares_is_the_one_declared():
+    symbols = "/BaseFont/Symbol/Encoding<</Type/Encoding/Differences[109/beta]>>"
+    [text] = Pdf(pdf([Page().mark(72, 100, "m").mark(72, 130, "a")], symbols=symbols)).texts([1])
+    assert text == "β\nα"
+
+
+def test_a_symbol_font_in_the_file_that_says_its_own_code_is_believed():
+    symbols = DESCRIBED.format("ABCDEF+Symbol").replace("/Flags 4", "/Flags 4/FontFile 4 0 R")
+    data = pdf([Page().mark(72, 100, "m")], symbols=symbols, font=b"/Encoding 256 array dup 109 /beta put readonly def")
+    assert next(Pdf(data).texts([1])) == "β"
+
+
+def test_the_code_of_the_symbol_font_is_the_one_the_other_library_knows():
+    codes = [code for code in (*range(0x21, 0x7F), *range(0xA0, 0xFF)) if code != 0xF0]
+    page = Page()
+    for number, code in enumerate(codes):
+        page.marks.append(b"BT /F2 8 Tf 72 %d Td <%02x> Tj ET" % (830 - number * 4, code))
+    data = pdf([page], symbols="/BaseFont/Symbol")
+    ours = "".join(next(Pdf(data).texts([1])).split())
+    theirs = "".join(pypdfium2.PdfDocument(data)[0].get_textpage().get_text_range().split())
+    assert len(ours) == len(theirs) == len(codes)
+    differ = {code for code, one, other in zip(codes, ours, theirs) if one != other and not "\ue000" <= other < "\uf900"}
+    assert differ == {0xE1, 0xF1}  # the two angle brackets, which have two codes in Unicode
 
 
 def test_a_mark_the_file_says_the_meaning_of_is_kept():
