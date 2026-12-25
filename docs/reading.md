@@ -24,6 +24,10 @@ The thresholds are constants of `iris/harness/multimodal.py` and `iris/harness/p
 
 One choice for the whole document: a long text with one table is all looked at. When only some pages matter, ask for those: the rule is applied to them alone.
 
+## What is added over a page
+
+What a person typed in the fields of a form, or added over a page as a text box or a stamp, is part of the page for both Readings; a hidden field is not. The `text` Reading takes words only: a box ticked in a form is a drawing, so to know which one is ticked ask for `visual`.
+
 ## What a visual Reading may get wrong
 
 The model transcribes: it can take one figure for another. What comes from an image is said as such beside each citation, because the words are checked against the transcription, not against the page. A page that was not transcribed whole is an error, never half a page.

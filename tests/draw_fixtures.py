@@ -37,6 +37,7 @@ class Page:
     def __init__(self) -> None:
         self.marks: list[bytes] = []
         self.images: list[bytes] = []  # JPEG
+        self.typed: list[tuple[str, float, float, str, bool, bool]] = []
 
     def text(self, x: float, y: float, words: str, size: float = 12) -> Page:
         escaped = words.replace("\\", r"\\").replace("(", r"\(").replace(")", r"\)").encode("cp1252")
@@ -53,29 +54,52 @@ class Page:
         self.marks.append(b"q %g 0 0 %g %g %g cm /I%d Do Q" % (width, height, x, HEIGHT - y - height, name))
         return self
 
+    def type(self, x: float, y: float, words: str, kind: str = "Widget", *, drawn: bool = True, hidden: bool = False) -> Page:
+        """Words added over the page by who uses it: in a field to fill, `Widget`, a text box, `FreeText`, or a `Stamp`;
+        with `drawn` false the file says them but not how they look, as some programs leave them."""
+        self.typed.append((kind, x, y, words, drawn, hidden))
+        return self
 
-def pdf(pages: list[Page], *, locked: bool = False, corner: tuple[int, int] = (0, 0), crop: str = "", rotate: int = 0) -> bytes:
+
+def pdf(pages: list[Page], *, locked: bool = False, corner: tuple[int, int] = (0, 0), crop: str = "", rotate: int = 0, inherited: bool = False) -> bytes:
     """The pages as a PDF; `locked` declares a password, which no one knows; `corner` is where a page starts;
-    `crop`, four numbers, the part of each page that is seen, before it is turned by `rotate`."""
+    `crop`, four numbers, the part of each page that is seen, before it is turned by `rotate`; `inherited`, the pages have their box from their parent."""
     objects = [b"<</Type/Catalog/Pages 2 0 R>>", b"", b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>"]
-    kids = []
+    kids, fields = [], []
+    box = b"/MediaBox[%d %d %d %d]" % (*corner, corner[0] + WIDTH, corner[1] + HEIGHT)
     for page in pages:
-        named = []
+        named, added = [], b""
         for number, data in enumerate(page.images, start=1):
             with Image.open(io.BytesIO(data)) as picture:
                 size = picture.size
             head = b"<</Type/XObject/Subtype/Image/Width %d/Height %d/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length %d>>" % (*size, len(data))
             objects.append(head + b"stream\n" + data + b"\nendstream")
             named.append(b"/I%d %d 0 R" % (number, len(objects)))
+        for kind, x, y, words, drawn, hidden in page.typed:
+            left, low, said = corner[0] + x, corner[1] + HEIGHT - y - 5, words.encode("cp1252")
+            marks = b"/Tx BMC BT /F1 12 Tf 2 5 Td (%s) Tj ET EMC" % said
+            look = b"<</Type/XObject/Subtype/Form/BBox[0 0 200 18]/Resources<</Font<</F1 3 0 R>>>>/Length %d>>stream\n%s\nendstream"
+            objects.append(look % (len(marks), marks))
+            objects.append(
+                b"<</Type/Annot/Subtype/%s/Rect[%g %g %g %g]/F %d/DA(/F1 12 Tf 0 g)" % (kind.encode(), left, low, left + 200, low + 18, 2 if hidden else 4)
+                + (b"/FT/Tx/T(f%d)/V(%s)" % (len(objects), said) if kind == "Widget" else b"/Contents(%s)" % said)
+                + (b"/AP<</N %d 0 R>>>>" % (len(objects)) if drawn else b">>")
+            )
+            added += b"%d 0 R " % len(objects)
+            if kind == "Widget":
+                fields.append(b"%d 0 R" % len(objects))
         marks = b"\n".join(([b"1 0 0 1 %d %d cm" % corner] if any(corner) else []) + page.marks)
         objects.append(b"<</Length %d>>stream\n%s\nendstream" % (len(marks), marks))
         objects.append(
-            b"<</Type/Page/Parent 2 0 R/MediaBox[%d %d %d %d]%s/Contents %d 0 R/Resources<</Font<</F1 3 0 R>>/XObject<<%s>>>>"
-            % (*corner, corner[0] + WIDTH, corner[1] + HEIGHT, b"/CropBox[%s]" % crop.encode() if crop else b"", len(objects), b"".join(named))
+            b"<</Type/Page/Parent 2 0 R%s%s/Contents %d 0 R/Resources<</Font<</F1 3 0 R>>/XObject<<%s>>>>"
+            % (b"" if inherited else box, b"/CropBox[%s]" % crop.encode() if crop else b"", len(objects), b"".join(named))
+            + (b"/Annots[%s]" % added if added else b"")
             + (b"/Rotate %d>>" % rotate if rotate else b">>")
         )
         kids.append(b"%d 0 R" % len(objects))
-    objects[1] = b"<</Type/Pages/Kids[%s]/Count %d>>" % (b" ".join(kids), len(kids))
+    objects[1] = b"<</Type/Pages/Kids[%s]/Count %d%s>>" % (b" ".join(kids), len(kids), box if inherited else b"")
+    if fields:
+        objects[0] = b"<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[%s]/DR<</Font<</F1 3 0 R>>>>/DA(/F1 12 Tf 0 g)>>>>" % b" ".join(fields)
     more = b""
     if locked:
         objects.append(b"<</Filter/Standard/V 1/R 2/P -4/O<%s>/U<%s>>>" % (b"41" * 32, b"42" * 32))

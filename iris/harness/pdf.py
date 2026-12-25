@@ -14,6 +14,9 @@ from typing import Any, TypeVar
 
 import pdfplumber
 import pypdfium2
+import pypdfium2.raw
+from pdfminer.pdftypes import resolve1
+from pdfminer.psparser import literal_name
 
 from iris.harness.images import LONGEST, Prepared, encoded
 
@@ -48,10 +51,12 @@ class PageLook:
 
 class Pdf:
     def __init__(self, data: bytes) -> None:
-        self._data = data
         with _reading():
             with pdfplumber.open(io.BytesIO(data)) as pdf:
                 self.count = len(pdf.pages)
+                typed = any(_has_typed(page) for page in pdf.pages)
+                boxes = [(page.page_obj.mediabox, page.page_obj.cropbox) for page in pdf.pages]
+            self._data = _with_typed(data, boxes) if typed else data
         if not self.count:
             raise BadPdf("the PDF is damaged or cannot be read")
 
@@ -99,6 +104,36 @@ def _reading() -> Iterator[None]:
             if "password" in f"{error!r}{error.__cause__!r}".lower():
                 raise BadPdf("the PDF is protected by a password") from None
             raise BadPdf("the PDF is damaged or cannot be read") from None
+
+
+def _has_typed(page: Any) -> bool:
+    """Whether something was added over the page: a field of a form, a text box, a stamp; a link shows nothing."""
+    listed = resolve1(page.page_obj.annots)
+    added = [resolve1(one) for one in listed] if isinstance(listed, list) else []
+    return any(isinstance(one, dict) and literal_name(resolve1(one.get("Subtype"))) not in ("Link", "Popup") for one in added)
+
+
+def _with_typed(data: bytes, boxes: list[tuple[Any, Any]]) -> bytes:
+    """The PDF with what was added over its pages made part of them, where both libraries see it:
+    `pdfplumber` takes no text from it, and `pypdfium2` alone draws no field."""
+    pdf = pypdfium2.PdfDocument(data)
+    try:
+        pdf.init_forms()  # before the pages: it also draws the fields that the file does not say how to draw
+        for number, (whole, seen) in enumerate(boxes):
+            try:
+                page = pdf[number]
+                page.set_mediabox(*_ordered(whole))  # one that comes from the pages' parent is not known to it
+                page = pdf[number]
+            except pypdfium2.PdfiumError:  # a damaged page is an error when it is asked
+                continue
+            pypdfium2.raw.FPDFPage_Flatten(page, pypdfium2.raw.FLAT_NORMALDISPLAY)
+            page.set_mediabox(*_ordered(whole))  # it leaves the crop in its place, and what is out of sight with no sign of it
+            page.set_cropbox(*_ordered(seen))
+        out = io.BytesIO()
+        pdf.save(out)
+        return out.getvalue()
+    finally:
+        pdf.close()
 
 
 def _visible(page: Any) -> Any:

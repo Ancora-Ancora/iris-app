@@ -1,3 +1,4 @@
+import io
 import json
 import re
 import stat
@@ -317,3 +318,37 @@ def test_the_corners_of_a_box_may_come_in_any_order(crop, rotate, turned):
         assert times == (box == b"Media" or bool(crop))
     [look] = Pdf(data).looks([1])
     assert look == straight and "Dentro" in look.text and look.image_share > 0 and ("Fuori" in look.text) != bool(crop)
+
+
+FILLED = [("Widget", True), ("Widget", False), ("FreeText", True), ("Stamp", True)]
+
+
+@pytest.mark.parametrize("kind, drawn", FILLED)
+def test_what_is_typed_over_a_page_is_read_and_seen(tmp_path, kind, drawn):
+    form = Page().text(72, 100, "Modulo di iscrizione").text(72, 160, "Nome e cognome:")
+    empty, data = pdf([form]), pdf([form.type(190, 160, "ANNA VERDI", kind, drawn=drawn)])
+    read = extract(made(tmp_path, data))
+    assert read.mode_used is TEXT and read.content == "Modulo di iscrizione\nNome e cognome: ANNA VERDI"
+    assert darkness(empty) == 0 < darkness(data)
+
+
+def test_what_is_typed_over_a_page_with_the_box_of_its_parent_is_seen_whole():
+    data = pdf([Page().type(190, 160, "ANNA VERDI")], corner=(0, 1000), inherited=True)
+    assert darkness(data) == darkness(pdf([Page().text(192, 160, "ANNA VERDI")])) > 0
+
+
+def darkness(data):
+    """How many dark points the image shown to the model has where the name goes."""
+    with Image.open(io.BytesIO(Pdf(data).draw(1).data)) as shown:
+        scale = shown.width / 595
+        return sum(shown.convert("L").crop([round(side * scale) for side in (192, 148, 388, 164)]).histogram()[:128])
+
+
+@pytest.mark.parametrize("rotate", [0, 90, 180, 270])
+@pytest.mark.parametrize("corner", [(0, 0), (300, -421)])
+def test_what_is_typed_out_of_sight_is_not_read(corner, rotate):
+    left, low = corner
+    form = Page().text(72, 400, "Dentro").type(190, 400, "ANNA").type(190, 700, "FUORI").type(72, 440, "NASCOSTO", hidden=True)
+    data = pdf([form], corner=corner, crop=f"{50 + left} {300 + low} {500 + left} {600 + low}", rotate=rotate)
+    [text] = Pdf(data).texts([1])
+    assert sorted("".join(text.split())) == sorted("DentroANNA")  # of a turned page the letters come in another order
