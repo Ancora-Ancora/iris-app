@@ -207,7 +207,7 @@ def _is_drawn(thing: dict) -> bool:
     return (
         thing["object_type"] == "char"
         and bool(_SYMBOLS.search(str(thing["fontname"])))
-        and not all("\u2190" <= sign < "\ue000" for sign in thing["text"])  # from the arrows on, before the private signs
+        and not all("\u2190" <= sign < "\ue000" or "\U00010000" <= sign < "\U000f0000" for sign in thing["text"])  # from the arrows on, but the private signs and the letters among them
     )
 
 

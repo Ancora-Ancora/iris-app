@@ -421,10 +421,11 @@ def test_the_code_of_the_symbol_font_is_the_one_the_other_library_knows():
     assert differ == {0xE1, 0xF1}  # the two angle brackets, which have two codes in Unicode
 
 
-def test_a_mark_the_file_says_the_meaning_of_is_kept():
-    symbols = "/BaseFont/ZapfDingbats/Encoding<</Type/Encoding/Differences[52/uni2714]>>"
+@pytest.mark.parametrize("name, seen", [("uni2714", " ✔"), ("u1F5F9", " \U0001f5f9"), ("uniF034", ""), ("uF0034", ""), ("fi", "")])
+def test_a_mark_the_file_says_the_meaning_of_is_kept(name, seen):  # not a private sign, nor a letter
+    symbols = f"/BaseFont/ZapfDingbats/Encoding<</Type/Encoding/Differences[52/{name}]>>"
     [text] = Pdf(pdf([Page().text(72, 160, "Figli a carico:").mark(190, 160, "4")], symbols=symbols)).texts([1])
-    assert text == "Figli a carico: ✔"
+    assert text == "Figli a carico:" + seen
 
 
 def test_what_is_typed_over_a_page_with_the_box_of_its_parent_is_seen_whole():
