@@ -15,8 +15,7 @@ from typing import Any, TypeVar
 import pdfplumber
 import pypdfium2
 import pypdfium2.raw
-from pdfminer.pdftypes import resolve1
-from pdfminer.psparser import literal_name
+from pdfplumber.utils import resolve, resolve_and_decode
 
 from iris.harness.images import LONGEST, Prepared, encoded
 
@@ -109,9 +108,9 @@ def _reading() -> Iterator[None]:
 
 def _has_typed(page: Any) -> bool:
     """Whether something was added over the page: a field of a form, a text box, a stamp; a link shows nothing."""
-    listed = resolve1(page.page_obj.annots)
-    added = [resolve1(one) for one in listed] if isinstance(listed, list) else []
-    return any(isinstance(one, dict) and literal_name(resolve1(one.get("Subtype"))) not in ("Link", "Popup") for one in added)
+    listed = resolve(page.page_obj.annots)
+    added = [resolve(one) for one in listed] if isinstance(listed, list) else []
+    return any(isinstance(one, dict) and resolve_and_decode(one.get("Subtype")) not in ("Link", "Popup") for one in added)
 
 
 def _with_typed(data: bytes, boxes: list[tuple[Any, Any]]) -> bytes:

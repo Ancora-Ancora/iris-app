@@ -200,6 +200,23 @@ def test_both_ways_to_install_give_the_same_packages():
     assert Path("requirements.txt").read_text().split() == asked
 
 
+def test_only_the_packages_asked_for_are_imported():
+    import ast
+    import re
+    import sys
+    from pathlib import Path
+
+    asked = {re.split(r"[\[<>=]", line)[0].replace("-", "_") for line in Path("requirements.txt").read_text().split()}
+    known = asked - {"pillow"} | {"PIL", "iris"} | sys.stdlib_module_names
+    known |= {"pypdfium2", "pydantic_core", "starlette"}  # brought by pdfplumber, pydantic and fastapi
+    imported = set()
+    for file in Path("iris").rglob("*.py"):
+        for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
+            names = [one.name for one in node.names] if isinstance(node, ast.Import) else [node.module] if isinstance(node, ast.ImportFrom) and not node.level else []
+            imported |= {(name.split(".")[0], str(file)) for name in names}
+    assert {(name, file) for name, file in imported if name not in known} == set()
+
+
 def test_what_the_agent_imports_of_the_framework_is_pinned():
     import re
     from pathlib import Path
