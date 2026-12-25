@@ -65,6 +65,11 @@ class ExtractResult:
     pages: tuple[PageText, ...] = ()
 
 
+def how_to_save(name: str) -> str:
+    """Said to the model beside what it saw or read: in the description of the Tools it does not follow it."""
+    return f'if asked to save what it holds, one reminder for each thing to do, and the text of every reminder or note ends with "- {name}"'
+
+
 def image_label(name: str, how: str = "") -> str:
     """What comes before an image; `how` is for the model only, and `text_of` leaves it out."""
     return f"[image: {PurePath(name).name}{'; ' if how else ''}{how}]"
