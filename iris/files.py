@@ -32,8 +32,8 @@ _COPIES = 16  # prepared images held, for the next requests
 class Outside(Exception):
     """The path leads to nothing IRIS may open; the message may be shown."""
 
-    def __init__(self) -> None:
-        super().__init__(f"not a document nor an attachment: name one as {ATTACHMENTS}/<name>, or by its path in the documents")
+    def __init__(self, message: str | None = None) -> None:
+        super().__init__(message or f"not a document nor an attachment: name one as {ATTACHMENTS}/<name>, or by its path in the documents")
 
 
 class NotAttachable(Exception):
@@ -88,7 +88,7 @@ class Files:
             raise NotAttachable(f"{path}: {error}", error.code) from None
 
     def resolve(self, path: str) -> Path:
-        """The file named: an Attachment as `allegati/<name>`, or a document, also when named so; it may not be there."""
+        """The file named: an Attachment as `allegati/<name>`, or a document; it may not be there."""
         given = Path(path)
         parts = given.parts
         if not parts or given.is_absolute() or "\0" in path or any(p.startswith((".", "~")) for p in parts):
@@ -96,13 +96,13 @@ class Files:
         marked = parts[0] == ATTACHMENTS
         attached = self._attachment(parts[1] if len(parts) == 2 and marked else path)
         document = self._document(given)
-        ways = [attached, document] if marked else [document, attached]
-        if marked and len(parts) > 1:  # a model may name a document so
-            ways.append(self._document(Path(*parts[1:])))
         try:
-            for found in ways:
+            for found in (attached, document) if marked else (document, attached):
                 if found is not None and found.is_file():
                     return found
+            other = Path(*parts[1:])  # a model may name a document so, but the Attachment may have been deleted
+            if marked and len(parts) > 1 and (found := self._document(other)) and found.is_file():
+                raise Outside(f'no attachment has this name now, but a document does: if that is meant, its path is "{other.as_posix()}"')
         except OSError:  # a name longer than a name can be
             raise Outside from None
         missing = attached if len(parts) == 2 and marked else document
