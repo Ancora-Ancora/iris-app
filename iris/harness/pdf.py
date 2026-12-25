@@ -104,7 +104,7 @@ def _reading() -> Iterator[None]:
 def _visible(page: Any) -> Any:
     """What is seen of a page, which may be cropped, as `draw` shows it."""
     # By hand: of a page that is turned, `page.cropbox` is not where the crop is.
-    (left, low, right, high), box = page.page_obj.mediabox, page.page_obj.cropbox
+    (left, low, right, high), box = _ordered(page.page_obj.mediabox), _ordered(page.page_obj.cropbox)
     wide, tall = right - left, high - low
     seen = (  # as parts of the page from its top left, within it
         max((box[0] - left) / wide, 0), max((high - box[3]) / tall, 0),
@@ -117,6 +117,12 @@ def _visible(page: Any) -> Any:
     x, y = page.bbox[:2]
     box = [corner + part * side for part, corner, side in zip(seen, (x, y) * 2, (page.width, page.height) * 2)]
     return page.crop(box, strict=False)  # not strict: a rounding may pass the edge
+
+
+def _ordered(box: Any) -> tuple[float, float, float, float]:
+    """Left, low, right, high: a PDF may give any two opposite corners."""
+    x0, y0, x1, y1 = box
+    return min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
 
 
 def _look(page: Any) -> PageLook:
