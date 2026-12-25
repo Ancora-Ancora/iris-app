@@ -1,3 +1,4 @@
+import re
 import stat
 from pathlib import Path
 
@@ -6,6 +7,7 @@ from PIL import Image
 
 from iris.config import PROJECT_ROOT, load_settings
 from iris.files import Files, NotAttachable, Outside, open_files
+from iris.rag.citations import check
 from iris.schemas.media import text_of
 from tests.draw_fixtures import MEDIA, pdf, png, prose
 
@@ -233,5 +235,6 @@ def test_the_request_says_how_to_keep_what_an_image_holds(files):
     assert asked == "Salva le attività"
     for name, label in zip(("appunti.png", "altra.png"), labels, strict=True):
         assert label.startswith(f"[image: {name}; ") and "one reminder for each thing to do" in label
-        assert label.endswith(f'ends with "({name})"]')
+        form = re.search(r'ends with "(.+)"]$', label)[1]
+        assert name in form and check(f"Promemoria: «Chiamare Marta» {form}", {}) == []  # it is not a citation
     assert text_of(content) == "Salva le attività\n[image: appunti.png]\n[image: altra.png]"  # said to the model only

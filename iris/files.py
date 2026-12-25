@@ -156,7 +156,7 @@ class Files:
         for at, image in enumerate(images):  # said here: in the description of the Tools the model does not follow it
             how = (
                 "if asked to save what it holds, one reminder for each thing to do, "
-                f'and the text of every reminder or note ends with "({image.path})"'
+                f'and the text of every reminder or note ends with "- {image.path}"'
             )
             parts[1 + 2 * at] = ContentPart("text", image_label(image.path, how))
         return parts
