@@ -5,6 +5,7 @@ import pytest
 
 from iris.harness.gateway import ProviderError
 from iris.harness.multimodal import Choice, Readings, UnreadableDocument, choose, extract, media_ref
+from iris.harness.pdf import Pdf
 from iris.harness.scripted import ScriptedProvider, answer
 from iris.schemas.llm import LLMResponse, Usage
 from iris.schemas.media import ExtractMode, PageText
@@ -291,3 +292,13 @@ def test_a_cropped_page_is_what_is_seen_of_it(tmp_path):
 def test_a_crop_that_leaves_the_whole_page_or_nothing_is_not_followed(tmp_path, crop):
     ref = made(tmp_path, pdf([prose(PROSE)], crop=crop))
     assert choose(ref).rule == "only running text" and PROSE[0] in extract(ref).content
+
+
+@pytest.mark.parametrize("rotate", [0, 90, 180, 270])
+@pytest.mark.parametrize("corner", [(0, 0), (300, -421)])
+def test_a_cropped_page_may_be_turned(corner, rotate):
+    left, low = corner
+    crop = f"{60 + left} {200 + low} {260 + left} {460 + low}"
+    drawn = [prose(PROSE).image(picture(["x"]), 72, 400, 170, 220)]
+    [look] = Pdf(pdf(drawn, corner=corner, crop=crop, rotate=rotate)).looks([1])
+    assert look.text == "" and look.image_share == pytest.approx(170 * 220 / (200 * 260), abs=0.02)

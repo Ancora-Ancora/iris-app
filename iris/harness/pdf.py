@@ -103,9 +103,20 @@ def _reading() -> Iterator[None]:
 
 def _visible(page: Any) -> Any:
     """What is seen of a page, which may be cropped, as `draw` shows it."""
-    (left, top, right, bottom), box = page.bbox, page.cropbox
-    seen = (max(left, box[0]), max(top, box[1]), min(right, box[2]), min(bottom, box[3]))
-    return page if seen == page.bbox or seen[0] >= seen[2] or seen[1] >= seen[3] else page.crop(seen)
+    # By hand: of a page that is turned, `page.cropbox` is not where the crop is.
+    (left, low, right, high), box = page.page_obj.mediabox, page.page_obj.cropbox
+    wide, tall = right - left, high - low
+    seen = (  # as parts of the page from its top left, within it
+        max((box[0] - left) / wide, 0), max((high - box[3]) / tall, 0),
+        min((box[2] - left) / wide, 1), min((high - box[1]) / tall, 1),
+    )  # fmt: skip
+    if seen == (0, 0, 1, 1) or seen[0] >= seen[2] or seen[1] >= seen[3]:
+        return page
+    for _ in range(page.rotation // 90):  # clockwise
+        seen = (1 - seen[3], seen[0], 1 - seen[1], seen[2])
+    x, y = page.bbox[:2]
+    box = [corner + part * side for part, corner, side in zip(seen, (x, y) * 2, (page.width, page.height) * 2)]
+    return page.crop(box, strict=False)  # not strict: a rounding may pass the edge
 
 
 def _look(page: Any) -> PageLook:
