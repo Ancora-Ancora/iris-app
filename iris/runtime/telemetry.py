@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import re
 import sys
 from collections import Counter
 from collections.abc import Callable
@@ -32,6 +33,7 @@ from iris.schemas.text import visible_only, writable
 _COLUMNS = "run_id, ended_at, stop_reason, input_tokens, output_tokens, seconds, turns, model, cost, request"
 _LISTED = 20
 _SHOWN = 200  # characters of a request in the list
+_TOLD = re.compile(r'; read it with read_document, path ".*"\]$', re.M)  # written by `Files.content`
 
 
 @dataclass(frozen=True)
@@ -176,6 +178,8 @@ def _trace() -> TypeAdapter[AgentRun]:
 
 
 def shortened(request: str) -> str:
+    """To be shown in a list, without what only the model is told of a PDF."""
+    request = _TOLD.sub("]", request)
     return request if len(request) <= _SHOWN else f"{request[:_SHOWN]}…"
 
 
