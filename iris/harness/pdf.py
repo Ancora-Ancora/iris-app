@@ -61,7 +61,7 @@ class Pdf:
             raise BadPdf("the PDF is damaged or cannot be read")
 
     def texts(self, numbers: list[int]) -> Iterator[str]:
-        return self._pages(numbers, lambda page: page.extract_text() or "")
+        return self._pages(numbers, lambda page: _without_marks(page).extract_text() or "")
 
     def looks(self, numbers: list[int]) -> Iterator[PageLook]:
         """Each page when it is asked: whoever has seen enough stops."""
@@ -86,7 +86,7 @@ class Pdf:
             for number in numbers:
                 with _reading():
                     page = pdf.pages[number - 1]
-                    found = look(_without_marks(_visible(page)))
+                    found = look(_visible(page))
                     page.close()
                 yield found
         finally:
@@ -156,12 +156,16 @@ def _visible(page: Any) -> Any:
 
 
 def _without_marks(page: Any) -> Any:
-    """The page without the characters of a symbol font that come as the letter or the digit of their code, a tick as 4;
-    one the file says the meaning of comes as the symbol it is, and stays."""
-    return page.filter(
-        lambda thing: thing["object_type"] != "char"
-        or not _SYMBOLS.search(str(thing["fontname"]))
-        or all("\u2190" <= sign < "\ue000" for sign in thing["text"])  # from the arrows on, before the private signs
+    return page.filter(lambda thing: not _is_drawn(thing))
+
+
+def _is_drawn(thing: dict) -> bool:
+    """Whether it is a character of a symbol font that comes as the letter or the digit of its code, a tick as 4;
+    one the file says the meaning of comes as the symbol it is, and is text."""
+    return (
+        thing["object_type"] == "char"
+        and bool(_SYMBOLS.search(str(thing["fontname"])))
+        and not all("\u2190" <= sign < "\ue000" for sign in thing["text"])  # from the arrows on, before the private signs
     )
 
 
@@ -172,11 +176,13 @@ def _ordered(box: Any) -> tuple[float, float, float, float]:
 
 
 def _look(page: Any) -> PageLook:
+    written = _without_marks(page)
+    drawn = [{**word, "text": "•"} for word in page.filter(_is_drawn).extract_words()]  # not words, but they have their place
     return PageLook(
-        page.extract_text() or "",
+        written.extract_text() or "",
         bool(page.images),
         any(_is_table(table) for table in page.find_tables()),
-        _in_columns(page.extract_words()),
+        _in_columns(written.extract_words() + drawn),
         _image_share(page),
     )
 

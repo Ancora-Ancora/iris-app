@@ -347,6 +347,24 @@ def test_a_mark_of_a_symbol_font_is_not_a_word(tmp_path, draw, code, name):
     assert name != "ZapfDingbats" or darkness(data) > 0  # it is still seen
 
 
+def test_a_table_of_ticks_without_lines_is_looked_at(tmp_path):
+    page = Page().text(200, 100, "Base").text(300, 100, "Pro")
+    for number, words in enumerate(["Fatture", "Preventivi", "Scadenze", "Report", "Assistenza"]):
+        y = 124 + number * 24
+        page.text(72, y, words).mark(205, y, "8" if number % 2 else "4").mark(305, y, "4")
+    ref = made(tmp_path, pdf([page]))
+    assert choose(ref).rule == "page 1 has text in columns"
+    assert extract(ref, TEXT).content == "Base Pro\nFatture\nPreventivi\nScadenze\nReport\nAssistenza"
+
+
+@pytest.mark.parametrize("code", ["4", "l"])
+def test_a_list_marked_with_a_symbol_font_is_not_in_columns(tmp_path, code):
+    page = Page()
+    for number, words in enumerate(PROSE):
+        page.mark(72, 100 + number * 18, code).text(100, 100 + number * 18, words)
+    assert choose(made(tmp_path, pdf([page]))).rule == "only running text"
+
+
 def test_a_mark_the_file_says_the_meaning_of_is_kept():
     symbols = "/BaseFont/ZapfDingbats/Encoding<</Type/Encoding/Differences[52/uni2714]>>"
     [text] = Pdf(pdf([Page().text(72, 160, "Figli a carico:").mark(190, 160, "4")], symbols=symbols)).texts([1])
