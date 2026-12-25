@@ -65,8 +65,9 @@ class ExtractResult:
     pages: tuple[PageText, ...] = ()
 
 
-def image_label(name: str) -> str:
-    return f"[image: {PurePath(name).name}]"
+def image_label(name: str, how: str = "") -> str:
+    """What comes before an image; `how` is for the model only, and `text_of` leaves it out."""
+    return f"[image: {PurePath(name).name}{'; ' if how else ''}{how}]"
 
 
 def text_of(content: Content) -> str:
@@ -81,7 +82,9 @@ def text_of(content: Content) -> str:
             labelled = True
             continue
         label = image_label(part.payload["name"])
-        if not (labelled and lines[-1] == label):
+        if labelled and (lines[-1] == label or lines[-1].startswith(f"{label[:-1]}; ")):
+            lines[-1] = label
+        else:
             lines.append(label)
         labelled = False
     return "\n".join(lines)

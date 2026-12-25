@@ -212,7 +212,9 @@ def demo_ask(client, text, *names):
 
 def test_the_demo_answers_on_images_and_pdfs(client):
     seen = demo_ask(client, "Cosa vedi?", "appunti.png")
-    assert "appunti.png" in seen["answer"] and seen["stopped"] is None
+    assert seen["answer"].startswith("Ho ricevuto appunti.png.") and seen["steps"] == [] and seen["stopped"] is None
+    both = demo_ask(client, "E questi?", "appunti.png", "lineare.pdf")
+    assert [s["text"] for s in both["steps"]] == ["Ha letto lineare.pdf"]
     read_now = demo_ask(client, "E qui?", "scansione.pdf")
     assert read_now["steps"][0]["text"] == "Ha letto scansione.pdf"
     assert read_now["sources"][0]["holds"] and "pagina 1" in read_now["sources"][0]["title"]

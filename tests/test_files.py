@@ -168,8 +168,7 @@ def test_the_content_of_a_request(files):
     parts = files.content("ciao", ["scheda tecnica.pdf", "appunti.png"])
     assert [p.kind for p in parts] == ["text", "text", "image"]
     assert parts[2].payload["name"] == "appunti.png"
-    assert text_of(parts).startswith(f"ciao\n\n{line}\n[attached: appunti.png; ")
-    assert text_of(parts).endswith("]\n[image: appunti.png]")
+    assert text_of(parts) == f"ciao\n\n{line}\n[image: appunti.png]"
 
 
 def test_a_request_takes_four_files_that_are_there(files):
@@ -228,6 +227,11 @@ def test_a_name_too_long_leads_to_nothing(files, path):
 
 def test_the_request_says_how_to_keep_what_an_image_holds(files):
     files.attach("appunti.png", NOTES)
-    text = files.content("Salva le attività", ["appunti.png"])[0].payload
-    assert text.startswith("Salva le attività\n\n[attached: appunti.png; ")
-    assert "one reminder for each thing to do" in text and 'ends with "(appunti.png)"' in text
+    files.attach("altra.png", png(Image.new("RGB", (5, 5))))
+    content = files.content("Salva le attività", ["appunti.png", "altra.png"])
+    asked, *labels = [p.payload for p in content if p.kind == "text"]
+    assert asked == "Salva le attività"
+    for name, label in zip(("appunti.png", "altra.png"), labels, strict=True):
+        assert label.startswith(f"[image: {name}; ") and "one reminder for each thing to do" in label
+        assert label.endswith(f'ends with "({name})"]')
+    assert text_of(content) == "Salva le attività\n[image: appunti.png]\n[image: altra.png]"  # said to the model only

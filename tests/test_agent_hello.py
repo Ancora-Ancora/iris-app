@@ -439,7 +439,7 @@ def test_a_photo_with_the_request(script, ask, capsys):  # AC1
     first = provider.requests[0][0]
     (image,) = images_of(first)
     assert image["mime_type"] == "image/png" and image["data"].startswith(b"\x89PNG")
-    assert [p["text"] for p in first[-1]["content"][:2]][1] == "[image: appunti.png]"
+    assert first[-1]["content"][1]["text"].startswith("[image: appunti.png; if asked to save")
     err = capsys.readouterr().err
     assert "[attached: appunti.png]" in err and err.count("(da appunti.png)") == 3
 

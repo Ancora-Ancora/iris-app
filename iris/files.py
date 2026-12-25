@@ -16,7 +16,7 @@ from iris.harness.folders import private_folder
 from iris.harness.images import BadImage, Prepared, kind_of, prepare
 from iris.harness.multimodal import build_content
 from iris.harness.pdf import BadPdf, Pdf
-from iris.schemas.media import PDF_TYPE, Content, MediaRef
+from iris.schemas.media import PDF_TYPE, Content, ContentPart, MediaRef, image_label
 from iris.schemas.text import visible_only
 
 ATTACHMENTS = "allegati"
@@ -145,18 +145,21 @@ class Files:
                 lines.append(f'[attached: {name}; read it with read_document, path "{ATTACHMENTS}/{name}"]')
             else:
                 images.append(MediaRef(name, kind))
-                lines.append(  # said here: in the description of the Tools the model does not follow it
-                    f"[attached: {name}; if asked to save what it holds, one reminder for each thing to do, "
-                    f'and the text of every reminder or note ends with "({name})"]'
-                )
         if lines:
             text = "\n\n".join([text, "\n".join(lines)])
         if not images:
             return text
         try:
-            return build_content(text, images, self.image)
+            parts = build_content(text, images, self.image)
         except BadImage as error:
             raise NotAttachable(str(error), "missing") from None
+        for at, image in enumerate(images):  # said here: in the description of the Tools the model does not follow it
+            how = (
+                "if asked to save what it holds, one reminder for each thing to do, "
+                f'and the text of every reminder or note ends with "({image.path})"'
+            )
+            parts[1 + 2 * at] = ContentPart("text", image_label(image.path, how))
+        return parts
 
     def _attachment(self, name: str) -> Path | None:
         if not name or name != Path(name).name or "\0" in name:
