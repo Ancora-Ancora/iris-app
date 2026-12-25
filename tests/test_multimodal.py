@@ -371,6 +371,14 @@ def test_ticks_of_another_size_than_the_text_are_still_in_columns(tmp_path, text
     assert choose(made(tmp_path, pdf([page], symbols=symbols))).rule == "page 1 has text in columns"
 
 
+@pytest.mark.parametrize("label, value, raised, step", [(11, 18, 0, 24), (12, 6, 0, 24), (18, 11, 0, 24), (10, 16, 0, 14), (12, 7, 5, 24)])  # the last as a superscript
+def test_values_of_another_size_than_their_labels_are_still_in_columns(tmp_path, label, value, raised, step):
+    page = Page().text(72, 100, "Consumi", label)
+    for number, words in enumerate(["Luce", "Gas", "Acqua"]):
+        page.text(72, 100 + (number + 1) * step, words, label).text(305, 100 + (number + 1) * step - raised, "120", value)
+    assert choose(made(tmp_path, pdf([page]))).rule == "page 1 has text in columns"
+
+
 def test_a_mark_taller_than_its_line_does_not_move_it_over_the_one_above(tmp_path):
     page = Page().text(72, 100, "Servizi compresi", 10)
     for number, words in enumerate(["Fatture", "Scadenze", "Report"]):

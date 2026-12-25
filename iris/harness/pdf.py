@@ -23,7 +23,7 @@ DPI = 150
 STRIP = 12  # points: an empty strip this wide, between words, parts two columns
 COLUMN_LINES = 3  # successive lines that must have the strip in common
 TABLE_ROWS = TABLE_COLUMNS = 2
-_SAME_LINE = 3  # points between the tops of two words of one line
+_SAME_LINE = 3  # points between the tops, or the feet, of two words of one line
 _MARK = re.compile(r"[^\w\s]|o|\(?(?:\d{1,3}|[A-Za-z]|[ivx]{1,5})[.)]")  # of an item of a list
 _SYMBOLS = re.compile(r"dingbats|wingdings|webdings|D050000L", re.IGNORECASE)  # fonts of drawings, not of letters
 _GREEK = re.compile(r"(?:.*\+)?Symbol(?:MT|PS)?(?:[,-].*)?", re.IGNORECASE)  # the font of Greek letters and of signs, a code of its own
@@ -260,7 +260,7 @@ def _in_columns(words: list[dict], marks: list[dict]) -> bool:
     apart = _join(marks, lines)
     open_strips: list[tuple[float, float, int]] = []  # from, to, and how many lines have it
     both = [(line, False) for line in lines] + [(line, True) for line in _lines(apart)]
-    for line, only_marks in sorted(both, key=lambda one: one[0][0]["top"]):  # by its first word: a mark that joined it may be higher
+    for line, only_marks in sorted(both, key=lambda one: one[0][0]["bottom"]):  # by the foot of its first word: a tall one, or a mark, may pass the top of the line above
         line.sort(key=lambda w: w["x0"])
         gaps = [
             (left["x1"], right["x0"])
@@ -284,8 +284,10 @@ def _in_columns(words: list[dict], marks: list[dict]) -> bool:
 def _lines(words: list[dict]) -> list[list[dict]]:
     lines: list[list[dict]] = []
     for word in sorted(words, key=lambda w: w["top"]):
-        if lines and word["top"] - lines[-1][0]["top"] <= _SAME_LINE:
-            lines[-1].append(word)
+        # by the feet too, which words of two sizes share; a tall word may come before the line above it
+        line = next((line for line in reversed(lines) if any(abs(word[side] - line[0][side]) <= _SAME_LINE for side in ("top", "bottom"))), None)
+        if line:
+            line.append(word)
         else:
             lines.append([word])
     return lines
