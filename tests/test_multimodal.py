@@ -421,6 +421,14 @@ def test_the_code_of_the_symbol_font_is_the_one_the_other_library_knows():
     assert differ == {0xE1, 0xF1}  # the two angle brackets, which have two codes in Unicode
 
 
+@pytest.mark.parametrize("first, rule", [("o", "only running text"), ("A", "page 1 has text in columns")])  # Word marks the second level of a list with an o
+def test_of_the_lone_letters_only_the_o_is_the_mark_of_a_list(tmp_path, first, rule):
+    page = Page()
+    for number, words in enumerate(["Fatture", "Preventivi", "Scadenze", "Report"]):
+        page.text(72, 100 + number * 18, first, 10).text(92, 100 + number * 18, words, 10)
+    assert choose(made(tmp_path, pdf([page]))).rule == rule
+
+
 @pytest.mark.parametrize("name, seen", [("uni2714", " ✔"), ("u1F5F9", " \U0001f5f9"), ("uniF034", ""), ("uF0034", ""), ("fi", "")])
 def test_a_mark_the_file_says_the_meaning_of_is_kept(name, seen):  # not a private sign, nor a letter
     symbols = f"/BaseFont/ZapfDingbats/Encoding<</Type/Encoding/Differences[52/{name}]>>"

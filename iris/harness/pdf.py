@@ -24,7 +24,7 @@ STRIP = 12  # points: an empty strip this wide, between words, parts two columns
 COLUMN_LINES = 3  # successive lines that must have the strip in common
 TABLE_ROWS = TABLE_COLUMNS = 2
 _SAME_LINE = 3  # points between the tops of two words of one line
-_MARK = re.compile(r"[^\w\s]|\(?(?:\d{1,3}|[A-Za-z]|[ivx]{1,5})[.)]")  # of an item of a list
+_MARK = re.compile(r"[^\w\s]|o|\(?(?:\d{1,3}|[A-Za-z]|[ivx]{1,5})[.)]")  # of an item of a list
 _SYMBOLS = re.compile(r"dingbats|wingdings|webdings|D050000L", re.IGNORECASE)  # fonts of drawings, not of letters
 _GREEK = re.compile(r"(?:.*\+)?Symbol(?:MT|PS)?(?:[,-].*)?", re.IGNORECASE)  # the font of Greek letters and of signs, a code of its own
 _GREEK_CODE = {  # as its maker, Adobe, gives it
