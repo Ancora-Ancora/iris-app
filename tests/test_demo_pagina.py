@@ -285,3 +285,11 @@ def test_ctrl_c_before_serving_ends_with_no_trace(monkeypatch, capsys, where):
     assert demo.main(["--port", str(free_port())]) == 0
     assert capsys.readouterr().err == ""
     assert signal.getsignal(signal.SIGINT) is before
+
+
+def test_the_readme_and_the_module_name_every_kind_of_request_to_try():
+    readme = " ".join((PROJECT_ROOT / "README.md").read_text(encoding="utf-8").split())
+    told = readme.split("Demo of the page:")[1].split("Page (`web-conversation`)")[0]
+    for words in ("something to remember", "a question on the documents", "an image or a PDF attached"):
+        assert words in told
+    assert "an image or a PDF attached" in " ".join(demo.__doc__.split())

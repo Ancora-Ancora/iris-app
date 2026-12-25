@@ -438,9 +438,11 @@ Demo of the page: the same page with a simulated model, so it needs no key and n
 - On standard error it says that the model is simulated and lists the requests to try: a search and
   a note, a reminder first refused and then set, a message that you are asked to send (the answer
   follows your choice), searches until the limit, a model that does not answer, a long story, a note
-  and a message in the same Turn. Any other text gets an answer that says it is simulated. Each
-  step takes a second, so that it can be followed.
-- The Context budget is small: once the seven requests above are sent, in any order, the older
+  and a message in the same Turn; then something to remember, a question on the documents, and any
+  text with an image or a PDF attached: a PDF is read and cited, of an image only the name is told.
+  Any other text gets an answer that says it is simulated. Each step takes a second, so that it can
+  be followed.
+- The Context budget is small: once the first seven requests are sent, in any order, the older
   messages are summarised and the page says so. Ctrl-C ends it with exit 0.
 
 Page (`web-conversation`): the same conversation in a page of your browser, in Italian. It needs a

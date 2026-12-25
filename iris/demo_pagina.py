@@ -4,8 +4,9 @@
     python -m iris.demo_pagina --port 8800
 
 The model is simulated: its answer depends only on the messages it is sent. The requests to try
-are in `REQUESTS`; any other text gets an answer that says so. The Context budget is small, so
-that a summary of the Conversation is written once the seven requests are sent, in any order.
+are in `REQUESTS`, `MEMORY_REQUEST` and `KNOWLEDGE_REQUEST`; with an image or a PDF attached, any
+text gets an answer about the files; any other gets one that says so. The Context budget is small, so
+that a summary of the Conversation is written once the seven of `REQUESTS` are sent, in any order.
 """
 
 from __future__ import annotations
