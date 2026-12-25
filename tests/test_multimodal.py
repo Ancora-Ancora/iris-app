@@ -365,6 +365,20 @@ def test_a_list_marked_with_a_symbol_font_is_not_in_columns(tmp_path, code):
     assert choose(made(tmp_path, pdf([page]))).rule == "only running text"
 
 
+SYMBOL_MT = DESCRIBED.format("SymbolMT").replace("52", "183") + "/Encoding<</Type/Encoding/Differences[183/uniF0B7]>>"
+DECLARED_TICK = "/BaseFont/ZapfDingbats/Encoding<</Type/Encoding/Differences[183/uni2714]>>"
+
+
+@pytest.mark.parametrize("draw, symbols, seen", [(Page.mark, SYMBOL_MT, "•"), (Page.mark, DECLARED_TICK, "✔"), (Page.text, "", "·")], ids=["symbol", "tick", "middle dot"])
+def test_a_list_is_not_in_columns_whatever_its_mark(tmp_path, draw, symbols, seen):
+    page, items = Page(), ["Fatture", "Preventivi", "Scadenze", "Report"]
+    for number, words in enumerate(items):
+        draw(page, 72, 100 + number * 18, "·").text(90, 100 + number * 18, words)
+    ref = made(tmp_path, pdf([page], symbols=symbols))
+    assert choose(ref).rule == "only running text"
+    assert extract(ref, TEXT).content.splitlines() == [f"{seen} {words}" for words in items]
+
+
 def test_a_mark_the_file_says_the_meaning_of_is_kept():
     symbols = "/BaseFont/ZapfDingbats/Encoding<</Type/Encoding/Differences[52/uni2714]>>"
     [text] = Pdf(pdf([Page().text(72, 160, "Figli a carico:").mark(190, 160, "4")], symbols=symbols)).texts([1])

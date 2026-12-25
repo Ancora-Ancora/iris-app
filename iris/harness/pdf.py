@@ -24,8 +24,14 @@ STRIP = 12  # points: an empty strip this wide, between words, parts two columns
 COLUMN_LINES = 3  # successive lines that must have the strip in common
 TABLE_ROWS = TABLE_COLUMNS = 2
 _SAME_LINE = 3  # points between the tops of two words of one line
-_MARK = re.compile(r"[•◦▪■●○–—*-]|\(?(?:\d{1,3}|[A-Za-z]|[ivx]{1,5})[.)]")  # of an item of a list
+_MARK = re.compile(r"[^\w\s]|\(?(?:\d{1,3}|[A-Za-z]|[ivx]{1,5})[.)]")  # of an item of a list
 _SYMBOLS = re.compile(r"dingbats|wingdings|webdings|D050000L", re.IGNORECASE)  # fonts of drawings, not of letters
+_GREEK = re.compile(r"(?:.*\+)?Symbol(?:MT|PS)?(?:[,-].*)?", re.IGNORECASE)  # the font of Greek letters and of signs, a code of its own
+_GREEK_CODE = {  # as its maker, Adobe, gives it
+    **dict(enumerate(" !∀#∃%&∋()∗+,−./0123456789:;<=>?≅ΑΒΧ∆ΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥς\u2126ΞΨΖ[∴]⊥_‾αβχδεφγηιϕκλ\u00b5νοπθρστυϖωξψζ{|}∼", 0x20)),
+    **dict(enumerate("€ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓°±″≥×∝∂•÷≠≡≈…⏐⎯↵ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓◊〈®©™∑⎛⎜⎝⎡⎢⎣⎧⎨⎩⎪", 0xA0)),
+    **dict(enumerate("〉∫⌠⎮⌡⎞⎟⎠⎤⎥⎦⎫⎬⎭", 0xF1)),
+}
 _GRID = 100  # points a side at which a page is looked at for images
 _T = TypeVar("_T")
 _lock = threading.RLock()  # the libraries are not made for several threads
@@ -82,6 +88,7 @@ class Pdf:
         """What `look` finds in each page; a page can be damaged in a file that opens."""
         with _reading():
             pdf = pdfplumber.open(io.BytesIO(self._data))
+            _read_greek(pdf.rsrcmgr)
         try:
             for number in numbers:
                 with _reading():
@@ -91,6 +98,25 @@ class Pdf:
                 yield found
         finally:
             pdf.close()
+
+
+def _read_greek(fonts: Any) -> None:
+    """Has the characters of Symbol read as they are seen, in the fonts that `fonts` will open."""
+    opened = fonts.get_font
+
+    def get_font(objid: object, spec: Any) -> Any:
+        font = opened(objid, spec)
+        if "to_unichr" not in vars(font) and _GREEK.fullmatch(str(resolve_and_decode(spec.get("BaseFont")))):
+            declared = font.to_unichr
+            font.to_unichr = lambda code: _greek(declared(code))
+        return font
+
+    fonts.get_font = get_font
+
+
+def _greek(text: str) -> str:
+    """Many programs declare a character of Symbol as its code among the private signs, from U+F000: no one can read it."""
+    return "".join(_GREEK_CODE.get(ord(sign) - 0xF000, sign) for sign in text)
 
 
 @contextmanager
