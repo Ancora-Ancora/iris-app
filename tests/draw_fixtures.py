@@ -44,9 +44,9 @@ class Page:
         self.marks.append(b"BT /F1 %g Tf %g %g Td (%s) Tj ET" % (size, x, HEIGHT - y, escaped))
         return self
 
-    def mark(self, x: float, y: float, code: str) -> Page:
+    def mark(self, x: float, y: float, code: str, size: float = 12) -> Page:
         """A character of the symbol font: 4 looks like a tick, 8 like a cross, l like a dot."""
-        self.marks.append(b"BT /F2 12 Tf %g %g Td (%s) Tj ET" % (x, HEIGHT - y, code.encode("cp1252")))
+        self.marks.append(b"BT /F2 %g Tf %g %g Td (%s) Tj ET" % (size, x, HEIGHT - y, code.encode("cp1252")))
         return self
 
     def line(self, x0: float, y0: float, x1: float, y1: float) -> Page:

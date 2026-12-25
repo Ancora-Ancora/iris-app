@@ -358,6 +358,48 @@ def test_a_table_of_ticks_without_lines_is_looked_at(tmp_path):
     assert extract(ref, TEXT).content == "Base Pro\nFatture\nPreventivi\nScadenze\nReport\nAssistenza"
 
 
+DECLARED_TICKS = "/BaseFont/ZapfDingbats/Encoding<</Type/Encoding/Differences[52/uni2714 56/uni2718]>>"
+
+
+@pytest.mark.parametrize("symbols", ["/BaseFont/ZapfDingbats", DECLARED_TICKS, DESCRIBED.format("Wingdings-Regular")], ids=["dingbats", "declared", "wingdings"])
+@pytest.mark.parametrize("text, tick, step", [(10, 12, 24), (11, 14, 24), (12, 14, 24), (11, 18, 24), (12, 6, 24), (10, 16, 13)])
+def test_ticks_of_another_size_than_the_text_are_still_in_columns(tmp_path, text, tick, step, symbols):
+    page = Page().text(300, 100, "Base", text)
+    for number, words in enumerate(["Fatture", "Preventivi", "Scadenze", "Report", "Assistenza"]):
+        y = 124 + number * step
+        page.text(72, y, words, text).mark(305, y, "8" if number % 2 else "4", tick)
+    assert choose(made(tmp_path, pdf([page], symbols=symbols))).rule == "page 1 has text in columns"
+
+
+def test_a_mark_taller_than_its_line_does_not_move_it_over_the_one_above(tmp_path):
+    page = Page().text(72, 100, "Servizi compresi", 10)
+    for number, words in enumerate(["Fatture", "Scadenze", "Report"]):
+        page.text(72, 113 + number * 13, words, 10).mark(305, 113 + number * 13, "4", 12 if number else 26)
+    assert choose(made(tmp_path, pdf([page]))).rule == "page 1 has text in columns"
+
+
+def test_a_mark_between_two_lines_does_not_hide_the_columns(tmp_path):
+    page = Page()
+    for number in range(3):
+        page.text(72, 100 + number * 40, "Torino").text(300, 100 + number * 40, "Roma").mark(200, 120 + number * 40, "l")
+    assert choose(made(tmp_path, pdf([page]))).rule == "page 1 has text in columns"
+
+
+def test_rows_of_marks_alone_are_in_columns(tmp_path):
+    page = Page().text(200, 80, "Base")
+    for number in range(3):
+        page.mark(205, 120 + number * 24, "4").mark(305, 120 + number * 24, "8").mark(405, 120 + number * 24, "4")
+    assert choose(made(tmp_path, pdf([page]))).rule == "page 1 has text in columns"
+
+
+@pytest.mark.parametrize("size", [6, 18])
+def test_a_list_with_marks_of_another_size_is_not_in_columns(tmp_path, size):
+    page = Page()
+    for number, words in enumerate(PROSE):
+        page.mark(72, 100 + number * 18, "l", size).text(100, 100 + number * 18, words)
+    assert choose(made(tmp_path, pdf([page]))).rule == "only running text"
+
+
 @pytest.mark.parametrize("code", ["4", "l"])
 def test_a_list_marked_with_a_symbol_font_is_not_in_columns(tmp_path, code):
     page = Page()

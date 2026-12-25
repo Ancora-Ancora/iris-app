@@ -201,12 +201,16 @@ def _without_marks(page: Any) -> Any:
     return page.filter(lambda thing: not _is_drawn(thing))
 
 
+def _is_mark(thing: dict) -> bool:
+    """Whether it is a character of a symbol font, which has a size of its own beside the text."""
+    return thing["object_type"] == "char" and bool(_SYMBOLS.search(str(thing["fontname"])))
+
+
 def _is_drawn(thing: dict) -> bool:
     """Whether it is a character of a symbol font that comes as the letter or the digit of its code, a tick as 4;
     one the file says the meaning of comes as the symbol it is, and is text."""
     return (
-        thing["object_type"] == "char"
-        and bool(_SYMBOLS.search(str(thing["fontname"])))
+        _is_mark(thing)
         and not all("\u2190" <= sign < "\ue000" or "\U00010000" <= sign < "\U000f0000" for sign in thing["text"])  # from the arrows on, but the private signs and the letters among them
     )
 
@@ -218,13 +222,13 @@ def _ordered(box: Any) -> tuple[float, float, float, float]:
 
 
 def _look(page: Any) -> PageLook:
-    written = _without_marks(page)
-    drawn = [{**word, "text": "•"} for word in page.filter(_is_drawn).extract_words()]  # not words, but they have their place
+    words = page.filter(lambda thing: not _is_mark(thing)).extract_words()
+    marks = [{**word, "text": "•"} for word in page.filter(_is_mark).extract_words()]  # not words, but they have their place
     return PageLook(
-        written.extract_text() or "",
+        _without_marks(page).extract_text() or "",
         bool(page.images),
         any(_is_table(table) for table in page.find_tables()),
-        _in_columns(written.extract_words() + drawn),
+        _in_columns(words, marks),
         _image_share(page),
     )
 
@@ -249,24 +253,30 @@ def _points(start: float, end: float, side: float) -> range:
     return range(max(math.ceil(start / step - 0.5), 0), min(math.ceil(end / step - 0.5), _GRID))
 
 
-def _in_columns(words: list[dict]) -> bool:
-    """Whether successive lines have an empty strip in common, with words on both its sides."""
+def _in_columns(words: list[dict], marks: list[dict]) -> bool:
+    """Whether successive lines have an empty strip in common, with words or marks on both its sides."""
+    lines = _lines(words)
+    apart = _join(marks, lines)
     open_strips: list[tuple[float, float, int]] = []  # from, to, and how many lines have it
-    for line in _lines(words):
+    both = [(line, False) for line in lines] + [(line, True) for line in _lines(apart)]
+    for line, only_marks in sorted(both, key=lambda one: one[0][0]["top"]):  # by its first word: a mark that joined it may be higher
+        line.sort(key=lambda w: w["x0"])
         gaps = [
             (left["x1"], right["x0"])
             for number, (left, right) in enumerate(zip(line, line[1:]))
             if not (number == 0 and _MARK.fullmatch(left["text"]))
         ]
         strips = [(start, end, 1) for start, end in gaps if end - start >= STRIP]
-        for start, end, lines in open_strips:
+        if only_marks:  # a dot between two lines does not part them
+            strips += open_strips
+        for start, end, count in open_strips:
             for left, right in gaps:
                 low, high = max(start, left), min(end, right)
                 if high - low >= STRIP:
-                    strips.append((low, high, lines + 1))
-        if any(lines >= COLUMN_LINES for _, _, lines in strips):
+                    strips.append((low, high, count + 1))
+        if any(count >= COLUMN_LINES for _, _, count in strips):
             return True
-        open_strips = list({(low, high): (low, high, lines) for low, high, lines in sorted(strips, key=lambda s: s[2])}.values())
+        open_strips = list({(low, high): (low, high, count) for low, high, count in sorted(strips, key=lambda s: s[2])}.values())
     return False
 
 
@@ -277,4 +287,24 @@ def _lines(words: list[dict]) -> list[list[dict]]:
             lines[-1].append(word)
         else:
             lines.append([word])
-    return [sorted(line, key=lambda w: w["x0"]) for line in lines]
+    return lines
+
+
+def _join(marks: list[dict], lines: list[list[dict]]) -> list[dict]:
+    """Puts each mark in the line it stands beside, whatever its size; gives back those beside none."""
+    spans, apart = [_span(line) for line in lines], []
+    for mark in marks:
+        beside = [
+            (abs(bottom - mark["bottom"]), number)
+            for number, (top, bottom) in enumerate(spans)
+            if min(bottom, mark["bottom"]) > max(top, mark["top"])
+        ]
+        if beside:
+            lines[min(beside)[1]].append(mark)  # the one whose foot is nearest: what stands on a line shares it at any size
+        else:
+            apart.append(mark)
+    return apart
+
+
+def _span(line: list[dict]) -> tuple[float, float]:
+    return min(word["top"] for word in line), max(word["bottom"] for word in line)
