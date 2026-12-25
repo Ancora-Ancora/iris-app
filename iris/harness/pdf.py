@@ -81,7 +81,7 @@ class Pdf:
             for number in numbers:
                 with _reading():
                     page = pdf.pages[number - 1]
-                    found = look(page)
+                    found = look(_visible(page))
                     page.close()
                 yield found
         finally:
@@ -99,6 +99,13 @@ def _reading() -> Iterator[None]:
             if "password" in f"{error!r}{error.__cause__!r}".lower():
                 raise BadPdf("the PDF is protected by a password") from None
             raise BadPdf("the PDF is damaged or cannot be read") from None
+
+
+def _visible(page: Any) -> Any:
+    """What is seen of a page, which may be cropped, as `draw` shows it."""
+    (left, top, right, bottom), box = page.bbox, page.cropbox
+    seen = (max(left, box[0]), max(top, box[1]), min(right, box[2]), min(bottom, box[3]))
+    return page if seen == page.bbox or seen[0] >= seen[2] or seen[1] >= seen[3] else page.crop(seen)
 
 
 def _look(page: Any) -> PageLook:

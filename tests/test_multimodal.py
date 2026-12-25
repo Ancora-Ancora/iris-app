@@ -276,3 +276,18 @@ def test_images_drawn_one_over_the_other_count_once(tmp_path):
 def test_a_figure_is_seen_wherever_the_page_starts(tmp_path, corner):
     drawn = prose(PROSE).image(picture(["x"]), 72, 300, 451, 350)
     assert choose(made(tmp_path, pdf([drawn], corner=corner))).rule == "images fill over a fifth of page 1"
+
+
+def test_a_cropped_page_is_what_is_seen_of_it(tmp_path):
+    drawn = [prose(PROSE).image(picture(["x"]), 72, 400, 170, 220)]  # the image is 7% of the page, most of what is seen
+    whole, seen = made(tmp_path, pdf(drawn)), made(tmp_path, pdf(drawn, crop="60 200 260 460"), "seen.pdf")
+    assert choose(whole).rule == "only running text"
+    assert choose(seen).rule == "page 1 is an image without text"
+    with pytest.raises(UnreadableDocument, match="no text"):  # that of the whole page is out of sight
+        extract(seen, TEXT)
+
+
+@pytest.mark.parametrize("crop", ["-50 -50 700 900", "0 0 595 842", "900 900 990 990", "5 5 5 5"])
+def test_a_crop_that_leaves_the_whole_page_or_nothing_is_not_followed(tmp_path, crop):
+    ref = made(tmp_path, pdf([prose(PROSE)], crop=crop))
+    assert choose(ref).rule == "only running text" and PROSE[0] in extract(ref).content

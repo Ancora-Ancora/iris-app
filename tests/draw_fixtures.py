@@ -54,8 +54,9 @@ class Page:
         return self
 
 
-def pdf(pages: list[Page], *, locked: bool = False, corner: tuple[int, int] = (0, 0)) -> bytes:
-    """The pages as a PDF; `locked` declares a password, which no one knows; `corner` is where a page starts."""
+def pdf(pages: list[Page], *, locked: bool = False, corner: tuple[int, int] = (0, 0), crop: str = "") -> bytes:
+    """The pages as a PDF; `locked` declares a password, which no one knows; `corner` is where a page starts;
+    `crop`, four numbers, the part of each page that is seen."""
     objects = [b"<</Type/Catalog/Pages 2 0 R>>", b"", b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>"]
     kids = []
     for page in pages:
@@ -69,8 +70,8 @@ def pdf(pages: list[Page], *, locked: bool = False, corner: tuple[int, int] = (0
         marks = b"\n".join(([b"1 0 0 1 %d %d cm" % corner] if any(corner) else []) + page.marks)
         objects.append(b"<</Length %d>>stream\n%s\nendstream" % (len(marks), marks))
         objects.append(
-            b"<</Type/Page/Parent 2 0 R/MediaBox[%d %d %d %d]/Contents %d 0 R/Resources<</Font<</F1 3 0 R>>/XObject<<%s>>>>>>"
-            % (*corner, corner[0] + WIDTH, corner[1] + HEIGHT, len(objects), b"".join(named))
+            b"<</Type/Page/Parent 2 0 R/MediaBox[%d %d %d %d]%s/Contents %d 0 R/Resources<</Font<</F1 3 0 R>>/XObject<<%s>>>>>>"
+            % (*corner, corner[0] + WIDTH, corner[1] + HEIGHT, b"/CropBox[%s]" % crop.encode() if crop else b"", len(objects), b"".join(named))
         )
         kids.append(b"%d 0 R" % len(objects))
     objects[1] = b"<</Type/Pages/Kids[%s]/Count %d>>" % (b" ".join(kids), len(kids))
