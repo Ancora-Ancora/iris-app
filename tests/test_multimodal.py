@@ -332,6 +332,27 @@ def test_what_is_typed_over_a_page_is_read_and_seen(tmp_path, kind, drawn):
     assert darkness(empty) == 0 < darkness(data)
 
 
+DESCRIBED = "/BaseFont/{0}/FirstChar 52/LastChar 52/Widths[800]/FontDescriptor<</Type/FontDescriptor/FontName/{0}/Flags 4/Ascent 700/Descent 0/FontBBox[0 0 800 700]>>"
+
+
+@pytest.mark.parametrize("name", ["ZapfDingbats", "ABCDEF+ZapfDingbats", "Wingdings-Regular", "Webdings"])
+@pytest.mark.parametrize("code", ["4", "8", "l"])
+@pytest.mark.parametrize("draw", [Page.mark, lambda page, x, y, code: page.type(x, y, code, "Btn")], ids=["page", "box"])
+def test_a_mark_of_a_symbol_font_is_not_a_word(tmp_path, draw, code, name):
+    form = draw(Page().text(72, 160, "Figli a carico:"), 190, 160, code)
+    symbols = "/BaseFont/" + name if name == "ZapfDingbats" else DESCRIBED.format(name)
+    data = pdf([form], symbols=symbols)
+    read = extract(made(tmp_path, data))
+    assert read.mode_used is TEXT and read.content == "Figli a carico:"
+    assert name != "ZapfDingbats" or darkness(data) > 0  # it is still seen
+
+
+def test_a_mark_the_file_says_the_meaning_of_is_kept():
+    symbols = "/BaseFont/ZapfDingbats/Encoding<</Type/Encoding/Differences[52/uni2714]>>"
+    [text] = Pdf(pdf([Page().text(72, 160, "Figli a carico:").mark(190, 160, "4")], symbols=symbols)).texts([1])
+    assert text == "Figli a carico: ✔"
+
+
 def test_what_is_typed_over_a_page_with_the_box_of_its_parent_is_seen_whole():
     data = pdf([Page().type(190, 160, "ANNA VERDI")], corner=(0, 1000), inherited=True)
     assert darkness(data) == darkness(pdf([Page().text(192, 160, "ANNA VERDI")])) > 0

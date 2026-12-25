@@ -26,6 +26,7 @@ COLUMN_LINES = 3  # successive lines that must have the strip in common
 TABLE_ROWS = TABLE_COLUMNS = 2
 _SAME_LINE = 3  # points between the tops of two words of one line
 _MARK = re.compile(r"[•◦▪■●○–—*-]|\(?(?:\d{1,3}|[A-Za-z]|[ivx]{1,5})[.)]")  # of an item of a list
+_SYMBOLS = re.compile(r"dingbats|wingdings|webdings|D050000L", re.IGNORECASE)  # fonts of drawings, not of letters
 _GRID = 100  # points a side at which a page is looked at for images
 _T = TypeVar("_T")
 _lock = threading.RLock()  # the libraries are not made for several threads
@@ -86,7 +87,7 @@ class Pdf:
             for number in numbers:
                 with _reading():
                     page = pdf.pages[number - 1]
-                    found = look(_visible(page))
+                    found = look(_without_marks(_visible(page)))
                     page.close()
                 yield found
         finally:
@@ -153,6 +154,16 @@ def _visible(page: Any) -> Any:
     x, y = page.bbox[:2]
     box = [corner + part * side for part, corner, side in zip(seen, (x, y) * 2, (page.width, page.height) * 2)]
     return page.crop(box, strict=False)  # not strict: a rounding may pass the edge
+
+
+def _without_marks(page: Any) -> Any:
+    """The page without the characters of a symbol font that come as the letter or the digit of their code, a tick as 4;
+    one the file says the meaning of comes as the symbol it is, and stays."""
+    return page.filter(
+        lambda thing: thing["object_type"] != "char"
+        or not _SYMBOLS.search(str(thing["fontname"]))
+        or all("\u2190" <= sign < "\ue000" for sign in thing["text"])  # from the arrows on, before the private signs
+    )
 
 
 def _ordered(box: Any) -> tuple[float, float, float, float]:

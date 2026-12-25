@@ -44,6 +44,11 @@ class Page:
         self.marks.append(b"BT /F1 %g Tf %g %g Td (%s) Tj ET" % (size, x, HEIGHT - y, escaped))
         return self
 
+    def mark(self, x: float, y: float, code: str) -> Page:
+        """A character of the symbol font: 4 looks like a tick, 8 like a cross, l like a dot."""
+        self.marks.append(b"BT /F2 12 Tf %g %g Td (%s) Tj ET" % (x, HEIGHT - y, code.encode("cp1252")))
+        return self
+
     def line(self, x0: float, y0: float, x1: float, y1: float) -> Page:
         self.marks.append(b"%g %g m %g %g l S" % (x0, HEIGHT - y0, x1, HEIGHT - y1))
         return self
@@ -56,16 +61,19 @@ class Page:
 
     def type(self, x: float, y: float, words: str, kind: str = "Widget", *, drawn: bool = True, hidden: bool = False) -> Page:
         """Words added over the page by who uses it: in a field to fill, `Widget`, a text box, `FreeText`, or a `Stamp`;
+        in a box to tick, `Btn`, the character of the symbol font that ticks it;
         with `drawn` false the file says them but not how they look, as some programs leave them."""
         self.typed.append((kind, x, y, words, drawn, hidden))
         return self
 
 
-def pdf(pages: list[Page], *, locked: bool = False, corner: tuple[int, int] = (0, 0), crop: str = "", rotate: int = 0, inherited: bool = False) -> bytes:
+def pdf(pages: list[Page], *, locked: bool = False, corner: tuple[int, int] = (0, 0), crop: str = "", rotate: int = 0, inherited: bool = False, symbols: str = "/BaseFont/ZapfDingbats") -> bytes:
     """The pages as a PDF; `locked` declares a password, which no one knows; `corner` is where a page starts;
-    `crop`, four numbers, the part of each page that is seen, before it is turned by `rotate`; `inherited`, the pages have their box from their parent."""
+    `crop`, four numbers, the part of each page that is seen, before it is turned by `rotate`; `inherited`, the pages have their box from their parent;
+    `symbols`, what the file says of its symbol font."""
     objects = [b"<</Type/Catalog/Pages 2 0 R>>", b"", b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>"]
     kids, fields = [], []
+    marking = b"/F2<</Type/Font/Subtype/Type1%s>>" % symbols.encode()
     box = b"/MediaBox[%d %d %d %d]" % (*corner, corner[0] + WIDTH, corner[1] + HEIGHT)
     for page in pages:
         named, added = [], b""
@@ -77,22 +85,23 @@ def pdf(pages: list[Page], *, locked: bool = False, corner: tuple[int, int] = (0
             named.append(b"/I%d %d 0 R" % (number, len(objects)))
         for kind, x, y, words, drawn, hidden in page.typed:
             left, low, said = corner[0] + x, corner[1] + HEIGHT - y - 5, words.encode("cp1252")
-            marks = b"/Tx BMC BT /F1 12 Tf 2 5 Td (%s) Tj ET EMC" % said
-            look = b"<</Type/XObject/Subtype/Form/BBox[0 0 200 18]/Resources<</Font<</F1 3 0 R>>>>/Length %d>>stream\n%s\nendstream"
-            objects.append(look % (len(marks), marks))
+            tick, field = kind == "Btn", kind in ("Widget", "Btn")
+            marks = b"/Tx BMC BT /F%d 12 Tf 2 5 Td (%s) Tj ET EMC" % (2 if tick else 1, said)
+            look = b"<</Type/XObject/Subtype/Form/BBox[0 0 200 18]/Resources<</Font<</F1 3 0 R%s>>>>/Length %d>>stream\n%s\nendstream"
+            objects.append(look % (marking if tick else b"", len(marks), marks))
             objects.append(
-                b"<</Type/Annot/Subtype/%s/Rect[%g %g %g %g]/F %d/DA(/F1 12 Tf 0 g)" % (kind.encode(), left, low, left + 200, low + 18, 2 if hidden else 4)
-                + (b"/FT/Tx/T(f%d)/V(%s)" % (len(objects), said) if kind == "Widget" else b"/Contents(%s)" % said)
-                + (b"/AP<</N %d 0 R>>>>" % (len(objects)) if drawn else b">>")
+                b"<</Type/Annot/Subtype/%s/Rect[%g %g %g %g]/F %d/DA(/F1 12 Tf 0 g)" % (b"Widget" if field else kind.encode(), left, low, left + 200, low + 18, 2 if hidden else 4)
+                + (b"/FT/Btn/T(f%d)/V/Yes/AS/Yes" % len(objects) if tick else b"/FT/Tx/T(f%d)/V(%s)" % (len(objects), said) if field else b"/Contents(%s)" % said)
+                + ((b"/AP<</N<</Yes %d 0 R>>>>>>" if tick else b"/AP<</N %d 0 R>>>>") % len(objects) if drawn else b">>")
             )
             added += b"%d 0 R " % len(objects)
-            if kind == "Widget":
+            if field:
                 fields.append(b"%d 0 R" % len(objects))
         marks = b"\n".join(([b"1 0 0 1 %d %d cm" % corner] if any(corner) else []) + page.marks)
         objects.append(b"<</Length %d>>stream\n%s\nendstream" % (len(marks), marks))
         objects.append(
-            b"<</Type/Page/Parent 2 0 R%s%s/Contents %d 0 R/Resources<</Font<</F1 3 0 R>>/XObject<<%s>>>>"
-            % (b"" if inherited else box, b"/CropBox[%s]" % crop.encode() if crop else b"", len(objects), b"".join(named))
+            b"<</Type/Page/Parent 2 0 R%s%s/Contents %d 0 R/Resources<</Font<</F1 3 0 R%s>>/XObject<<%s>>>>"
+            % (b"" if inherited else box, b"/CropBox[%s]" % crop.encode() if crop else b"", len(objects), marking if b"/F2 " in marks else b"", b"".join(named))
             + (b"/Annots[%s]" % added if added else b"")
             + (b"/Rotate %d>>" % rotate if rotate else b">>")
         )
