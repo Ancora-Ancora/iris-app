@@ -104,7 +104,8 @@ def _reading() -> Iterator[None]:
 def _visible(page: Any) -> Any:
     """What is seen of a page, which may be cropped, as `draw` shows it."""
     # By hand: of a page that is turned, `page.cropbox` is not where the crop is.
-    (left, low, right, high), box = _ordered(page.page_obj.mediabox), _ordered(page.page_obj.cropbox)
+    left, low, right, high = page.page_obj.mediabox = _ordered(page.page_obj.mediabox)  # its contents are placed by it, when first read
+    box = _ordered(page.page_obj.cropbox)
     wide, tall = right - left, high - low
     seen = (  # as parts of the page from its top left, within it
         max((box[0] - left) / wide, 0), max((high - box[3]) / tall, 0),

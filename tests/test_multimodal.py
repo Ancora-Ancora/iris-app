@@ -307,12 +307,13 @@ def test_a_cropped_page_may_be_turned(corner, rotate):
 
 @pytest.mark.parametrize("turned", [(b"Media",), (b"Crop",), (b"Media", b"Crop")])
 @pytest.mark.parametrize("rotate", [0, 90])
-def test_the_corners_of_a_box_may_come_in_any_order(rotate, turned):
+@pytest.mark.parametrize("crop", ["50 300 500 600", ""])
+def test_the_corners_of_a_box_may_come_in_any_order(crop, rotate, turned):
     drawn = Page().text(72, 100, "Fuori dal ritaglio.").text(72, 400, "Dentro il ritaglio.")
-    data = pdf([drawn], crop="50 300 500 600", rotate=rotate)
+    data = pdf([drawn.image(picture(["x"]), 72, 420, 300, 100)], crop=crop, rotate=rotate)
     [straight] = Pdf(data).looks([1])
     for box in turned:  # the same length: nothing else moves
         data, times = re.subn(rb"(/%sBox\[)(\d+ \d+) (\d+ \d+)\]" % box, rb"\1\3 \2]", data)
-        assert times == 1
+        assert times == (box == b"Media" or bool(crop))
     [look] = Pdf(data).looks([1])
-    assert look == straight and look.text and (rotate or look.text == "Dentro il ritaglio.")
+    assert look == straight and "Dentro" in look.text and look.image_share > 0 and ("Fuori" in look.text) != bool(crop)
