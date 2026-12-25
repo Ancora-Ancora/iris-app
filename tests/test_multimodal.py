@@ -478,6 +478,14 @@ def test_a_mark_the_file_says_the_meaning_of_is_kept(name, seen):  # not a priva
     assert text == "Figli a carico:" + seen
 
 
+@pytest.mark.parametrize("code", ["\u2022", "§", "×", "·"])
+@pytest.mark.parametrize("declared", ["/WinAnsiEncoding", "<</Type/Encoding/Differences[149/uni2022 167/uni00A7 183/uni00B7 215/uni00D7]>>"], ids=["undeclared", "declared"])
+def test_a_common_sign_does_not_tell_what_a_mark_is(code, declared):  # the bare code of another mark comes as the same sign
+    symbols = DESCRIBED.format("Wingdings-Regular").replace("FirstChar 52/LastChar 52", "FirstChar 149/LastChar 149") + "/Encoding" + declared
+    [text] = Pdf(pdf([Page().text(72, 160, "Figli a carico:").mark(190, 160, code)], symbols=symbols)).texts([1])
+    assert text == "Figli a carico:"
+
+
 def test_what_is_typed_over_a_page_with_the_box_of_its_parent_is_seen_whole():
     data = pdf([Page().type(190, 160, "ANNA VERDI")], corner=(0, 1000), inherited=True)
     assert darkness(data) == darkness(pdf([Page().text(192, 160, "ANNA VERDI")])) > 0

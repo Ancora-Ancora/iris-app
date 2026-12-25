@@ -26,7 +26,7 @@ One choice for the whole document: a long text with one table is all looked at. 
 
 ## What is added over a page
 
-What a person typed in the fields of a form, or added over a page as a text box or a stamp, is part of the page for both Readings; a hidden field is not. A text box is taken as the file draws it: one saved without its drawing, which few programs do, is in neither Reading, and nothing says so. The `text` Reading takes words only: a tick, a cross or a dot drawn with a symbol font, as in a box ticked in a form, is a drawing, so to know which one is ticked ask for `visual`. The exception is a mark whose meaning the file declares, as ✔: it is in the text. The letters and signs of the font Symbol, as µ or ≤, are text too.
+What a person typed in the fields of a form, or added over a page as a text box or a stamp, is part of the page for both Readings; a hidden field is not. A text box is taken as the file draws it: one saved without its drawing, which few programs do, is in neither Reading, and nothing says so. The `text` Reading takes words only: a tick, a cross or a dot drawn with a symbol font, as in a box ticked in a form, is a drawing, so to know which one is ticked ask for `visual`. The exception is a mark that the file declares as a symbol no letter font has, as ✔ or ✗: it is in the text. One declared as a common sign, as × or •, is left out like the others: many marks come as such a sign with nothing declared, and the two cannot be told apart. The letters and signs of the font Symbol, as µ or ≤, are text too.
 
 ## What a visual Reading may get wrong
 

@@ -208,7 +208,8 @@ def _is_mark(thing: dict) -> bool:
 
 def _is_drawn(thing: dict) -> bool:
     """Whether it is a character of a symbol font that comes as the letter or the digit of its code, a tick as 4;
-    one the file says the meaning of comes as the symbol it is, and is text."""
+    one the file says the meaning of comes as the symbol it is, and is text. A common sign, as × or •, does not tell:
+    it is also what the code of another mark comes as, ❷ as •."""
     return (
         _is_mark(thing)
         and not all("\u2190" <= sign < "\ue000" or "\U00010000" <= sign < "\U000f0000" for sign in thing["text"])  # from the arrows on, but the private signs and the letters among them
