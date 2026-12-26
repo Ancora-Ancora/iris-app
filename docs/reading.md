@@ -31,7 +31,8 @@ What these rules do not see is taken for running text, and under which heading i
 
 - every sign is under Si, and the heading of the words is centred over them, on another line or missing;
 - every sign is under one of two headings with a digit, as Turno 1 and Turno 2;
-- there are numberings in two columns, as 1. 1. 2. 2. under Uomini and Donne, or numbers in brackets that count up under one of two headings.
+- there are numberings in two columns, as 1. 1. 2. 2. under Uomini and Donne, or numbers in brackets that count up under one of two headings;
+- there are letters with a bracket or a dot in two columns, and they change from line to line, as the shifts (M) (P) (N) under Anna and Luca, or the initials A. B. under Mattina and Pomeriggio: they look like a numbering.
 
 A list marked with a symbol font (Wingdings, Dingbats) on lines with a number in the margin is taken for columns, one request a page: its marks may be the ticks of a table, which the text leaves out.
 
