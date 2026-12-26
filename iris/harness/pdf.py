@@ -290,7 +290,8 @@ def _in_columns(words: list[dict], marks: list[dict]) -> bool:
 def _listed(lines: list[list[dict]]) -> set[int]:
     """The words, by `id`, that are the mark of an item of a list, first in their line or after a number. Their shape is not enough:
     the numbers of a list count, those of a table, as (120) and (135), do not; and the level of an item moves its mark and its words
-    together, while signs at two places before words at one place are two columns, as Si and No, that the text would not tell apart."""
+    together, while signs at two places before words at one place are two columns, as Si and No, that the text would not tell apart;
+    nor has a list a heading over its marks."""
     found = []  # each with what follows it
     for line in lines:
         place = 1 if _NUMBER.fullmatch(line[0]["text"]) else 0
@@ -302,13 +303,36 @@ def _listed(lines: list[list[dict]]) -> set[int]:
         if following == value + 1:
             alone -= {id(one), id(after)}
     before = [(mark, words["x0"]) for mark, words in found if words]
+    headings = [pair for line in lines for pair in _headings(line)]
     apart = {
         id(mark)
         for mark, words in before
         for other, others in before
         if abs(words - others) <= _SAME_PLACE and (mark["x1"] < other["x0"] or other["x1"] < mark["x0"])
     }
-    return {id(mark) for mark, _ in found} - alone - apart
+    headed = {
+        id(mark)
+        for mark, words in before
+        for (start, end, bottom), other in headings
+        if len(mark["text"]) == 1 and bottom < mark["bottom"] and start < mark["x1"] and mark["x0"] < end and abs(words - other) <= _SAME_PLACE
+    }
+    return {id(mark) for mark, _ in found} - alone - apart - headed
+
+
+def _headings(line: list[dict]) -> Iterator[tuple[tuple[float, float, float], float]]:
+    """What in a line may be the heading of a column of signs, as from, to and foot, with the start of each thing after it that is
+    set apart: words, not a number, as that of a section before its title, nor a mark."""
+    cells: list[list[dict]] = []
+    for word in line:
+        if cells and word["x0"] - cells[-1][-1]["x1"] < STRIP:
+            cells[-1].append(word)
+        else:
+            cells.append([word])
+    for number, cell in enumerate(cells):
+        text = " ".join(word["text"] for word in cell)
+        if text[0].isalpha() and not _MARK.fullmatch(text) and not any(sign.isdigit() for sign in text):
+            for after in cells[number + 1:]:
+                yield (cell[0]["x0"], cell[-1]["x1"], cell[0]["bottom"]), after[0]["x0"]
 
 
 def _counted(lines: list[list[dict]], listed: set[int]) -> set[int]:

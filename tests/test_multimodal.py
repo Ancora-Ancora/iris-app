@@ -487,6 +487,36 @@ def test_a_list_whose_marks_are_not_one_under_the_other_is_not_in_columns(tmp_pa
     assert choose(made(tmp_path, pdf([page]))).rule == "only running text"
 
 
+@pytest.mark.parametrize("place", [110, 150], ids=["all si", "all no"])
+@pytest.mark.parametrize("draw, sign", [(Page.text, "×"), (Page.text, "o"), (Page.mark, "4")], ids=["cross", "o", "drawn"])
+@pytest.mark.parametrize("counted", [True, False])
+def test_signs_under_a_heading_of_their_own_are_in_columns(tmp_path, counted, draw, sign, place):  # as text no one knows which heading
+    page = Page().text(107, 82, "Si", 11).text(146, 82, "No", 11).text(200, 82, "Controllo", 11)
+    if counted:
+        page.text(72, 82, "N.", 11)
+    for number, check in enumerate(CHECKS):
+        if counted:
+            page.text(72, 100 + number * 18, str(number + 1), 11)
+        draw(page, place, 100 + number * 18, sign, 11).text(200, 100 + number * 18, check, 11)
+    assert choose(made(tmp_path, pdf([page]))).rule == "page 1 has text in columns"
+
+
+@pytest.mark.parametrize("above", [
+    [(72, "Ecco le cose da portare con te")],
+    [(72, "1.2"), (100, "Le cose da portare")],  # the number of a section, set apart from its title
+    [(72, "3"), (100, "Le cose da portare")],
+    [(72, "A."), (100, "Le cose da portare")],
+], ids=["prose", "section", "chapter", "letter"])
+@pytest.mark.parametrize("sign", ["•", "o", "-"])
+def test_a_list_under_a_title_is_not_in_columns(tmp_path, sign, above):
+    page = Page()
+    for place, words in above:
+        page.text(place, 82, words, 11)
+    for number, check in enumerate(CHECKS):
+        page.text(74, 100 + number * 18, sign, 11).text(100, 100 + number * 18, check, 11)
+    assert choose(made(tmp_path, pdf([page]))).rule == "only running text"
+
+
 def test_ticks_between_a_count_and_words_are_in_columns(tmp_path):
     page = Page()
     for number, words in enumerate(["Sedie", "Tavoli", "Lampade", "Armadi"]):
