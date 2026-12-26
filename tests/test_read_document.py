@@ -184,6 +184,33 @@ def test_a_citation_of_a_page_that_does_not_hold(answered):
     assert one.citation is None
 
 
+@pytest.mark.parametrize("text, quoted, holds", [
+    ("delle do-\nmande di rimborso", "delle domande di rimborso", True),
+    ("delle do- \n  mande di rimborso", "delle domande di rimborso", True),
+    ("delle do\u00ad\nmande di rimborso", "delle domande di rimborso", True),
+    ("delle do\u2010\nmande di rimborso", "delle domande di rimborso", True),
+    ("LA SCA-\nDENZA", "LA SCADENZA", True),
+    ("delle do-\nmande di rimborso", "delle do-mande di rimborso", True),
+    ("un fondo socio-\neconomico", "un fondo socio-economico", True),
+    ("un fondo socio-\neconomico", "un fondo socio- economico", True),
+    ("le do-\nmande del fondo socio-\neconomico", "le domande del fondo socio-economico", True),
+    ("in Emilia-\nRomagna", "in Emilia-Romagna", True),
+    ("in Emilia-\nRomagna", "in EmiliaRomagna", False),
+    ("articoli 10-\n20", "articoli 10-20", True),
+    ("articoli 10-\n20", "articoli 1020", False),
+    ("delle do-\nmande di rimborso", "delle domande di rimborsi", False),
+    ("il re-invio", "il reinvio", False),
+    ("il re- invio", "il reinvio", False),
+    ("pane -\nlatte", "panelatte", False),
+    ("il re-\n\ninvio", "il reinvio", False),
+])  # fmt: skip
+def test_a_word_cut_at_the_end_of_a_line_is_the_word(text, quoted, holds):
+    found = found_segments([given_page("bando.pdf", ((1, text),))])
+    for where in ("[bando.pdf#p1]", "[bando.pdf]"):
+        (one,) = check(f"«{quoted}» {where}", found)
+        assert (one.citation is not None) is holds
+
+
 def test_a_page_mentioned_without_words_is_not_verified_and_a_document_is_a_mention():
     found = found_segments([given_page()])
     assert [c.quoted for c in check("Vedi [scheda.pdf#p2].", found)] == ["[scheda.pdf#p2]"]

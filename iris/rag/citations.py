@@ -53,6 +53,8 @@ _NUMBER = re.compile(r"p?\d+")
 _MARKS = str.maketrans(
     {"“": '"', "”": '"', "«": '"', "»": '"', "’": "'", "‘": "'", "`": None, "\u00ad": None, "\u2060": None, "\u2212": "-"}
 )
+_CUT = re.compile(r"(?<=\w)[-\u00ad\u2010][ \t]*\r?\n[ \t]*(?=\w)")  # a hyphen at the end of a line, inside a word or a compound
+_JOINT = "-\0"  # what stands for it when the words are compared
 _EMPHASIS = re.compile(r"(?<![^\W_])[*_]+|[*_]+(?![^\W_])")  # around words, not inside a name or a sum
 
 
@@ -125,8 +127,9 @@ def check(answer: str, found: Found) -> list[Checked]:
     """Every Citation in the answer, in order, each once.
 
     One holds when its Segment was found and its words are there, whole; spaces, the shape of
-    quotation marks and the marks of bold, italics and code do not count. One that names only the
-    document holds when its words are in a Segment of it that was found: the first is the one cited.
+    quotation marks, the marks of bold, italics and code and a hyphen that cuts a word at the end
+    of a line do not count. One that names only the document holds when its words are in a Segment
+    of it that was found: the first is the one cited.
     """
     documents = _documents(found)
     checked: dict[Checked, int] = {}
@@ -270,13 +273,34 @@ def _listed(inside: str) -> Iterator[str]:
 
 
 def _holds(quoted: str, text: str) -> bool:
-    wanted, text = _plain(quoted), _plain(text)
+    wanted, text = _plain(quoted), _plain(_CUT.sub(_JOINT, text.replace("\0", "")))
     if not re.search(r"\w", wanted):
         return False
     # Whole words, and whole numbers: neither «500» of 1.500, nor «5» of -5.
     before = r"(?<!\w)(?<!\d[.,])(?<!^[-+])(?<!\s[-+])" if wanted[0].isdigit() else r"(?<!\w)"
     after = r"(?!\w)(?![.,]\d)" if wanted[-1].isdigit() else r"(?!\w)"
-    return re.search(before + re.escape(wanted) + after, text) is not None
+    words = _however_cut(wanted) if _JOINT in text else re.escape(wanted)
+    return re.search(before + words + after, text) is not None
+
+
+def _however_cut(wanted: str) -> str:
+    """The pattern of these words in a text with hyphens at the end of a line.
+
+    Such a hyphen may only cut a word («do-/mande») or be its own («socio-/economico»): nothing says which,
+    so both hold. It never joins two numbers, nor a small letter to a capital («Emilia-/Romagna»).
+    """
+    pattern = []
+    for at, sign in enumerate(wanted):
+        before = wanted[at - 1 : at]
+        if sign == " " and before == "-":
+            pattern.append("[ \0]")
+        elif before == "-":
+            pattern.append("\0?" + re.escape(sign))
+        elif before.isalpha() and sign.isalpha() and (sign.islower() or before.isupper()):
+            pattern.append(f"(?:{_JOINT})?" + re.escape(sign))
+        else:
+            pattern.append(re.escape(sign))
+    return "".join(pattern)
 
 
 def _plain(text: str) -> str:
