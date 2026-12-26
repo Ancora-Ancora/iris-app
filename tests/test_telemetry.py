@@ -10,6 +10,7 @@ import pytest
 
 from iris import agent_hello, chat, demo_verifica
 from iris.config import load_settings
+from iris.files import Files
 from iris.harness import gateway
 from iris.harness.database import Database
 from iris.harness.scripted import ScriptedProvider, answer, calls
@@ -17,8 +18,10 @@ from iris.kept import open_kept
 from iris.runtime import telemetry
 from iris.runtime.telemetry import Telemetry, money
 from iris.schemas.llm import LLMResponse, ToolCall, Usage
+from iris.schemas.media import text_of
 from iris.schemas.run import AgentRun, StopReason, Turn
 from iris.schemas.tools import ToolResult
+from tests.draw_fixtures import MEDIA
 
 NOW = datetime(2026, 12, 23, 12, tzinfo=timezone(timedelta(hours=1)))
 TURNS = [
@@ -223,6 +226,14 @@ def test_a_long_request_is_shortened(capsys):
     open_kept(load_settings()).runs.record(run("a1"), request="a" * 5000)
     telemetry.main([])
     assert "a" * 201 not in capsys.readouterr().out
+
+
+def test_what_the_model_is_told_of_a_file_is_not_shown(tmp_path):
+    files = Files(tmp_path / "files", "anna")
+    names = [files.attach(n, (MEDIA / n).read_bytes()) for n in ("lineare.pdf", "appunti.png")]
+    names.append(files.attach("nota [1]; b.pdf", (MEDIA / "tabella.pdf").read_bytes()))
+    shown = telemetry.shortened(text_of(files.content("Riassumi", names)))
+    assert shown == "Riassumi\n\n[attached: lineare.pdf]\n[attached: nota [1]; b.pdf]\n[image: appunti.png]"
 
 
 def test_an_unforeseen_failure_to_record_keeps_the_answer(model, capsys):

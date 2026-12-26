@@ -25,6 +25,8 @@ class Chunk:
     position: int  # in the document, from 0
     score: float = 0.0  # cosine similarity with the question, when it was found by a search
     date: Date | None = None  # the one the document declares
+    page: int | None = None  # of a PDF, from 1
+    seen: bool = False  # transcribed from an image by the model
 
 
 @dataclass(frozen=True)

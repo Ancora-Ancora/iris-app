@@ -1,7 +1,8 @@
 """The Citations of an answer, checked against the Segments its Conversation found.
 
-An answer cites as «words of the document» [name.md#3]; other ways to write it are read too, one that
-names only the document included: «words» [name.md]. Only the program says that a Citation holds.
+An answer cites as «words of the document» [name.md#3], or [name.pdf#p2] for a page it read; other
+ways to write it are read too, as «words» [name.pdf, pagina 2] and one that names only the
+document, «words» [name.md]. Only the program says that a Citation holds.
 """
 
 from __future__ import annotations
@@ -18,24 +19,26 @@ from iris.schemas.knowledge import Citation
 from iris.schemas.run import AgentRun
 
 TOOL = "search_docs"
+READER = "read_document"
+_SUFFIX = "md|txt|pdf|png|jpe?g|webp"  # of what can be cited
 UNDATED = "data non indicata"
 # An identifier with no brackets around it; one with "://" is a web address.
-_LOOSE = r"""(?<![^\s«»“”"()\[\]【】`*—–])[^\s«»“”"()\[\]【】`*—–]{1,200}\.(?:md|txt)#\d+(?:[-–]#?\d+)?"""
+_LOOSE = r"""(?<![^\s«»“”"()\[\]【】`*—–])[^\s«»“”"()\[\]【】`*—–]{1,200}\.(?:SUFFIX)#p?\d+(?:[-–]#?p?\d+)?""".replace("SUFFIX", _SUFFIX)
 # The words, then what may stand between them and the identifier, in brackets of any shape or in none.
 _QUOTED = re.compile(
     r'(?:«((?:[^«»]|«[^«»]*»)+)»|“([^“”]+)”|"([^"\n]+)")[\s.,;:*_`—–-]*'
-    r'(?=[\[(【]|[^«»“”"()\[\]【】\n]{1,200}\.(?:md|txt)#\d)',
+    rf'(?=[\[(【]|[^«»“”"()\[\]【】\n]{{1,200}}\.(?:{_SUFFIX})#p?\d)',
     re.I,
 )
 _WORDS = re.compile(r'(?:«((?:[^«»]|«[^«»]*»)+)»|“([^“”]+)”|"([^"\n]+)")')
 _SAME_SENTENCE = re.compile(r"(?:[^«»“”\"\[\]【】\n.!?;]|[.!?;](?!\s+[A-ZÀ-Þ]))*")
 _FAR = 300  # characters between words and an identifier: beyond, they are not of one citation
 _BRACKETS = re.compile(
-    r"\[([^\[\]\n]{1,500}#\d[^\[\]\n]{0,500})\]|\(([^()\[\]\n]{1,500}#\d[^()\[\]\n]{0,500})\)|【([^【】\n]{1,500}#\d[^【】\n]{0,500})】"
+    r"\[([^\[\]\n]{1,500}#p?\d[^\[\]\n]{0,500})\]|\(([^()\[\]\n]{1,500}#p?\d[^()\[\]\n]{0,500})\)|【([^【】\n]{1,500}#p?\d[^【】\n]{0,500})】"
 )
 _BARE = re.compile(
-    r"\[[^\[\]\n]{1,500}\.(?:md|txt)#\d[^\[\]\n]{0,500}\]|\([^()\[\]\n]{1,500}\.(?:md|txt)#\d[^()\[\]\n]{0,500}\)"
-    rf"|【[^【】\n]{{1,500}}\.(?:md|txt)#\d[^【】\n]{{0,500}}】|({_LOOSE})",
+    rf"\[[^\[\]\n]{{1,500}}\.(?:{_SUFFIX})#p?\d[^\[\]\n]{{0,500}}\]|\([^()\[\]\n]{{1,500}}\.(?:{_SUFFIX})#p?\d[^()\[\]\n]{{0,500}}\)"
+    rf"|【[^【】\n]{{1,500}}\.(?:{_SUFFIX})#p?\d[^【】\n]{{0,500}}】|({_LOOSE})",
     re.I,
 )
 _ALONE = re.compile(_LOOSE, re.I)
@@ -44,21 +47,32 @@ _LEAD = r"(?:(?:(?:fonte|source)\s*:|(?:vedi|cfr\.)(?=\s))\s*)?"  # what may com
 _OPENS, _LEADS = re.compile(rf"[\[(【]\s*{_LEAD}`?", re.I), re.compile(_LEAD, re.I)
 _CLOSES = re.compile(r"`?\s*[\])】]")
 _AND = re.compile(r"\s*[,;]\s*|\s+e\s+")
+_PAGE = r"(?!\d{4}-\d)\d{1,9}(?!\w|\.\w)"  # not the year of a date
+_IN_WORDS = re.compile(  # `, pagina 2`, `, pp. 1-3`, `, pagine 1 e 2`; the day of a date that follows is not a page
+    rf"(?: ?[,;] ?| )(?:a\s+)?(?:pagin[ae]|pages?|pagg?\.?|pp?\.?)\s*({_PAGE}(?:(?:\s*[-–,]\s*|\s+e\s+){_PAGE}(?!\s+[^\W\d_]{{2}}))*)", re.I
+)
+_FIRST_LAST = re.compile(r"(\d+)(?:\s*[-–]\s*(\d+))?")
 _LINK = re.compile(r"\([^()\s]*://")  # after a bracket: it was the text of a link
-_NAMED = re.compile(r"(.*)#(\d+)(?:\s*[-–]\s*#?(\d+))?")
+_NAMED = re.compile(r"(.*)#(p?)(\d+)(?:\s*[-–]\s*#?p?(\d+))?")  # `#3` is a Segment, `#p3` a page
+_DOCUMENT = re.compile(rf"\.(?:{_SUFFIX})$", re.I)
+_NUMBER = re.compile(r"p?\d+")
 _MARKS = str.maketrans(
     {"“": '"', "”": '"', "«": '"', "»": '"', "’": "'", "‘": "'", "`": None, "\u00ad": None, "\u2060": None, "\u2212": "-"}
 )
+_CUT = re.compile(r"(?<=\w)[-\u00ad\u2010][ \t]*\r?\n[ \t]*(?=\w)")  # a hyphen at the end of a line, inside a word or a compound
+_JOINT = "-\0"  # what stands for it when the words are compared
 _EMPHASIS = re.compile(r"(?<![^\W_])[*_]+|[*_]+(?![^\W_])")  # around words, not inside a name or a sum
 
 
 @dataclass(frozen=True)
 class Segment:
-    """What a search gave of a Segment, read again from the Run."""
+    """What a search gave of a Segment, or the Tool that reads of a page, read again from the Run."""
 
     source_ref: str
     date: date | None
     text: str
+    page: int | None = None
+    seen: bool = False  # transcribed from an image
 
 
 @dataclass(frozen=True)
@@ -68,6 +82,8 @@ class Checked:
     quoted: str
     citation: Citation | None = None
     date: date | None = None
+    page: int | None = None
+    seen: bool = False
 
 
 Found = dict[str, set[Segment]]  # by identifier: a document indexed again may have given two texts
@@ -75,32 +91,51 @@ Documents = dict[str, list[str]]  # by document: the identifiers of its Segments
 
 
 def found_segments(runs: Iterable[AgentRun]) -> Found:
-    """The Segments the searches of these Runs gave to the model."""
+    """The Segments the searches of these Runs gave to the model, and the pages it read."""
     found: Found = {}
     for run in runs:
         for turn in run.turns:
             for call, result in zip(turn.proposed_calls, turn.results):
-                if call.name == TOOL and result.error is None:
-                    for name, segment in _given(result.content):
+                given = _GIVEN.get(call.name)
+                if given is not None and result.error is None:
+                    for name, segment in given(result.content):
                         found.setdefault(name, set()).add(segment)
     return found
+
+
+def _day(written: str) -> date | None:
+    return None if written == UNDATED else date.fromisoformat(written)
 
 
 def _given(content: str) -> Iterator[tuple[str, Segment]]:
     try:
         for item in json.loads(content)["segments"]:
-            day = None if item["date"] == UNDATED else date.fromisoformat(item["date"])
-            yield item["id"], Segment(item["source"], day, item["text"])
-    except (ValueError, TypeError, KeyError):
+            yield item["id"], Segment(item["source"], _day(item["date"]), item["text"], item.get("page"), item.get("seen", False))
+    except (ValueError, TypeError, KeyError, AttributeError):
         return
+
+
+def _pages(content: str) -> Iterator[tuple[str, Segment]]:
+    try:
+        read = json.loads(content)
+        source, day = read["source"], _day(read.get("date", UNDATED))  # a Run of before has none
+        for item in read["pages"]:
+            page = item["page"] if source.lower().endswith(".pdf") else None  # any other file has only one
+            yield item["id"], Segment(source, day, item["text"], page, item.get("seen", False))
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return
+
+
+_GIVEN = {TOOL: _given, READER: _pages}
 
 
 def check(answer: str, found: Found) -> list[Checked]:
     """Every Citation in the answer, in order, each once.
 
     One holds when its Segment was found and its words are there, whole; spaces, the shape of
-    quotation marks and the marks of bold, italics and code do not count. One that names only the
-    document holds when its words are in a Segment of it that was found: the first is the one cited.
+    quotation marks, the marks of bold, italics and code and a hyphen that cuts a word at the end
+    of a line do not count. One that names only the document holds when its words are in a Segment
+    of it that was found: the first is the one cited.
     """
     documents = _documents(found)
     checked: dict[Checked, int] = {}
@@ -133,7 +168,8 @@ def _checked(words: re.Match[str], names: list[str], found: Found) -> Checked:
     for name in names:
         for segment in found.get(name, ()):
             if _holds(quoted, segment.text):
-                return Checked(quoted, Citation(name, segment.source_ref, quoted), segment.date)
+                citation = Citation(name, segment.source_ref, quoted)
+                return Checked(quoted, citation, segment.date, segment.page, segment.seen)
     return Checked(quoted)
 
 
@@ -178,7 +214,7 @@ def _names(answer: str, at: int, found: Found, documents: Documents) -> tuple[li
             names += [*_listed(inside), *_of_documents(inside, documents, mixed=True)]
             at = match.end()
         else:
-            given, end = _only_documents(answer, at, documents)
+            given, end = _only_documents(answer, at, found, documents)
             if not given or _LINK.match(answer, end):
                 break
             names += given
@@ -186,8 +222,8 @@ def _names(answer: str, at: int, found: Found, documents: Documents) -> tuple[li
     return names, at
 
 
-def _only_documents(answer: str, at: int, documents: Documents) -> tuple[list[str], int]:
-    """The identifiers for the brackets that begin here and hold only names of documents, and where they end.
+def _only_documents(answer: str, at: int, found: Found, documents: Documents) -> tuple[list[str], int]:
+    """The identifiers for the brackets that begin here and hold only names of documents, or pages of them in words, and where they end.
 
     Any text that ends as a document does counts as the name of one.
     """
@@ -196,15 +232,47 @@ def _only_documents(answer: str, at: int, documents: Documents) -> tuple[list[st
         if answer.startswith(source, start) and (close := _CLOSES.match(answer, start + len(source))):
             return names, close.end()
     if match := _LISTS.match(answer, at):
-        return _of_documents(match[1] or match[2] or match[3], documents), match.end()
+        inside = match[1] or match[2] or match[3]
+        return _of_pages(inside, found, documents) or _of_documents(inside, documents), match.end()
     return [], at
 
 
-def _of_documents(inside: str, documents: Documents, mixed: bool = False) -> list[str]:
-    """The identifiers of the documents listed; one never found gives its name, which no Segment has.
+def _of_pages(inside: str, found: Found, documents: Documents) -> list[str]:
+    """The identifiers for `a.pdf, pagina 2` and the like; none when no page is told of a document.
 
-    None when something else is there too, unless `mixed`.
+    What else follows, as the date in the title that the page of IRIS gives to a source, does not count.
     """
+    inside = " ".join(inside.split())
+    names: list[str] = []
+    source, at = None, 0
+    for match in _IN_WORDS.finditer(inside):
+        before = re.sub(r"^[\s,;]*(?:e(?:\s+|$))?", "", inside[at : match.start()])
+        if listed := _sources(before, documents):
+            *whole, source = listed
+            names += [name for one in whole for name in documents.get(one, [one])]
+        elif before or source is None:
+            return []
+        for pages in _FIRST_LAST.finditer(match[1]):
+            first, last = int(pages[1]), int(pages[2] or pages[1])
+            for page in range(first, min(last, first + 20) + 1):
+                names += _on_page(source, page, found, documents)
+        at = match.end()
+    return names + _of_documents(inside[at:], documents, mixed=True) if names else []
+
+
+def _on_page(source: str, page: int, found: Found, documents: Documents) -> list[str]:
+    """The identifiers of what was found on that page; a file that is not a PDF is all on page 1."""
+    there = [n for n in documents.get(source, ()) if any(s.source_ref == source and (s.page or 1) == page for s in found[n])]
+    return there or [f"{source}#p{page}"]
+
+
+def _of_documents(inside: str, documents: Documents, mixed: bool = False) -> list[str]:
+    """The identifiers of the documents listed; one never found gives its name, which no Segment has."""
+    return [name for one in _sources(inside, documents, mixed) for name in documents.get(one, [one])]
+
+
+def _sources(inside: str, documents: Documents, mixed: bool = False) -> list[str]:
+    """The names of the documents listed; none when something else is there too, unless `mixed`."""
     inside = " ".join(inside.replace("`", "").split())
     if not inside.startswith(tuple(documents)):
         inside = inside[_LEADS.match(inside).end() :]
@@ -219,11 +287,11 @@ def _of_documents(inside: str, documents: Documents, mixed: bool = False) -> lis
     listed = [part for part in parts if part in documents or _is_document(part)]
     if len(listed) < len(parts) and not mixed:
         listed = [inside] if _is_document(inside) else []  # a name with a comma or an «e» in it
-    return [name for part in listed for name in documents.get(part, [part])]
+    return listed
 
 
 def _is_document(name: str) -> bool:
-    return name.lower().endswith((".md", ".txt")) and "://" not in name
+    return _DOCUMENT.search(name) is not None and "://" not in name
 
 
 def _listed(inside: str) -> Iterator[str]:
@@ -234,21 +302,43 @@ def _listed(inside: str) -> Iterator[str]:
     for part in re.split(r"\s*[,;]\s*|\s+e\s+", inside):
         if match := _NAMED.fullmatch(part):
             source = match[1] or source
-            first, last = int(match[2][:9]), int((match[3] or match[2])[:9])
+            page = match[2]
+            first, last = int(match[3][:9]), int((match[4] or match[3])[:9])
             for position in range(first, min(last, first + 20) + 1):
-                yield f"{source}#{position}"
-        elif source and part.isdecimal():
-            yield f"{source}#{part}"
+                yield f"{source}#{page}{position}"
+        elif source and _NUMBER.fullmatch(part):
+            yield f"{source}#{page}{part.removeprefix('p')}"
 
 
 def _holds(quoted: str, text: str) -> bool:
-    wanted, text = _plain(quoted), _plain(text)
+    wanted, text = _plain(quoted), _plain(_CUT.sub(_JOINT, text.replace("\0", "")))
     if not re.search(r"\w", wanted):
         return False
     # Whole words, and whole numbers: neither «500» of 1.500, nor «5» of -5.
     before = r"(?<!\w)(?<!\d[.,])(?<!^[-+])(?<!\s[-+])" if wanted[0].isdigit() else r"(?<!\w)"
     after = r"(?!\w)(?![.,]\d)" if wanted[-1].isdigit() else r"(?!\w)"
-    return re.search(before + re.escape(wanted) + after, text) is not None
+    words = _however_cut(wanted) if _JOINT in text else re.escape(wanted)
+    return re.search(before + words + after, text) is not None
+
+
+def _however_cut(wanted: str) -> str:
+    """The pattern of these words in a text with hyphens at the end of a line.
+
+    Such a hyphen may only cut a word («do-/mande») or be its own («socio-/economico»): nothing says which,
+    so both hold. It never joins two numbers, nor a small letter to a capital («Emilia-/Romagna»).
+    """
+    pattern = []
+    for at, sign in enumerate(wanted):
+        before = wanted[at - 1 : at]
+        if sign == " " and before == "-":
+            pattern.append("[ \0]")
+        elif before == "-":
+            pattern.append("\0?" + re.escape(sign))
+        elif before.isalpha() and sign.isalpha() and (sign.islower() or before.isupper()):
+            pattern.append(f"(?:{_JOINT})?" + re.escape(sign))
+        else:
+            pattern.append(re.escape(sign))
+    return "".join(pattern)
 
 
 def _plain(text: str) -> str:
@@ -263,6 +353,11 @@ def source_lines(answer: str, runs: Iterable[AgentRun]) -> list[str]:
         if one.citation is None:
             lines.append(one_line(f"[citation not verified: {one.quoted}]"))
         else:
-            day = one.date.isoformat() if one.date else "no date"
-            lines.append(one_line(f"[source: {one.citation.source_ref}, {day}: «{one.quoted}»]"))
+            origin = [one.citation.source_ref]
+            if one.page is not None:
+                origin.append(f"page {one.page}")
+            origin.append(one.date.isoformat() if one.date else "no date")
+            if one.seen:
+                origin.append("read from an image")
+            lines.append(one_line(f"[source: {', '.join(origin)}: «{one.quoted}»]"))
     return lines

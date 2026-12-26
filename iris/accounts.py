@@ -15,6 +15,7 @@ from iris.harness.problems import one_line
 from iris.kept import Kept
 from iris.runtime.telemetry import Telemetry
 from iris.schemas.llm import Price
+from iris.schemas.media import Content, text_of
 from iris.schemas.run import AgentRun
 
 
@@ -30,11 +31,11 @@ class Accounts:
         """A new one, for one Run and whoever spends for it."""
         return RunBudget(self.max_tokens, self.max_cost, self.prices)
 
-    def pursue(self, loop: AgentLoop, meter: Meter, request: str) -> AgentRun:
+    def pursue(self, loop: AgentLoop, meter: Meter, content: Content) -> AgentRun:
         """One Run of a command at the terminal: its own budget, its record, the warning on stderr."""
         loop.budget = meter.budget = budget = self.budget()
-        run = loop.run(request)
-        warning = self.record(run, request, budget)
+        run = loop.run(content)
+        warning = self.record(run, text_of(content), budget)
         if warning:
             print(warning, file=sys.stderr)
         return run

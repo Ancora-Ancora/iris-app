@@ -84,5 +84,7 @@ def _shown(chunk: Chunk) -> dict:
         "id": chunk.id,
         "source": chunk.source_ref,
         "date": chunk.date.isoformat() if chunk.date else UNDATED,
+        **({} if chunk.page is None else {"page": chunk.page}),
+        **({"seen": True} if chunk.seen else {}),
         "text": chunk.content,
     }

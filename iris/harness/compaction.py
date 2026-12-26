@@ -12,6 +12,7 @@ from iris.harness.problems import one_line
 from iris.harness.tokens import message_tokens
 from iris.harness.tool_turn import Outcome
 from iris.schemas.context import PROFILE_MARK, Handoff, Message
+from iris.schemas.media import text_of
 
 MAX_ACTION_LINE = 200
 MAX_NAME = 80
@@ -66,7 +67,7 @@ def is_pending(group: Sequence[Message]) -> bool:
 
 def _is_head(message: Message) -> bool:
     """The identity, the texts always present and the Profile."""
-    return message.role == "system" or (message.role == "user" and message.content.startswith(PROFILE_MARK))
+    return message.role == "system" or (message.role == "user" and text_of(message.content).startswith(PROFILE_MARK))
 
 
 def split(messages: Sequence[Message], keep_recent: int) -> Split:
@@ -95,7 +96,7 @@ def split(messages: Sequence[Message], keep_recent: int) -> Split:
 def render(messages: Sequence[Message]) -> str:
     blocks = []
     for message in messages:
-        lines = [f"--- {message.role} ---", message.content]
+        lines = [f"--- {message.role} ---", text_of(message.content)]
         lines.extend(f"call {c.name}({c.arguments})" for c in message.tool_calls)
         blocks.append("\n".join(lines))
     return "\n".join(blocks)
@@ -132,14 +133,15 @@ def handoff_message(handoff: Handoff, *, goal_below: bool) -> Message:
 
 
 def is_handoff(message: Message) -> bool:
-    return message.role == "user" and message.content.startswith(_HANDOFF)
+    return message.role == "user" and text_of(message.content).startswith(_HANDOFF)
 
 
 def references_in(message: Message) -> tuple[str, ...]:
     """The Archive references a summary or a Handoff names; empty for any other message."""
-    if message.role != "user" or not message.content.startswith((_SUMMARY, _HANDOFF)):
+    text = text_of(message.content)
+    if message.role != "user" or not text.startswith((_SUMMARY, _HANDOFF)):
         return ()
-    return tuple(_REFERENCE.findall(message.content.partition("\n")[0]))
+    return tuple(_REFERENCE.findall(text.partition("\n")[0]))
 
 
 def action_line(outcome: Outcome) -> str:

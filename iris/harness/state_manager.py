@@ -12,6 +12,7 @@ from iris.harness.context_archive import ContextArchive
 from iris.harness.database import Database
 from iris.schemas.context import Message
 from iris.schemas.llm import ToolCall
+from iris.schemas.media import Content, ContentPart
 from iris.schemas.memory import SessionState
 from iris.schemas.text import is_blank, visible_only, writable
 
@@ -172,6 +173,16 @@ class StateManager:
 
 def _messages(text: str) -> list[Message]:
     return [
-        Message(**{**item, "tool_calls": [ToolCall(**call) for call in item["tool_calls"]]})
+        Message(
+            **{
+                **item,
+                "content": _content(item["content"]),
+                "tool_calls": [ToolCall(**call) for call in item["tool_calls"]],
+            }
+        )
         for item in json.loads(text)
     ]
+
+
+def _content(saved: str | list[dict]) -> Content:
+    return saved if isinstance(saved, str) else [ContentPart(**part) for part in saved]

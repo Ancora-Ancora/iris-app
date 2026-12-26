@@ -14,7 +14,7 @@ import pytest
 
 import iris.chat
 from iris.chat import main
-from iris.config import PROJECT_ROOT, ConfigError
+from iris.config import PROJECT_ROOT, ConfigError, load_settings
 from iris.harness.gateway import LLMProvider, ProviderError
 from iris.harness.sample import EXCHANGES, SYSTEM, SampleProvider, simulated_summary
 from iris.harness.scripted import FakeClock, ScriptedProvider, answer, calls
@@ -284,7 +284,7 @@ def test_unknown_command(script, pipe, capsys, line, shown):
     pipe(f"{line}\n")
     assert main([]) == 0
     err = capsys.readouterr().err
-    assert err.splitlines()[0] == f"unknown command {shown}: use /context, /memory, /save name, /saved or /exit"
+    assert err.splitlines()[0] == f"unknown command {shown}: use /attach file, /context, /memory, /save name, /saved or /exit"
     assert provider.requests == []
 
 
@@ -513,13 +513,13 @@ def test_tight_budget(pipe, capsys, monkeypatch, tmp_path):
     monkeypatch.setenv("IRIS_CONTEXT_MAX_TOKENS", "90000")
     (tmp_path / "identity.md").write_text(SYSTEM)
     pipe("".join(("!" if e.protected else "") + e.request + "\n" for e in EXCHANGES))
-    assert main(["--identity", "identity.md", "--budget", "2400", "--verbose"]) == 0
+    assert main(["--identity", "identity.md", "--budget", "2850", "--verbose"]) == 0
     err = capsys.readouterr().err
     sizes = [int(n) for n in re.findall(r"^\[context \d+: about (\d+) tokens", err, re.M)]
     assert len(sizes) == len(sample.requests) == len(EXCHANGES)
-    assert max(sizes) <= 2400
+    assert max(sizes) <= 2850
     assert "[compaction: " in err
-    assert "IRIS_MAX_TOOL_RESULT_TOKENS (2000) is above half of IRIS_CONTEXT_MAX_TOKENS (2400)" in err
+    assert "IRIS_MAX_TOOL_RESULT_TOKENS (2000) is above half of IRIS_CONTEXT_MAX_TOKENS (2850)" in err
 
 
 def test_measures_after_every_answer_with_verbose(script, pipe, capsys):
@@ -541,13 +541,13 @@ def test_too_much_protected_content(script, pipe, capsys, monkeypatch):
     monkeypatch.setenv("IRIS_MAX_TOOL_RESULT_TOKENS", "500")
     provider = script(answer("ok"))
     pipe("!" + "keep this " * 250 + "\n" + "!" + "and this " * 250 + "\nTwo\n")
-    assert main(["--budget", "3530"]) == 0
+    assert main(["--budget", "3980"]) == 0
     captured = capsys.readouterr()
     assert len(provider.requests) == 1
     assert captured.out.count("the context does not fit its budget") == 2
     lines = captured.err.splitlines()
     assert lines.count(HINT) == 2
-    assert lines[lines.index(HINT) - 1].startswith("stop: error (context budget of 3530 tokens")
+    assert lines[lines.index(HINT) - 1].startswith("stop: error (context budget of 3980 tokens")
 
 
 def test_no_hint_for_another_error(script, pipe, capsys):
@@ -637,3 +637,57 @@ def test_pty_interruption_denies_at_the_question_and_ends_at_the_prompt():
         child.wait()
         os.close(master)
     assert b"Traceback" not in seen and seen.count(b"  message ") == 1
+
+
+# Files attached
+
+MEDIA = PROJECT_ROOT / "tests" / "fixtures" / "media"
+
+
+def images_of(messages):
+    return [p for m in messages if isinstance(m["content"], list) for p in m["content"] if p["type"] == "image"]
+
+
+def test_a_file_goes_with_the_next_request_only(script, pipe, capsys):
+    provider = script(answer("Vedo."), answer("Sì."))
+    pipe(f"/attach {MEDIA / 'appunti.png'}\n\n/context\nCosa vedi?\nE poi?\n")
+    assert main([]) == 0
+    assert "[attached: appunti.png]" in capsys.readouterr().err.splitlines()
+    first, second = provider.requests
+    assert len(images_of(first)) == len(images_of(second)) == 1
+    assert isinstance(second[-1]["content"], str)
+
+
+def test_a_file_that_cannot_be_attached_is_told_and_the_chat_goes_on(script, pipe, capsys, tmp_path):
+    (tmp_path / "a.txt").write_text("ciao")
+    provider = script(answer("Ok."))
+    pipe("/attach manca.png\n/attach a.txt\n/attach\nCiao\n")
+    assert main([]) == 0
+    seen = capsys.readouterr()
+    assert seen.out == "Ok.\n" and images_of(provider.requests[0]) == []
+    lines = [line for line in seen.err.splitlines() if line.startswith("iris: not attached: ")]
+    assert ["manca.png" in lines[0], "a.txt" in lines[1], "/attach" in lines[2]] == [True] * 3
+
+
+def test_a_request_takes_four_files(script, pipe, capsys, tmp_path):
+    from PIL import Image
+
+    for n in range(5):
+        Image.new("RGB", (40 + n, 40)).save(tmp_path / f"foto {n}.png")
+    provider = script(answer("Ok."))
+    pipe("".join(f"/attach {name}\n" for name in ["foto 0.png", "foto 0.png", "'foto 1.png'", *(f"foto {n}.png" for n in (2, 3, 4))]) + "Ciao\n")
+    assert main([]) == 0
+    err = capsys.readouterr().err
+    assert err.count("[attached: ") == 5 and "at most 4 files" in err
+    assert len(images_of(provider.requests[0])) == 4
+    assert [p.name for p in load_settings().files_path.rglob("foto 4*")] == []
+
+
+def test_a_saved_conversation_with_an_image_is_taken_up(script, pipe, capsys):
+    script(answer("Vedo."))
+    pipe(f"/attach {MEDIA / 'appunti.png'}\nCosa vedi?\n/save foto\n")
+    assert main([]) == 0
+    provider = script(answer("Ancora."))
+    pipe("E ora?\n")
+    assert main(["--resume", "foto"]) == 0
+    assert len(images_of(provider.requests[0])) == 1

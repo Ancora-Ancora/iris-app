@@ -19,6 +19,7 @@ except ImportError:  # e.g. Windows, whose terminal edits the line itself
 from iris.accounts import open_accounts
 from iris.config import ConfigError, Settings, context_policy, load_settings
 from iris.exchange import Exchange, Limits, read_exchanges
+from iris.files import Files, NotAttachable, check_count, open_files
 from iris.gates.approval import ApprovalGate, ask_on_terminal, deny_all
 from iris.harness.budget import Meter
 from iris.harness.context_archive import ContextArchive
@@ -26,6 +27,7 @@ from iris.harness.context_manager import ContextManager
 from iris.harness.database import DatabaseError
 from iris.harness.gateway import ProviderError, create_provider
 from iris.harness.loop import AgentLoop
+from iris.harness.multimodal import Readings
 from iris.harness.problems import one_line
 from iris.harness.prompt_loader import load_system_prompt
 from iris.harness.state_manager import Changed, Checkpoint, StateManager
@@ -37,21 +39,23 @@ from iris.real.pages import page_lines
 from iris.real.web_search import web_search
 from iris.run_output import context_log, documents_warning, limits_warning, measures_line, print_turn, stop_line
 from iris.schemas.context import BUDGET_EXCEEDED
+from iris.schemas.media import Content
 from iris.schemas.run import AgentRun, StopReason
 from iris.schemas.text import is_blank, visible_only, writable
-from iris.tools import build_registry
+from iris.tools import build_registry, read_document
 from iris.verification.goal import without_marker
 
-_Pursue = Callable[[str], AgentRun]
+_Pursue = Callable[[Content], AgentRun]
 
 _PROMPT = "you> "
 _PROTECT = "!"
 _EXIT = "/exit"
 _MEASURES = "/context"
 _MEMORY = "/memory"
+_ATTACH = "/attach"
 _SAVE = "/save"
 _SAVED = "/saved"
-_KNOWN = f"{_MEASURES}, {_MEMORY}, {_SAVE} name, {_SAVED} or {_EXIT}"
+_KNOWN = f"{_ATTACH} file, {_MEASURES}, {_MEMORY}, {_SAVE} name, {_SAVED} or {_EXIT}"
 _COMMAND = re.compile(r"/[^\s/]*")  # `/etc/hosts what is it?` is a message
 _CONTEXT_FULL = "[the context is full: write a shorter message or open a new chat]"
 
@@ -61,6 +65,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         prog="iris.chat",
         description="Talk with IRIS, one message per line (actions are simulated; saved conversations, notes, reminders and memory are kept on this computer).",
         epilog=f"{_PROTECT}text keeps a message in the context for the whole chat; "
+        f"{_ATTACH} file sends an image or a PDF with the next message; "
         f"{_MEASURES} shows the measures of the context, {_MEMORY} what IRIS remembers; "
         f"{_SAVE} name saves the conversation, {_SAVED} lists the saved ones; {_EXIT} or Ctrl-C ends.",
     )
@@ -111,8 +116,10 @@ class _Conversation:
         if found is not None:
             context.resume(found.state.messages, [e.run for e in self._exchanges if e.run is not None])
 
-    def add(self, request: str, protected: bool, run: AgentRun) -> None:
-        self._exchanges.append(Exchange(request, protected, tuple(run.turns), run, limits=self._limits))
+    def add(self, request: str, protected: bool, run: AgentRun, attached: tuple[str, ...]) -> None:
+        self._exchanges.append(
+            Exchange(request, protected, tuple(run.turns), run, limits=self._limits, attachments=attached)
+        )
 
     def sources(self, run: AgentRun) -> list[str]:
         """The Citations of its answer, checked on what the whole Conversation found, and its pages of the web."""
@@ -156,7 +163,7 @@ def _resumed(kept: Kept, name: str, max_read_tokens: int) -> Checkpoint:
     return found
 
 
-def _open(args: argparse.Namespace) -> tuple[Settings, Kept, ContextManager, _Pursue, _Conversation, Indexed]:
+def _open(args: argparse.Namespace) -> tuple[Settings, Kept, ContextManager, _Pursue, _Conversation, Indexed, Files]:
     """What the whole chat shares, from the options and the environment."""
     settings = load_settings(
         {
@@ -178,7 +185,9 @@ def _open(args: argparse.Namespace) -> tuple[Settings, Kept, ContextManager, _Pu
     web = web_search(settings)
     archive = ContextArchive(limit) if found is None else found.archive
     indexed = Documents(settings).now()
-    registry = build_registry(kept.store, archive, kept.memory, indexed.retriever, web and web(meter))
+    files = open_files(settings)
+    reader = read_document.make(files, meter, settings.model, Readings(settings.readings_path))
+    registry = build_registry(kept.store, archive, kept.memory, indexed.retriever, web and web(meter), reader)
     gate = ApprovalGate(registry, deny_all if args.nega else ask_on_terminal)
     context = ContextManager(
         identity,
@@ -192,13 +201,14 @@ def _open(args: argparse.Namespace) -> tuple[Settings, Kept, ContextManager, _Pu
     conversation = _Conversation(kept.states, context, archive, limits, found)
     controller = TurnController(settings.max_turns, settings.max_seconds, settings.max_tokens)
     loop = AgentLoop(
-        provider, registry, gate, context, controller=controller, on_turn=print_turn, model=settings.model
+        provider, registry, gate, context, controller=controller, on_turn=print_turn, model=settings.model,
+        images=files.image,
     )
 
-    def pursue(request: str) -> AgentRun:
-        return accounts.pursue(loop, meter, request)
+    def pursue(content: Content) -> AgentRun:
+        return accounts.pursue(loop, meter, content)
 
-    return settings, kept, context, pursue, conversation, indexed
+    return settings, kept, context, pursue, conversation, indexed, files
 
 
 def _ask_line() -> str:
@@ -238,10 +248,32 @@ def _show(run: AgentRun, context: ContextManager, sources: list[str], verbose: b
         print(_CONTEXT_FULL, file=sys.stderr)
 
 
+def _attach(files: Files, path: str, waiting: list[str]) -> str:
+    """Add the file to those of the next request; the line to show."""
+    if len(path) > 1 and path[0] == path[-1] and path[0] in "'\"":  # as a terminal pastes a file dropped on it
+        path = path[1:-1]
+    try:
+        if not path:
+            raise NotAttachable(f"write {_ATTACH} and a file", "missing")
+        check_count(len(waiting) + 1)  # before a copy is kept
+        name = files.attach_file(os.path.expanduser(path))
+        if name not in waiting:
+            waiting.append(name)
+    except NotAttachable as error:
+        return f"iris: not attached: {one_line(str(error))}"
+    return one_line(f"[attached: {name}]")
+
+
 def _converse(
-    kept: Kept, context: ContextManager, pursue: _Pursue, conversation: _Conversation, verbose: bool
+    kept: Kept,
+    context: ContextManager,
+    pursue: _Pursue,
+    conversation: _Conversation,
+    files: Files,
+    verbose: bool,
 ) -> None:
     """Pursue each line as a request of one Conversation, until `/exit` or the end of the input."""
+    waiting: list[str] = []  # the files for the next request
     while (line := _next_line()) is not None:
         if line == _EXIT:
             return
@@ -259,6 +291,9 @@ def _converse(
         if line.split(maxsplit=1)[:1] == [_SAVE]:
             print(conversation.save(line.removeprefix(_SAVE).strip()), file=sys.stderr)
             continue
+        if line.split(maxsplit=1)[:1] == [_ATTACH]:
+            print(_attach(files, line.removeprefix(_ATTACH).strip(), waiting), file=sys.stderr)
+            continue
         if _COMMAND.fullmatch(line):
             print(
                 f"unknown command {one_line(line)}: use {_KNOWN}",
@@ -269,11 +304,17 @@ def _converse(
         request = line.removeprefix(_PROTECT).strip()
         if is_blank(request):
             continue
+        attached, waiting = tuple(waiting), []
+        try:
+            content = files.content(request, attached)
+        except NotAttachable as error:  # deleted since it was attached
+            print(f"iris: not sent: {one_line(str(error))}", file=sys.stderr)
+            continue
         if protected:
             print("[protected]", file=sys.stderr)
-        run = pursue(request)
+        run = pursue(content)
         context.keep(run, protected=protected)
-        conversation.add(request, protected, run)
+        conversation.add(request, protected, run, attached)
         _show(run, context, conversation.sources(run), verbose)
 
 
@@ -292,7 +333,7 @@ def _discard_output() -> None:
 
 def _chat(args: argparse.Namespace) -> int:
     try:
-        settings, kept, context, pursue, conversation, indexed = _open(args)
+        settings, kept, context, pursue, conversation, indexed, files = _open(args)
         before = kept.snapshot()
     except (ConfigError, FileNotFoundError, ValueError, ProviderError, DatabaseError) as error:
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
@@ -318,7 +359,7 @@ def _chat(args: argparse.Namespace) -> int:
                 if warning:
                     print(warning, file=sys.stderr)
             with context_log(args.verbose):
-                _converse(kept, context, pursue, conversation, args.verbose)
+                _converse(kept, context, pursue, conversation, files, args.verbose)
         finally:
             _ignore_interruptions()
     except KeyboardInterrupt:

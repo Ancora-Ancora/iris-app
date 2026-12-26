@@ -40,6 +40,8 @@ def clean_environment(request, monkeypatch, tmp_path_factory):
     monkeypatch.setenv("IRIS_DB", str(tmp_path_factory.mktemp("memory") / "iris.sqlite3"))
     monkeypatch.setenv("IRIS_DOCS", str(tmp_path_factory.mktemp("docs")))
     monkeypatch.setenv("IRIS_INDEX", str(tmp_path_factory.mktemp("index") / "knowledge"))
+    monkeypatch.setenv("IRIS_FILES", str(tmp_path_factory.mktemp("files") / "files"))
+    monkeypatch.setenv("IRIS_READINGS", str(tmp_path_factory.mktemp("readings") / "readings"))
     monkeypatch.setattr(reports, "REPORTS", tmp_path_factory.mktemp("reports"))
     if not _should_clean(request.node):
         return

@@ -12,7 +12,7 @@ import logging
 import threading
 import traceback
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Any
@@ -20,13 +20,16 @@ from typing import Any
 from iris.config import ConfigError
 from iris.accounts import Accounts
 from iris.exchange import Answer, Asked, Exchange, Failure, Fault, Limits, read_exchanges
+from iris.files import Files, NotAttachable
 from iris.gates.approval import ApprovalGate
 from iris.harness.budget import Meter
 from iris.harness.context_archive import ContextArchive
 from iris.harness.context_manager import ContextManager
 from iris.harness.database import DatabaseError
 from iris.harness.gateway import LLMProvider
+from iris.harness.images import open_image
 from iris.harness.loop import AgentLoop
+from iris.harness.multimodal import Readings
 from iris.harness.problems import one_line
 from iris.harness.state_manager import Changed, Checkpoint, Saved
 from iris.harness.tool_turn import DENIED, Outcome
@@ -41,10 +44,11 @@ from iris.schemas.context import ContextMeasures, ContextPolicy
 from iris.schemas.domain import Message, Note, Reminder
 from iris.schemas.llm import LLMResponse, ToolCall
 from iris.schemas.memory import MemoryEntry, UserProfile
+from iris.schemas.media import Content, text_of
 from iris.schemas.run import AgentRun, Turn
 from iris.schemas.text import is_blank, writable
 from iris.schemas.tools import RiskLevel, ToolResult, ToolSpec
-from iris.tools import build_registry, send_message
+from iris.tools import build_registry, read_document, send_message
 from iris.tools.registry import ToolRegistry
 
 _LATEST = 50  # Memories and Runs shown
@@ -254,6 +258,8 @@ class _Conversation:
         exchanges: tuple[Exchange, ...] = (),
         documents: Documents | None = None,
         web: Callable[[Meter], Tool] | None = None,
+        files: Files | None = None,
+        readings: Readings | None = None,
     ) -> None:
         controller = self.controller = _PausingController(shared)
         memory = None if kept is None else kept.memory
@@ -273,6 +279,7 @@ class _Conversation:
                 memory,
                 None if documents is None else documents.now().retriever,
                 web and web(self.meter),
+                files and read_document.make(files, self.meter, model, readings),
             ),
             lambda outcome: on_step(self, outcome),
             lambda: self.provider.abandoned,
@@ -295,6 +302,7 @@ class _Conversation:
             controller=controller,
             on_turn=lambda turn: on_turn(self, turn),
             model=model,
+            images=open_image if files is None else files.image,
         )
         # The measures at the last Run kept: those of a Run not kept are dropped by the next one.
         self.last_measures = self.context.measures
@@ -353,6 +361,8 @@ class LiveConversation:
         accounts: Accounts | None = None,
         documents: Documents | None = None,
         web: Callable[[Meter], Tool] | None = None,
+        files: Files | None = None,
+        readings: Readings | None = None,
         on_run: Callable[[AgentRun, ContextMeasures], None] | None = None,
         spawn: Callable[[Callable[[], None]], None] = _start_thread,
     ) -> None:
@@ -365,6 +375,7 @@ class LiveConversation:
         self._kept = kept
         self._accounts = accounts
         self._documents = documents
+        self._files = files
         self._max_read_tokens = policy.max_tool_result_tokens
         self._new = lambda found=None, exchanges=(): _Conversation(
             provider,
@@ -380,6 +391,8 @@ class LiveConversation:
             exchanges,
             documents,
             web,
+            files,
+            readings,
         )
         self._open = self._new()
         self._at_start = None if kept is None else self._open.at_start  # what is kept outlives each one
@@ -422,26 +435,44 @@ class LiveConversation:
             raise LookupError("no run")
         return run
 
-    def ask(self, conversation: str, text: str, *, protected: bool = False) -> None:
+    def ask(
+        self, conversation: str, text: str, *, protected: bool = False, attachments: Sequence[str] = ()
+    ) -> None:
         """Open an exchange for the request and return at once; its Run goes on by itself.
 
-        Raises `Closed`, `Busy` or, for a blank text, `ValueError`: nothing changes then.
+        `attachments` are names given by `Files.attach`. Raises `Closed`, `Busy`, `ValueError` for a
+        blank text or `NotAttachable`: nothing changes then.
         """
-        request = writable(text).strip()
+        request, names = writable(text).strip(), tuple(dict.fromkeys(attachments))
+        with self._lock:  # refused before any file is read
+            self._check_ready(conversation, request)
+        content = self._content(request, names)  # it reads the files: not with the lock held
         with self._lock:
+            self._check_ready(conversation, request)
             current = self._open
             state = current.state
-            self._check_open(conversation)
-            if state.working:
-                raise Busy
-            if is_blank(request):
-                raise ValueError("the request is blank")
-            exchanges = (*state.exchanges, Exchange(request, protected, limits=state.limits))
+            exchange = Exchange(request, protected, limits=state.limits, attachments=names)
+            exchanges = (*state.exchanges, exchange)
             current.state = replace(state, working=True, exchanges=exchanges)
         try:
-            self._spawn(lambda: self._pursue(current, request, protected))
+            self._spawn(lambda: self._pursue(current, content, protected))
         except Exception as error:  # e.g. no more threads: IRIS must not stay at work for ever
             self._fail(current, error)
+
+    def _check_ready(self, conversation: str, request: str) -> None:
+        """Called with the lock held."""
+        self._check_open(conversation)
+        if self._open.state.working:
+            raise Busy
+        if is_blank(request):
+            raise ValueError("the request is blank")
+
+    def _content(self, request: str, names: tuple[str, ...]) -> Content:
+        if not names:
+            return request
+        if self._files is None:
+            raise NotAttachable("no file can be attached here", "missing")
+        return self._files.content(request, names)
 
     def restart(self, conversation: str, saved: str | None = None) -> None:
         """Open a new Conversation or a saved one, abandoning the Run in progress.
@@ -542,12 +573,12 @@ class LiveConversation:
         if self._effects is not None or conversation != self._open.state.id:
             raise Closed
 
-    def _pursue(self, conversation: _Conversation, request: str, protected: bool) -> None:
+    def _pursue(self, conversation: _Conversation, content: Content, protected: bool) -> None:
         conversation.controller.waited = timedelta(0)
         try:
             if self._accounts is not None:
                 conversation.loop.budget = conversation.meter.budget = self._accounts.budget()
-            run = conversation.loop.run(request)
+            run = conversation.loop.run(content)
             conversation.context.keep(run, protected=protected)
         except _Abandoned:
             return
@@ -560,7 +591,7 @@ class LiveConversation:
         conversation.last_measures = measures
         ended = {"turns": tuple(run.turns), "run": run, **reduced}
         with self._saving:
-            self._record(conversation, run, request)  # paid for, also when abandoned at its very end
+            self._record(conversation, run, text_of(content))  # paid for, also when abandoned at its very end
             if conversation.provider.abandoned:
                 return
             saved = self._save(conversation, replace(conversation.state.exchanges[-1], **ended))

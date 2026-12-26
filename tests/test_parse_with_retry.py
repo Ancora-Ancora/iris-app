@@ -168,3 +168,13 @@ def test_log(caplog):
         "attempt 1/2: invalid, tokens in=12 out=5, finish=stop",
         "attempt 2/2: valid, tokens in=12 out=5, finish=stop",
     ]
+
+
+def test_the_second_attempt_holds_the_image_and_the_error():
+    image = {"type": "image", "mime_type": "image/png", "data": b"abc"}
+    messages = [{"role": "user", "content": [{"type": "text", "text": "Le attività"}, image]}]
+    provider = FakeProvider(responses=[reply(BAD), reply(GOOD)])
+    assert isinstance(parse_with_retry(provider, messages, AgentResponse), AgentResponse)
+    first, _, correction = provider.calls[1]
+    assert first["content"][1] == image
+    assert "not valid" in correction["content"]

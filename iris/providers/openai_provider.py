@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from typing import Any
 
 import openai
@@ -60,13 +61,27 @@ def _input_items(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
             )
             continue
         calls = m.get("tool_calls") or []
-        if not calls or m["content"].strip():
-            items.append({"role": role, "content": m["content"]})
+        if not calls or not isinstance(m["content"], str) or m["content"].strip():
+            items.append({"role": role, "content": _content(m["content"])})
         items.extend(
             {"type": "function_call", "call_id": c.id, "name": c.name, "arguments": c.arguments}
             for c in calls
         )
     return items
+
+
+def _content(content: str | list[dict[str, Any]]) -> str | list[dict[str, Any]]:
+    if isinstance(content, str):
+        return content
+    return [
+        {"type": "input_text", "text": part["text"]}
+        if part["type"] == "text"
+        else {
+            "type": "input_image",
+            "image_url": f"data:{part['mime_type']};base64,{base64.b64encode(part['data']).decode()}",
+        }
+        for part in content
+    ]
 
 
 def _normalize(response: Any) -> LLMResponse:

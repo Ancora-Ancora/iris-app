@@ -16,6 +16,8 @@ from dataclasses import replace
 from iris.accounts import open_accounts
 from iris.config import ConfigError, context_policy, load_settings
 from iris.effects import print_effects
+from iris.files import open_files
+from iris.harness.multimodal import Readings
 from iris.harness.database import DatabaseError
 from iris.harness.gateway import ProviderError, create_provider
 from iris.harness.problems import one_line
@@ -146,6 +148,7 @@ def _run(args: argparse.Namespace) -> int:
         kept = open_kept(settings)
         documents = Documents(settings)
         indexed = documents.now()
+        files = open_files(settings)
         live = LiveConversation(
             provider,
             identity,
@@ -157,6 +160,8 @@ def _run(args: argparse.Namespace) -> int:
             accounts=open_accounts(settings, kept),
             documents=documents,
             web=web_search(settings),
+            files=files,
+            readings=Readings(settings.readings_path),
             on_run=report.run_ended if args.verbose else None,
         )
         listener = open_socket(port)
@@ -181,7 +186,7 @@ def _run(args: argparse.Namespace) -> int:
                 for warning in (limits_warning(settings), documents_warning(indexed)):
                     if warning:
                         print(warning, file=sys.stderr)
-                serve(live, listener, port)
+                serve(live, listener, port, files)
             finally:
                 _ignore_interruptions()
         except KeyboardInterrupt:

@@ -337,3 +337,17 @@ def test_very_deep_arguments_are_rebuilt_as_an_empty_input():
 
     assert _tool_input("[" * 100000 + "]" * 100000) == {}
     assert _tool_input('{"a": ' * 100000) == {}
+
+
+def test_text_and_image_go_in_one_message_in_order():
+    parts = [{"type": "text", "text": "Che cosa vedi?"}, {"type": "image", "mime_type": "image/png", "data": b"abc"}]
+    _, client = complete(messages=[{"role": "user", "content": parts}])
+    assert client.calls[0]["messages"] == [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Che cosa vedi?"},
+                {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "YWJj"}},
+            ],
+        }
+    ]
