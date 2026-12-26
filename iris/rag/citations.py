@@ -1,7 +1,8 @@
 """The Citations of an answer, checked against the Segments its Conversation found.
 
-An answer cites as «words of the document» [name.md#3], or [name.pdf#p2] for a page it read; other ways to write it are read too, one that
-names only the document included: «words» [name.md]. Only the program says that a Citation holds.
+An answer cites as «words of the document» [name.md#3], or [name.pdf#p2] for a page it read; other
+ways to write it are read too, as «words» [name.pdf, pagina 2] and one that names only the
+document, «words» [name.md]. Only the program says that a Citation holds.
 """
 
 from __future__ import annotations
@@ -46,6 +47,11 @@ _LEAD = r"(?:(?:(?:fonte|source)\s*:|(?:vedi|cfr\.)(?=\s))\s*)?"  # what may com
 _OPENS, _LEADS = re.compile(rf"[\[(【]\s*{_LEAD}`?", re.I), re.compile(_LEAD, re.I)
 _CLOSES = re.compile(r"`?\s*[\])】]")
 _AND = re.compile(r"\s*[,;]\s*|\s+e\s+")
+_PAGE = r"(?!\d{4}-\d)\d{1,9}(?!\w|\.\w)"  # not the year of a date
+_IN_WORDS = re.compile(  # `, pagina 2`, `, pp. 1-3`, `, pagine 1 e 2`; the day of a date that follows is not a page
+    rf"(?: ?[,;] ?| )(?:a\s+)?(?:pagin[ae]|pages?|pagg?\.?|pp?\.?)\s*({_PAGE}(?:(?:\s*[-–,]\s*|\s+e\s+){_PAGE}(?!\s+[^\W\d_]{{2}}))*)", re.I
+)
+_FIRST_LAST = re.compile(r"(\d+)(?:\s*[-–]\s*(\d+))?")
 _LINK = re.compile(r"\([^()\s]*://")  # after a bracket: it was the text of a link
 _NAMED = re.compile(r"(.*)#(p?)(\d+)(?:\s*[-–]\s*#?p?(\d+))?")  # `#3` is a Segment, `#p3` a page
 _DOCUMENT = re.compile(rf"\.(?:{_SUFFIX})$", re.I)
@@ -208,7 +214,7 @@ def _names(answer: str, at: int, found: Found, documents: Documents) -> tuple[li
             names += [*_listed(inside), *_of_documents(inside, documents, mixed=True)]
             at = match.end()
         else:
-            given, end = _only_documents(answer, at, documents)
+            given, end = _only_documents(answer, at, found, documents)
             if not given or _LINK.match(answer, end):
                 break
             names += given
@@ -216,8 +222,8 @@ def _names(answer: str, at: int, found: Found, documents: Documents) -> tuple[li
     return names, at
 
 
-def _only_documents(answer: str, at: int, documents: Documents) -> tuple[list[str], int]:
-    """The identifiers for the brackets that begin here and hold only names of documents, and where they end.
+def _only_documents(answer: str, at: int, found: Found, documents: Documents) -> tuple[list[str], int]:
+    """The identifiers for the brackets that begin here and hold only names of documents, or pages of them in words, and where they end.
 
     Any text that ends as a document does counts as the name of one.
     """
@@ -226,15 +232,47 @@ def _only_documents(answer: str, at: int, documents: Documents) -> tuple[list[st
         if answer.startswith(source, start) and (close := _CLOSES.match(answer, start + len(source))):
             return names, close.end()
     if match := _LISTS.match(answer, at):
-        return _of_documents(match[1] or match[2] or match[3], documents), match.end()
+        inside = match[1] or match[2] or match[3]
+        return _of_pages(inside, found, documents) or _of_documents(inside, documents), match.end()
     return [], at
 
 
-def _of_documents(inside: str, documents: Documents, mixed: bool = False) -> list[str]:
-    """The identifiers of the documents listed; one never found gives its name, which no Segment has.
+def _of_pages(inside: str, found: Found, documents: Documents) -> list[str]:
+    """The identifiers for `a.pdf, pagina 2` and the like; none when no page is told of a document.
 
-    None when something else is there too, unless `mixed`.
+    What else follows, as the date in the title that the page of IRIS gives to a source, does not count.
     """
+    inside = " ".join(inside.split())
+    names: list[str] = []
+    source, at = None, 0
+    for match in _IN_WORDS.finditer(inside):
+        before = re.sub(r"^[\s,;]*(?:e(?:\s+|$))?", "", inside[at : match.start()])
+        if listed := _sources(before, documents):
+            *whole, source = listed
+            names += [name for one in whole for name in documents.get(one, [one])]
+        elif before or source is None:
+            return []
+        for pages in _FIRST_LAST.finditer(match[1]):
+            first, last = int(pages[1]), int(pages[2] or pages[1])
+            for page in range(first, min(last, first + 20) + 1):
+                names += _on_page(source, page, found, documents)
+        at = match.end()
+    return names + _of_documents(inside[at:], documents, mixed=True) if names else []
+
+
+def _on_page(source: str, page: int, found: Found, documents: Documents) -> list[str]:
+    """The identifiers of what was found on that page; a file that is not a PDF is all on page 1."""
+    there = [n for n in documents.get(source, ()) if any(s.source_ref == source and (s.page or 1) == page for s in found[n])]
+    return there or [f"{source}#p{page}"]
+
+
+def _of_documents(inside: str, documents: Documents, mixed: bool = False) -> list[str]:
+    """The identifiers of the documents listed; one never found gives its name, which no Segment has."""
+    return [name for one in _sources(inside, documents, mixed) for name in documents.get(one, [one])]
+
+
+def _sources(inside: str, documents: Documents, mixed: bool = False) -> list[str]:
+    """The names of the documents listed; none when something else is there too, unless `mixed`."""
     inside = " ".join(inside.replace("`", "").split())
     if not inside.startswith(tuple(documents)):
         inside = inside[_LEADS.match(inside).end() :]
@@ -249,7 +287,7 @@ def _of_documents(inside: str, documents: Documents, mixed: bool = False) -> lis
     listed = [part for part in parts if part in documents or _is_document(part)]
     if len(listed) < len(parts) and not mixed:
         listed = [inside] if _is_document(inside) else []  # a name with a comma or an «e» in it
-    return [name for part in listed for name in documents.get(part, [part])]
+    return listed
 
 
 def _is_document(name: str) -> bool:

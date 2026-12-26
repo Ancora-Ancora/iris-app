@@ -14,7 +14,7 @@ from iris.harness.loop import AgentLoop
 from iris.harness.multimodal import Readings
 from iris.harness.scripted import ScriptedProvider, answer, calls
 from iris.mock_backend.store import Store
-from iris.rag.citations import check, found_segments, source_lines
+from iris.rag.citations import Segment, check, found_segments, source_lines
 from iris.schemas.llm import ToolCall, Usage
 from iris.schemas.run import AgentRun, StopReason, Turn
 from iris.schemas.tools import RiskLevel, ToolResult
@@ -209,6 +209,44 @@ def test_a_word_cut_at_the_end_of_a_line_is_the_word(text, quoted, holds):
     for where in ("[bando.pdf#p1]", "[bando.pdf]"):
         (one,) = check(f"«{quoted}» {where}", found)
         assert (one.citation is not None) is holds
+
+
+TITLED = "[scheda.pdf, pagina 2, data non indicata, letta da un'immagine]"  # as the page of IRIS writes a source
+
+
+@pytest.mark.parametrize("where", [
+    "[scheda.pdf, pagina 2]", "[scheda.pdf, p. 2]", "[scheda.pdf, pag. 2]", "[scheda.pdf, p.2]", "[scheda.pdf, page 2]",
+    "[scheda.pdf pagina 2]", "[scheda.pdf, a pagina 2]", "(scheda.pdf, pagina 2)", "[`scheda.pdf`, Pagina 2]",
+    "[fonte: scheda.pdf, pagina 2]", "[scheda.pdf, pagine 1-2]", "[scheda.pdf, pagine 1 e 2]", "[scheda.pdf, pp. 1, 2]",
+    "[altro.pdf, pagina 1; scheda.pdf, pagina 2]", TITLED,
+])  # fmt: skip
+def test_a_citation_that_writes_the_page_in_words(where):
+    read = found_segments([given_page()])
+    segment = Segment("scheda.pdf", None, PAGE, 2, True)
+    for found in (read, {"scheda.pdf#7": {segment}}):  # read by the Tool, or found by a search
+        (one,) = check(f"Sono «115 km» {where}.", found)
+        assert one.citation is not None and (one.citation.source_ref, one.page) == ("scheda.pdf", 2)
+        (one,) = check(f"Sono «116 km» {where}.", found)
+        assert (one.quoted, one.citation) == ("116 km", None)
+
+
+@pytest.mark.parametrize("where", ["[scheda.pdf, pagina 1]", "[scheda.pdf, pagina 22]", "[altro.pdf, pagina 2]", "[altro.pdf, p. 2]"])
+def test_a_page_in_words_that_is_not_the_one_does_not_hold(where):
+    for found in (found_segments([given_page()]), {"scheda.pdf#7": {Segment("scheda.pdf", None, PAGE, 2)}}, {}):
+        (one,) = check(f"Sono «115 km» {where}.", found)
+        assert one.citation is None
+
+
+def test_the_only_page_of_an_image_in_words():
+    (one,) = check("«115 km» [foto.png, pagina 1]", found_segments([given_page("foto.png", ((1, PAGE),))]))
+    assert one.citation.source_ref == "foto.png"
+    (one,) = check("«115 km» [foto.png, pagina 1]", {"foto.png#0": {Segment("foto.png", None, PAGE, None, True)}})
+    assert one.citation.source_ref == "foto.png"
+
+
+def test_a_page_in_words_with_no_words_quoted_is_a_mention():
+    for text in ("Vedi [scheda.pdf, pagina 2].", "«115 km» [scheda.pdf, pagina 2](https://x.it/a)", "«Cresta» (scheda.pdf, vecchio)"):
+        assert check(text, found_segments([given_page()])) == []
 
 
 def test_a_page_mentioned_without_words_is_not_verified_and_a_document_is_a_mention():
