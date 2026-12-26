@@ -536,6 +536,36 @@ def test_a_list_whose_numbers_do_not_count_up_is_not_in_columns(tmp_path, end, n
     assert choose(made(tmp_path, pdf([page]))).rule == "only running text"
 
 
+@pytest.mark.parametrize("no", [146, 105], ids=["si and no", "all si"])
+@pytest.mark.parametrize("tick", ["(x)", "(X)", "x)", "(v)"])
+@pytest.mark.parametrize("counted", [True, False])
+def test_ticks_typed_as_a_letter_in_brackets_are_in_columns(tmp_path, counted, tick, no):  # the letter of a list goes on, a tick repeats
+    page = Page().text(105, 82, "Si", 11).text(146, 82, "No", 11).text(200, 82, "Controllo", 11)
+    for line, check in enumerate(CHECKS):
+        if counted:
+            page.text(72, 100 + line * 18, str(line + 1), 11)
+        page.text(no if line in (1, 4) else 105, 100 + line * 18, tick, 11).text(200, 100 + line * 18, check, 11)
+    assert choose(made(tmp_path, pdf([page]))).rule == "page 1 has text in columns"
+
+
+@pytest.mark.parametrize("values", [(12, 13, 20, 31), (1, 2, 1, 2), (12, 13, 14, 15)], ids=["some count", "small", "all count"])
+def test_values_in_brackets_at_two_places_before_the_words_are_in_columns(tmp_path, values):  # which year is lost as text
+    page = Page().text(100, 82, "2024", 11).text(146, 82, "2025", 11).text(200, 82, "Voce", 11)
+    for line, value in enumerate(values):
+        page.text(146 if line % 2 else 100, 100 + line * 18, f"({value})", 11).text(200, 100 + line * 18, CHECKS[line], 11)
+    assert choose(made(tmp_path, pdf([page]))).rule == "page 1 has text in columns"
+
+
+@pytest.mark.parametrize("title, marks", [
+    ("(1)", "••••"), ("(1)", ["(a)", "(b)", "(c)", "(d)"]), ("a)", ["i)", "ii)", "iii)", "iv)"]), ("1.", ["1.", "2.", "3.", "4."]),
+])  # fmt: skip
+def test_the_levels_of_a_numbering_with_their_words_at_one_place_are_not_in_columns(tmp_path, title, marks):
+    page = Page().text(72, 82, title, 11).text(120, 82, "Cosa portare", 11)
+    for line, mark in enumerate(marks):
+        page.text(92, 100 + line * 18, mark, 11).text(120, 100 + line * 18, CHECKS[line], 11)
+    assert choose(made(tmp_path, pdf([page]))).rule == "only running text"
+
+
 def test_ticks_between_a_count_and_words_are_in_columns(tmp_path):
     page = Page()
     for number, words in enumerate(["Sedie", "Tavoli", "Lampade", "Armadi"]):

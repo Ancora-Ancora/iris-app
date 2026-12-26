@@ -291,7 +291,9 @@ def _listed(lines: list[list[dict]]) -> set[int]:
     """The words, by `id`, that are the mark of an item of a list, first in their line or after a number. Their shape is not enough:
     numbers in brackets that do not count, as (120) and (135), are values; and the level of an item moves its mark and its words
     together, while signs at two places before words at one place are two columns, as Si and No, that the text would not tell apart;
-    nor has a list a heading over its marks. A numbering, as 1. or a), says in the text what it is, wherever it stands."""
+    nor has a list a heading over its marks. A numbering, as 1. or a), says in the text what it is, wherever it stands; but it goes on
+    from item to item: the same letter on successive items, as (x), is a sign. Signs are compared with signs, and numbers in brackets
+    with their like: the number of a title may stand over the marks of a list."""
     found = []  # each with what follows it
     for line in lines:
         place = 1 if _NUMBER.fullmatch(line[0]["text"]) else 0
@@ -302,12 +304,20 @@ def _listed(lines: list[list[dict]]) -> set[int]:
     for (one, value), (after, following) in zip(numbers, numbers[1:]):
         if following == value + 1:
             alone -= {id(one), id(after)}
-    signs = [(mark, words["x0"]) for mark, words in found if words and len(mark["text"]) == 1]
+    ticks = {
+        id(mark)
+        for (one, _), (after, _) in zip(found, found[1:])
+        if one["text"] == after["text"] and not re.search(r"[0-9]", one["text"])
+        for mark in (one, after)
+    }
+    signs = [(mark, words["x0"]) for mark, words in found if words and (len(mark["text"]) == 1 or id(mark) in ticks)]
+    values = [(mark, words["x0"]) for mark, words in found if words and re.fullmatch(r"\([0-9]+\)", mark["text"])]
     headings = [pair for line in lines for pair in _headings(line)]
     apart = {
         id(mark)
-        for mark, words in signs
-        for other, others in signs
+        for alike in (signs, values)
+        for mark, words in alike
+        for other, others in alike
         if abs(words - others) <= _SAME_PLACE and (mark["x1"] < other["x0"] or other["x1"] < mark["x0"])
     }
     headed = {
