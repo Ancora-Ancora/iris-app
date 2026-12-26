@@ -284,13 +284,21 @@ def _in_columns(words: list[dict], marks: list[dict]) -> bool:
 def _lines(words: list[dict]) -> list[list[dict]]:
     lines: list[list[dict]] = []
     for word in sorted(words, key=lambda w: w["top"]):
-        # by the feet too, which words of two sizes share; a tall word may come before the line above it
-        line = next((line for line in reversed(lines) if any(abs(word[side] - line[0][side]) <= _SAME_LINE for side in ("top", "bottom"))), None)
+        # a tall word may come before the line above it
+        line = next((line for line in reversed(lines) if any(_beside(word, other) for other in line)), None)
         if line:
             line.append(word)
         else:
             lines.append([word])
     return lines
+
+
+def _beside(word: dict, other: dict) -> bool:
+    """Whether two words are of one line: they share the top, the foot, as two sizes do, or most of the taller one, as a superscript does."""
+    if any(abs(word[side] - other[side]) <= _SAME_LINE for side in ("top", "bottom")):
+        return True
+    shared = min(word["bottom"], other["bottom"]) - max(word["top"], other["top"])
+    return shared > max(word["bottom"] - word["top"], other["bottom"] - other["top"]) / 2
 
 
 def _join(marks: list[dict], lines: list[list[dict]]) -> list[dict]:

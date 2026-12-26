@@ -379,6 +379,31 @@ def test_values_of_another_size_than_their_labels_are_still_in_columns(tmp_path,
     assert choose(made(tmp_path, pdf([page]))).rule == "page 1 has text in columns"
 
 
+@pytest.mark.parametrize("sag", [0.8, 0])  # how much lower a browser puts the cell with the superscript
+@pytest.mark.parametrize("last", ["2 finestre", ""])
+def test_a_superscript_in_each_row_does_not_hide_the_columns(tmp_path, sag, last):
+    page = Page()
+    for number, words in enumerate(["Soggiorno", "Cucina", "Camera", "Bagno"]):
+        y = 100 + number * 25
+        page.text(72, y, words, 11.2).text(200, y + sag, "20 m", 11.2).text(226, y + sag - 4.5, "2", 9.4).text(330, y, last, 11.2)
+    assert choose(made(tmp_path, pdf([page]))).rule == "page 1 has text in columns"
+
+
+@pytest.mark.parametrize("step", [12, 18])
+def test_prose_with_a_superscript_in_each_line_is_running_text(tmp_path, step):
+    page = Page()
+    for number, words in enumerate(PROSE * 2):
+        page.text(72, 100 + number * step, "Nota", 11.2).text(97, 95.5 + number * step, "2", 9.4).text(106, 100 + number * step, words, 11.2)
+    assert choose(made(tmp_path, pdf([page]))).rule == "only running text"
+
+
+def test_a_tall_initial_does_not_join_the_lines_beside_it(tmp_path):
+    page = Page().text(72, 124, "L", 36)
+    for number in range(4):
+        page.text(100, 100 + number * 12, "Torino", 10).text(300 if number % 2 else 250, 100 + number * 12, "Roma", 10)
+    assert choose(made(tmp_path, pdf([page]))).rule == "page 1 has text in columns"
+
+
 def test_a_mark_taller_than_its_line_does_not_move_it_over_the_one_above(tmp_path):
     page = Page().text(72, 100, "Servizi compresi", 10)
     for number, words in enumerate(["Fatture", "Scadenze", "Report"]):
