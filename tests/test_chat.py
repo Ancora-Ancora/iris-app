@@ -560,13 +560,13 @@ def test_too_much_protected_content(script, pipe, capsys, monkeypatch):
     monkeypatch.setenv("IRIS_MAX_TOOL_RESULT_TOKENS", "500")
     provider = script(answer("ok"))
     pipe("!" + "keep this " * 250 + "\n" + "!" + "and this " * 250 + "\nTwo\n")
-    assert main(["--budget", "4265"]) == 0
+    assert main(["--budget", "4294"]) == 0
     captured = capsys.readouterr()
     assert len(provider.requests) == 1
     assert captured.out.count("the context does not fit its budget") == 2
     lines = captured.err.splitlines()
     assert lines.count(HINT) == 2
-    assert lines[lines.index(HINT) - 1].startswith("stop: error (context budget of 4265 tokens")
+    assert lines[lines.index(HINT) - 1].startswith("stop: error (context budget of 4294 tokens")
 
 
 def test_no_hint_for_another_error(script, pipe, capsys):

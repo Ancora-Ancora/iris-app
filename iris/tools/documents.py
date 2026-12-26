@@ -18,6 +18,7 @@ SPEC = ToolSpec(
     description=(
         "Creates a new PDF or DOCX file for the person, drawn from a Markdown text: headings, lists, tables, "
         "quotes, code, rules, bold, italic and links; an image becomes its description and HTML stays text. "
+        "The file goes among the person's own files, in the folder of the documents you create. "
         "It never replaces a file: choose another name. A PDF cannot hold emoji or scripts such as Japanese, "
         "Hebrew and Arabic; a DOCX can. It gives the path of the file: give that path in your answer."
     ),
@@ -63,7 +64,7 @@ def make(workspace: Workspace, on_created: Callable[[Path], None] | None = None)
 def _path(nome: str, formato: str) -> str:
     """The path of the file that `nome` asks for, with the extension of the format."""
     name = nome.strip()
-    if not name or name.split("/")[-1] in ("", "."):  # `Path` would drop the end and write a file
+    if not name or name.split("/")[-1] in ("", ".", ".."):  # `Path` would drop the end and write a file
         raise ToolError("the name is that of a folder or is blank: name the file")
     if any(unicodedata.category(char) in ("Cc", "Zl", "Zp") for char in name):
         raise ToolError("the name is on one line, without control characters")

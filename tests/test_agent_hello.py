@@ -316,7 +316,7 @@ def test_compaction_is_shown_only_with_verbose(context, ask, capsys):
 
 
 def test_restart_is_shown_once_by_default(context, ask, capsys):
-    context(5185, 1, *searches(5))
+    context(5214, 1, *searches(5))
     assert main(["Search"]) == 0
     err = capsys.readouterr().err
     lines = [line for line in err.splitlines() if "restart:" in line]
@@ -330,7 +330,7 @@ def test_restart_is_shown_once_by_default(context, ask, capsys):
 
 
 def test_restart_in_the_measures_and_the_trace(context, ask, capsys):
-    context(5185, 1, *searches(5))
+    context(5214, 1, *searches(5))
     assert main(["--verbose", "--trace", "Search"]) == 0
     err = capsys.readouterr().err
     assert re.search(r"; 0 compactions, 1 restarts, summaries", err)
@@ -348,14 +348,14 @@ def test_failed_summary_is_one_line_and_the_run_goes_on(context, ask, capsys):
 
 
 def test_limits_warning_when_the_threshold_is_above_half_the_budget(script, ask, capsys, monkeypatch, tmp_path):
-    monkeypatch.setenv("IRIS_CONTEXT_MAX_TOKENS", "2685")
+    monkeypatch.setenv("IRIS_CONTEXT_MAX_TOKENS", "2714")
     (tmp_path / "identity.md").write_text("You are IRIS.")  # the real one does not fit with the Tools
     script(answer("Done."))
     assert main(["--identity", str(tmp_path / "identity.md"), "Search"]) == 0
     err = capsys.readouterr().err
     warning = (
         "iris: warning: IRIS_MAX_TOOL_RESULT_TOKENS (2000) is above half of "
-        "IRIS_CONTEXT_MAX_TOKENS (2685): one result may fill the context"
+        "IRIS_CONTEXT_MAX_TOKENS (2714): one result may fill the context"
     )
     assert err.splitlines().count(warning) == 1
     assert err.index(warning) < err.index("turn 1")
@@ -402,7 +402,7 @@ def root_handler():
 def test_restart_and_failed_summary_lines_are_printed_once_with_a_root_handler(
     context, ask, capsys, root_handler, verbose
 ):
-    context(5185, 1, *searches(5))
+    context(5214, 1, *searches(5))
     assert main([*verbose, "Search"]) == 0
     err = capsys.readouterr().err
     assert err.count("restart: the conversation goes on") == 1
