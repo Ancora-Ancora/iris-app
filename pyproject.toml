@@ -21,6 +21,9 @@ dependencies = [
   "chromadb==1.5.9",
   "pdfplumber>=0.11.10,<0.12",
   "pillow>=12,<14",
+  "reportlab>=5.2,<6",
+  "python-docx>=1.2,<2",
+  "markdown-it-py>=4.4,<5",
 ]
 
 [project.optional-dependencies]
@@ -31,7 +34,7 @@ include = ["iris*"]
 
 [tool.setuptools.package-data]
 "iris.web" = ["static/*"]
-"iris" = ["demo_files/*"]
+"iris" = ["demo_files/*", "fonts/*"]
 
 [tool.pytest.ini_options]
 markers = ["live: calls the real model"]
