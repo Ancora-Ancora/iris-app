@@ -517,6 +517,25 @@ def test_a_list_under_a_title_is_not_in_columns(tmp_path, sign, above):
     assert choose(made(tmp_path, pdf([page]))).rule == "only running text"
 
 
+@pytest.mark.parametrize("mark", ["•", "o", "-", "a)"])
+@pytest.mark.parametrize("number", ["1.", "A."])
+def test_a_list_under_a_numbered_title_on_its_words_is_not_in_columns(tmp_path, number, mark):  # the indents of a word processor
+    page = Page().text(72, 82, number, 11).text(112, 82, "Cosa portare", 11)
+    for line, check in enumerate(CHECKS):
+        sign = f"{'abcdef'[line]})" if mark == "a)" else mark
+        page.text(90, 100 + line * 18, sign, 11).text(112, 100 + line * 18, check, 11)
+    assert choose(made(tmp_path, pdf([page]))).rule == "only running text"
+
+
+@pytest.mark.parametrize("numbers", [[42, 41, 40, 39], [2, 5, 9, 14]], ids=["counted down", "with gaps"])
+@pytest.mark.parametrize("end", [".", ")"])
+def test_a_list_whose_numbers_do_not_count_up_is_not_in_columns(tmp_path, end, numbers):
+    page = Page()
+    for line, number in enumerate(numbers):
+        page.text(72, 100 + line * 18, f"{number}{end}", 11).text(108, 100 + line * 18, CHECKS[line], 11)
+    assert choose(made(tmp_path, pdf([page]))).rule == "only running text"
+
+
 def test_ticks_between_a_count_and_words_are_in_columns(tmp_path):
     page = Page()
     for number, words in enumerate(["Sedie", "Tavoli", "Lampade", "Armadi"]):

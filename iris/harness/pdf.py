@@ -289,32 +289,32 @@ def _in_columns(words: list[dict], marks: list[dict]) -> bool:
 
 def _listed(lines: list[list[dict]]) -> set[int]:
     """The words, by `id`, that are the mark of an item of a list, first in their line or after a number. Their shape is not enough:
-    the numbers of a list count, those of a table, as (120) and (135), do not; and the level of an item moves its mark and its words
+    numbers in brackets that do not count, as (120) and (135), are values; and the level of an item moves its mark and its words
     together, while signs at two places before words at one place are two columns, as Si and No, that the text would not tell apart;
-    nor has a list a heading over its marks."""
+    nor has a list a heading over its marks. A numbering, as 1. or a), says in the text what it is, wherever it stands."""
     found = []  # each with what follows it
     for line in lines:
         place = 1 if _NUMBER.fullmatch(line[0]["text"]) else 0
         if place < len(line) and _MARK.fullmatch(line[place]["text"]):
             found.append((line[place], line[place + 1] if place + 1 < len(line) else None))
-    numbers = [(mark, int(digits[0])) for mark, _ in found if (digits := re.findall(r"[0-9]+", mark["text"]))]
+    numbers = [(mark, int(digits[0])) for mark, _ in found if (digits := re.findall(r"\(([0-9]+)\)", mark["text"]))]
     alone = {id(mark) for mark, _ in numbers}
     for (one, value), (after, following) in zip(numbers, numbers[1:]):
         if following == value + 1:
             alone -= {id(one), id(after)}
-    before = [(mark, words["x0"]) for mark, words in found if words]
+    signs = [(mark, words["x0"]) for mark, words in found if words and len(mark["text"]) == 1]
     headings = [pair for line in lines for pair in _headings(line)]
     apart = {
         id(mark)
-        for mark, words in before
-        for other, others in before
+        for mark, words in signs
+        for other, others in signs
         if abs(words - others) <= _SAME_PLACE and (mark["x1"] < other["x0"] or other["x1"] < mark["x0"])
     }
     headed = {
         id(mark)
-        for mark, words in before
+        for mark, words in signs
         for (start, end, bottom), other in headings
-        if len(mark["text"]) == 1 and bottom < mark["bottom"] and start < mark["x1"] and mark["x0"] < end and abs(words - other) <= _SAME_PLACE
+        if bottom < mark["bottom"] and start < mark["x1"] and mark["x0"] < end and abs(words - other) <= _SAME_PLACE
     }
     return {id(mark) for mark, _ in found} - alone - apart - headed
 
