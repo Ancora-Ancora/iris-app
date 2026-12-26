@@ -16,9 +16,11 @@ A PDF can be read in two ways, an image and a text file in one.
 | the file is an image | – | visual | there is no text to take |
 | a page has an image and no text | no visible character | visual | it is a scan |
 | a page has a ruled table | at least 2 rows and 2 columns | visual | as text, a value loses its row and its column |
-| a page has text in columns | an empty strip at least 12 points wide, in common to 3 successive lines | visual | tables without lines, and columns whose lines the text would mix; the mark of a list is not a column, nor are the numbers that count the lines, 1, 2, 3, before words |
+| a page has text in columns | an empty strip at least 12 points wide, in common to 3 successive lines | visual | tables without lines, and columns whose lines the text would mix; the mark of a list is not a column, nor are the numbers that count the lines, 1, 2, 3, before words (see below) |
 | images fill part of a page | over a fifth of its area, together | visual | it may say what the text does not |
 | none of these | – | textual | looking would cost more and tell no more |
+
+A sign before the words is a column, not the mark of a list, when the text would lose what its place says: signs at two places before words at one place, as under Si and No, or under a heading of their own. So are numbers in brackets that do not count, as (120) and (135). In doubt the page is looked at: a list marked with a symbol font (Wingdings, Dingbats) on lines with a number in the margin is taken for columns, one request a page, because its marks may be the ticks of a table, which the text leaves out.
 
 The thresholds are constants of `iris/harness/multimodal.py` and `iris/harness/pdf.py`; the tests hold them on the documents of `tests/fixtures/media`.
 
