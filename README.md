@@ -327,6 +327,8 @@ IRIS writes it from a text of its own with `crea_documento`.
 
 ```bash
 .venv/bin/python -m iris.agent_hello "Prepara un riepilogo di marzo in PDF"
+.venv/bin/python -m iris.demo_multimodale cartella    # no key, no network: which paths the folder refuses
+.venv/bin/python -m iris.demo_multimodale documenti   # no key, no network: a PDF, a DOCX, a name already taken
 ```
 
 - Unlike the other actions, these are **real files**, in your folder: `lavoro/`, inside `IRIS_FILES`, in that of your

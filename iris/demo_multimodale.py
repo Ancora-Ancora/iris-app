@@ -1,24 +1,36 @@
-"""Demo of the two Readings of a document: no key, no network, a simulated model.
+"""Demo of the multimodal step: no key, no network, a simulated model.
 
-    python -m iris.demo_multimodale
+    python -m iris.demo_multimodale             # the two Readings of a document
+    python -m iris.demo_multimodale cartella    # five paths on a Workspace: one allowed, four refused
+    python -m iris.demo_multimodale documenti   # a PDF and a DOCX created, then the same name refused
 
 The text of the files, the choice of the Reading and its reason are real. What the simulated model
-transcribes is written here, and its tokens are estimated.
+transcribes is written here, and its tokens are estimated. The Workspace and the documents are real
+too, in a temporary folder that is removed at the end.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
+from xml.etree import ElementTree
 
+from iris.gates.approval import ApprovalGate
 from iris.harness.gateway import LLMProvider
 from iris.harness.images import prepare
 from iris.harness.multimodal import Readings, extract, media_ref
+from iris.harness.pdf import Pdf
 from iris.harness.tokens import estimate, image_tokens
-from iris.schemas.llm import LLMResponse, Usage
+from iris.harness.tool_turn import handle_calls
+from iris.mock_backend.store import Store
+from iris.schemas.llm import LLMResponse, ToolCall, Usage
 from iris.schemas.media import Cost, ExtractMode, ExtractResult
+from iris.tools import build_registry, documents
+from iris.workspace.workspace import Workspace, WorkspaceError
 
 FILES = Path(__file__).parent / "demo_files"
 _TABLE = (
@@ -33,6 +45,12 @@ _PAGES = {  # what the simulated model reads in each page
     "figura.pdf": ("[A figure beside the text]",),
     "senza-bordi.pdf": (_TABLE,),
 }
+_DOCUMENT = (
+    "# Riepilogo di marzo\n\n"
+    "La spesa è salita a 215 € perché la sala riunioni è stata rinnovata.\n\n"
+    "| Voce | Spesa |\n|---|---|\n| Toner | 80 € |\n| Sala | 135 € |\n"
+)
+_WORD = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 
 class _Reader(LLMProvider):
@@ -57,10 +75,7 @@ def _cost(cost: Cost) -> str:
     return f"{requests}, {cost.input_tokens + cost.output_tokens} tokens{', all kept' if cost.kept else ''}"
 
 
-def main(argv: list[str] | None = None) -> int:
-    argparse.ArgumentParser(
-        prog="iris.demo_multimodale", description="The two Readings of a document. No key needed."
-    ).parse_args(argv)
+def _readings() -> None:
     print("=== the same table, read in two ways")
     for mode in (ExtractMode.TEXT, ExtractMode.VISUAL):
         result = _read("tabella.pdf", mode)
@@ -76,6 +91,61 @@ def main(argv: list[str] | None = None) -> int:
         print()
         print("=== a page is paid once: scansione.pdf")
         print(f"again: {_cost(_read('scansione.pdf', readings=readings).cost_hint)}")
+
+
+def _paths() -> None:
+    with tempfile.TemporaryDirectory(prefix="iris-demo-") as folder:
+        mine = Workspace.for_user("demo", root=Path(folder))
+        other = Workspace.for_user("anna", root=Path(folder))
+        other.create("segreto.pdf", b"of another Owner")
+        mine.folder.mkdir(parents=True)
+        # A name that says nothing: only where it leads does.
+        (mine.folder / "appunti.pdf").symlink_to(other.folder / "segreto.pdf")
+        print("=== five paths on a workspace; appunti.pdf is a link to a file of another owner")
+        for path in ("riepilogo.pdf", "../fuori.pdf", "/etc/passwd", "../../anna/lavoro/segreto.pdf", "appunti.pdf"):
+            try:
+                mine.resolve(path)
+            except WorkspaceError as error:
+                print(f"{path}: refused, {error}")
+            else:
+                print(f"{path}: allowed")
+
+
+def _docx_text(path: Path) -> str:
+    """A line for each paragraph, those of the cells of a table included."""
+    with zipfile.ZipFile(path) as file:
+        body = ElementTree.fromstring(file.read("word/document.xml"))
+    return "\n".join("".join(text.text or "" for text in line.iter(f"{_WORD}t")) for line in body.iter(f"{_WORD}p"))
+
+
+def _documents() -> None:
+    with tempfile.TemporaryDirectory(prefix="iris-demo-") as folder:
+        workspace = Workspace.for_user("demo", root=Path(folder))
+        registry = build_registry(Store(), writer=documents.make(workspace))
+        print("=== crea_documento: a PDF, a DOCX, then a name already taken")
+        asked = ({"markdown": _DOCUMENT, "formato": kind, "nome": "riepilogo"} for kind in ("pdf", "docx", "pdf"))
+        calls = [ToolCall(f"call-{n}", documents.NAME, json.dumps(given)) for n, given in enumerate(asked, start=1)]
+        # As in a Turn: the errors shown are those the model gets. Writing a new file asks for no approval.
+        for outcome in handle_calls(calls, "tool_calls", registry, ApprovalGate(registry)):
+            if outcome.result.error is not None:
+                print(f"error: {outcome.result.error}")
+                continue
+            print(outcome.result.content)
+            file = workspace.resolve(outcome.result.content)
+            print("\n".join(Pdf(file.read_bytes()).texts([1])) if file.suffix == ".pdf" else _docx_text(file))
+            print()
+
+
+_DEMOS = {None: _readings, "cartella": _paths, "documenti": _documents}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="iris.demo_multimodale",
+        description="The two Readings of a document, the Workspace and the Created documents. No key needed.",
+    )
+    parser.add_argument("demo", nargs="?", choices=[name for name in _DEMOS if name], help="default: the Readings")
+    _DEMOS[parser.parse_args(argv).demo]()
     return 0
 
 

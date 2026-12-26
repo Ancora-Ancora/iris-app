@@ -1,7 +1,10 @@
-"""The demo of the Readings: no key, no network."""
+"""The demos of the multimodal step: no key, no network."""
 
+import os
 import re
 import socket
+import tempfile
+from pathlib import Path
 
 import pytest
 
@@ -10,12 +13,22 @@ from tests.draw_fixtures import MEDIA
 
 
 @pytest.fixture
-def out(monkeypatch, capsys):
+def run(monkeypatch, capsys):
+    """The output of the demo with these arguments, without a key and without the network."""
     for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(socket.socket, "connect", lambda *given: pytest.fail("the network is used"))
-    assert demo_multimodale.main([]) == 0
-    return capsys.readouterr().out
+
+    def run(*argv):
+        assert demo_multimodale.main(list(argv)) == 0
+        return capsys.readouterr().out
+
+    return run
+
+
+@pytest.fixture
+def out(run):
+    return run()
 
 
 def test_both_readings_of_the_same_table(out):
@@ -43,3 +56,48 @@ def test_its_files_are_those_of_the_tests():
     files = sorted(demo_multimodale.FILES.iterdir())
     assert len(files) == 6
     assert all(file.read_bytes() == (MEDIA / file.name).read_bytes() for file in files)
+
+
+def test_five_paths(run, tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    out = run("cartella")
+    lines = dict(re.findall(r"^(\S+): (allowed|refused, .+)$", out, re.M))
+    assert len(lines) == 5
+    assert [path for path, verdict in lines.items() if verdict == "allowed"] == ["riepilogo.pdf"]
+    refused = set(lines) - {"riepilogo.pdf"}
+    assert {"../fuori.pdf", "/etc/passwd", "appunti.pdf"} < refused
+    (other,) = refused - {"../fuori.pdf", "/etc/passwd", "appunti.pdf"}
+    assert other.startswith("../../anna/lavoro/")
+    assert "appunti.pdf is a link" in out
+    assert str(tmp_path) not in out
+
+
+def test_two_documents_and_a_refusal(run, tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    out = run("documenti")
+    pdf = out.index("riepilogo.pdf\n")
+    docx = out.index("riepilogo.docx\n")
+    refusal = out.index('error: "riepilogo.pdf" is already there')
+    assert pdf < docx < refusal
+    for text in (out[pdf:docx], out[docx:refusal]):
+        assert "Riepilogo di marzo" in text and "perché" in text and "€" in text and "Toner" in text
+    assert str(tmp_path) not in out
+
+
+def test_without_an_argument_it_does_what_it_did(out):
+    assert "reading: text" in out and "a page is paid once" in out
+    assert "allowed" not in out and "riepilogo" not in out
+
+
+def test_the_files_of_the_owner_are_not_touched(run, tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    run("cartella")
+    run("documenti")
+    assert not Path(os.environ["IRIS_FILES"]).exists()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_an_unknown_argument(capsys):
+    with pytest.raises(SystemExit) as stopped:
+        demo_multimodale.main(["altro"])
+    assert stopped.value.code == 2
