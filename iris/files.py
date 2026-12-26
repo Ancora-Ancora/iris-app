@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from iris.config import Settings
-from iris.harness.folders import private_folder
+from iris.harness.folders import owner_folder, private_folder, write_new
 from iris.harness.images import BadImage, Prepared, kind_of, prepare
 from iris.harness.multimodal import build_content
 from iris.harness.pdf import BadPdf, Pdf
@@ -49,7 +49,7 @@ class Files:
 
     def __init__(self, root: Path, owner: str, docs: Path | None = None) -> None:
         self._root = root
-        self._folder = root / _folder_name(owner) / ATTACHMENTS
+        self._folder = root / owner_folder(owner) / ATTACHMENTS
         self._docs = docs
         self._lock = threading.Lock()
         self._copies: dict[tuple[str, int, int], Prepared] = {}
@@ -70,7 +70,7 @@ class Files:
             while True:
                 now = f"{stem}{'' if number == 1 else f'-{number}'}{suffix}"
                 try:
-                    _write_new(self._folder / now, data)
+                    write_new(self._folder / now, data)
                     return now
                 except FileExistsError:
                     number += 1
@@ -185,16 +185,6 @@ def _inside(path: Path, folder: Path) -> Path | None:
     return path if path.is_relative_to(folder) else None
 
 
-def _folder_name(owner: str) -> str:
-    """The identifier, with what could mean something in a path written as %XX."""
-    safe = "".join(
-        c if (c.isascii() and c.isalnum()) or c in "-_" or (c == "." and 0 < at < len(owner) - 1)
-        else "".join(f"%{byte:02X}" for byte in c.encode("utf-8", "surrogatepass"))
-        for at, c in enumerate(owner)
-    )  # fmt: skip
-    return safe or "%"
-
-
 def _too_large() -> NotAttachable:
     return NotAttachable(f"the file is larger than {LARGEST // 1_000_000} MB", "size")
 
@@ -219,14 +209,3 @@ def _clean(name: str, kind: str) -> tuple[str, str]:
         stem, suffix = name, _SUFFIXES[kind][0]
     stem = stem.encode("utf-8", "ignore")[:_LONGEST_NAME].decode("utf-8", "ignore").strip()
     return stem or "allegato", suffix
-
-
-def _write_new(path: Path, data: bytes) -> None:
-    """`FileExistsError` when the name is taken: nothing is ever replaced."""
-    handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    try:
-        with os.fdopen(handle, "wb") as file:
-            file.write(data)
-    except BaseException:
-        path.unlink(missing_ok=True)
-        raise

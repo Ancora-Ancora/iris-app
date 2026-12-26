@@ -1,0 +1,249 @@
+"""The Workspace of an Owner: paths that cannot leave, and nothing replaced."""
+
+from __future__ import annotations
+
+import errno
+import os
+import stat
+from datetime import datetime
+
+import pytest
+
+from iris.config import load_settings
+from iris.workspace.workspace import (
+    Listing,
+    NameTaken,
+    OutsideWorkspace,
+    ReadOnlyWorkspace,
+    Workspace,
+    WorkspaceError,
+)
+
+
+@pytest.fixture
+def ws(tmp_path):
+    return Workspace.for_user("anna", root=tmp_path / "files")
+
+
+def mode(path):
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+def disk(folder):
+    """Everything there is under the folder, links not followed."""
+    return sorted(path.relative_to(folder).as_posix() for path in folder.rglob("*"))
+
+
+def test_made_only_at_the_first_write(ws, tmp_path):
+    ws.resolve("a.pdf")
+    assert ws.files(10) == Listing((), 0)
+    assert not (tmp_path / "files").exists()
+
+    assert ws.create("relazioni/a.pdf", b"x") == "relazioni/a.pdf"
+
+    root = tmp_path / "files"
+    for folder in (root, root / "anna", root / "anna" / "lavoro", ws.folder / "relazioni"):
+        assert mode(folder) == 0o700
+    assert mode(ws.folder / "relazioni" / "a.pdf") == 0o600
+    assert (ws.folder / "relazioni" / "a.pdf").read_bytes() == b"x"
+
+
+def test_an_owner_that_looks_like_a_path(tmp_path):
+    root = tmp_path / "files"
+    odd = Workspace.for_user("../altro", root=root)
+
+    assert odd.folder.resolve().is_relative_to(root.resolve())
+    assert odd.folder != Workspace.for_user("altro", root=root).folder
+
+
+def test_the_root_comes_from_the_settings():
+    assert Workspace.for_user("local").folder == load_settings().files_path / "local" / "lavoro"
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["", "  ", ".", "./", "/etc/passwd", "~/x", "~anna/x", "a\0b", "a\\b", "../x", "a/../../x", "a/../x", "\ud800"],
+)
+def test_paths_that_are_refused(ws, tmp_path, path):
+    with pytest.raises(OutsideWorkspace) as refused:
+        ws.resolve(path)
+
+    assert str(tmp_path) not in str(refused.value)
+    with pytest.raises(OutsideWorkspace):
+        ws.create(path, b"x")
+    assert not (tmp_path / "files").exists()
+
+
+def test_links_are_judged_where_they_lead(ws, tmp_path):
+    other = Workspace.for_user("bruno", root=tmp_path / "files")
+    other.create("doc.pdf", b"of bruno")
+    ws.create("mine.pdf", b"x")
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "outside" / "x").write_bytes(b"secret")
+    (ws.folder / "file").symlink_to(tmp_path / "outside" / "x")
+    (ws.folder / "folder").symlink_to(tmp_path / "outside")
+    (ws.folder / "theirs").symlink_to(other.folder / "doc.pdf")
+    (ws.folder / "fine").symlink_to(ws.folder / "mine.pdf")
+
+    for path in ("file", "folder/x", "theirs"):
+        with pytest.raises(OutsideWorkspace):
+            ws.resolve(path)
+    assert ws.resolve("fine") == ws.folder.resolve() / "mine.pdf"
+
+    (ws.folder / "loop").symlink_to(ws.folder / "back")
+    (ws.folder / "back").symlink_to(ws.folder / "loop")
+    for path in ("loop", "loop/x"):
+        try:
+            assert ws.resolve(path).is_relative_to(ws.folder.resolve())
+        except OutsideWorkspace:
+            pass
+
+
+def test_a_path_that_does_not_exist_yet(ws, tmp_path):
+    assert ws.resolve("relazioni/marzo.pdf") == ws.folder.resolve() / "relazioni/marzo.pdf"
+    assert not (tmp_path / "files").exists()
+
+
+def test_two_owners(tmp_path):
+    a = Workspace.for_user("a", root=tmp_path / "files")
+    b = Workspace.for_user("b", root=tmp_path / "files")
+    a.create("doc.pdf", b"of a")
+    b.create("own.pdf", b"of b")
+    (b.folder / "link").symlink_to(a.folder / "doc.pdf")
+
+    for path in (str(a.folder / "doc.pdf"), "../../a/lavoro/doc.pdf", "link"):
+        with pytest.raises(OutsideWorkspace):
+            b.resolve(path)
+    assert not b.resolve("doc.pdf").exists()
+
+
+def test_the_read_only_view(ws, tmp_path):
+    view = ws.read_only()
+    with pytest.raises(ReadOnlyWorkspace):
+        view.create("a.pdf", b"x")
+    with pytest.raises(ReadOnlyWorkspace):
+        view.read_only().create("a.pdf", b"x")
+    assert not (tmp_path / "files").exists()
+
+    ws.create("a.pdf", b"x")
+
+    assert view.folder == ws.folder
+    assert view.resolve("a.pdf") == ws.resolve("a.pdf")
+    assert view.files(10) == ws.files(10)
+    with pytest.raises(ReadOnlyWorkspace):
+        view.create("b.pdf", b"x")
+    assert disk(ws.folder) == ["a.pdf"]
+
+
+@pytest.mark.parametrize("kind", ["file", "folder", "link to a file", "link that leads nowhere"])
+def test_nothing_is_replaced(ws, kind):
+    ws.create("other.pdf", b"other")
+    taken = ws.folder / "taken.pdf"
+    if kind == "file":
+        taken.write_bytes(b"old")
+    elif kind == "folder":
+        taken.mkdir()
+    elif kind == "link to a file":
+        taken.symlink_to(ws.folder / "other.pdf")
+    else:
+        taken.symlink_to(ws.folder / "missing.pdf")
+    before = disk(ws.folder), taken.lstat()
+
+    with pytest.raises(NameTaken, match="taken.pdf"):
+        ws.check_free("taken.pdf")
+    with pytest.raises(NameTaken, match="taken.pdf"):
+        ws.create("taken.pdf", b"new")
+
+    assert (disk(ws.folder), taken.lstat()) == before
+    assert (ws.folder / "other.pdf").read_bytes() == b"other"
+    if kind == "file":
+        assert taken.read_bytes() == b"old"
+
+
+def test_a_name_taken_in_the_meantime(ws, monkeypatch):
+    ws.create("a.pdf", b"old")
+    monkeypatch.setattr(Workspace, "check_free", lambda self, path: None)
+
+    with pytest.raises(NameTaken, match="a.pdf"):
+        ws.create("a.pdf", b"new")
+
+    assert (ws.folder / "a.pdf").read_bytes() == b"old"
+
+
+def test_a_write_that_fails_leaves_nothing(ws, tmp_path, monkeypatch):
+    class Full:
+        def __init__(self, handle, how):
+            self.handle = handle
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *error):
+            os.close(self.handle)
+
+        def write(self, data):
+            os.write(self.handle, data[:1])
+            raise OSError(errno.ENOSPC, "No space left on device", str(tmp_path))
+
+    monkeypatch.setattr(os, "fdopen", Full)
+
+    with pytest.raises(WorkspaceError, match="No space left on device") as failed:
+        ws.create("nuova/a.pdf", b"xy")
+
+    assert str(tmp_path) not in str(failed.value)
+    assert not (tmp_path / "files").exists()
+
+
+@pytest.mark.parametrize("path", ["nuova/" + "x" * 300, "a.pdf/b.pdf", "a.pdf/nuova/b.pdf"])
+def test_a_path_the_disk_refuses(ws, tmp_path, path):
+    ws.create("a.pdf", b"x")
+    before = disk(tmp_path)
+
+    with pytest.raises(WorkspaceError) as failed:
+        ws.create(path, b"x")
+
+    assert not isinstance(failed.value, NameTaken)
+    assert str(tmp_path) not in str(failed.value)
+    assert disk(tmp_path) == before
+
+
+def test_files_newest_first(ws):
+    for path, when in (("old.pdf", 1_000), ("sub/new.pdf", 3_000), ("middle.pdf", 2_000)):
+        ws.create(path, b"x" * (when // 1_000))
+        os.utime(ws.folder / path, (when, when))
+
+    listing = ws.files(10)
+
+    assert [(file.path, file.size) for file in listing.files] == [("sub/new.pdf", 3), ("middle.pdf", 2), ("old.pdf", 1)]
+    assert listing.files[0].modified == datetime.fromtimestamp(3_000).astimezone()
+    assert listing.files[0].modified.tzinfo is not None
+    assert listing.total == 3
+    assert (ws.files(2).files, ws.files(2).total) == (listing.files[:2], 3)
+
+
+def test_what_is_not_listed(ws):
+    ws.create("seen.pdf", b"x")
+    ws.create("sub/seen.pdf", b"x")
+    (ws.folder / ".hidden").write_bytes(b"x")
+    (ws.folder / ".dir").mkdir()
+    (ws.folder / ".dir" / "in.pdf").write_bytes(b"x")
+    (ws.folder / "link").symlink_to(ws.folder / "seen.pdf")
+    (ws.folder / "linked").symlink_to(ws.folder / "sub")
+    (ws.folder / "a\\b.pdf").write_bytes(b"x")
+    with open(os.path.join(os.fsencode(ws.folder), b"caff\xe8.pdf"), "wb"):
+        pass
+
+    listing = ws.files(10)
+
+    assert sorted(file.path for file in listing.files) == ["seen.pdf", "sub/seen.pdf"]
+    assert listing.total == 2
+
+
+def test_a_workspace_that_cannot_be_read(ws, tmp_path):
+    ws.folder.parent.mkdir(parents=True)
+    ws.folder.write_bytes(b"x")
+
+    with pytest.raises(WorkspaceError) as failed:
+        ws.files(10)
+
+    assert str(tmp_path) not in str(failed.value)
