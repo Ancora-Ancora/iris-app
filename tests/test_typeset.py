@@ -24,6 +24,7 @@ import pytest
 import reportlab
 from docx.oxml.ns import qn
 from docx.table import Table
+from reportlab.platypus import Paragraph
 
 from iris.harness import typeset as module
 from iris.harness.typeset import NotDrawable, typeset
@@ -457,3 +458,89 @@ def test_any_mixture_is_drawn_inside_the_page():
         markdown = "".join(chance.choices(pieces, k=60))
         assert_inside(typeset(markdown, "pdf", "t"))
         in_docx(typeset(markdown, "docx", "t"))
+
+
+def drawn_parts(markdown):
+    """The paragraphs given to ReportLab for the first block of the text."""
+    module._register_fonts()
+    parts = module._PdfDrawing().parts(module._Reader(markdown).blocks[0])
+    return [part for part in parts if isinstance(part, Paragraph)]
+
+
+LONG = {
+    "hard breaks": "una riga di versi  \n" * 3000 + "fine",
+    "short lines": "a\\\n" * 20_000 + "fine",
+    "empty lines": "a\\\n" + "\\\n" * 20_000 + "fine",
+    "no breaks": "parola dopo parola " * 3000 + "fine",
+    "a look for each word": "**a** *b* `c` " * 4000 + "fine",
+    "no spaces": "**a**`b`" * 12_000 + "fine",
+}
+
+
+@pytest.mark.parametrize("before", ["", "- ", "> ", "# "])
+@pytest.mark.parametrize("name", LONG)
+def test_a_long_paragraph_is_drawn_in_pieces(name, before):
+    """ReportLab reads again, at each page, all that is left of a paragraph."""
+    markdown = before + (LONG[name] if before != "# " else re.sub(r"(  |\\)\n", " ", LONG[name]))
+    block = module._Reader(markdown).blocks[0]
+    parts = drawn_parts(markdown)
+    texts = [part.getPlainText(identify=False) for part in parts]
+    assert len(parts) > 1
+    assert max(map(len, texts)) <= 20_000
+    if "\n" in block.text:
+        assert max(map(len, texts)) <= 1000
+    assert "".join("".join(texts).split()) == "".join(block.text.split())
+    [short] = drawn_parts(before + "a")
+    assert parts[0].style.spaceBefore == short.style.spaceBefore
+    assert parts[-1].style.spaceAfter == short.style.spaceAfter
+    assert {part.style.spaceAfter for part in parts[:-1]} == {part.style.spaceBefore for part in parts[1:]} == {0}
+    assert {part.style.leftIndent for part in parts} == {short.style.leftIndent}
+    assert [part.bulletText for part in parts] == [short.bulletText] + [None] * (len(parts) - 1)
+
+
+def test_a_paragraph_of_ordinary_length_is_not_cut():
+    for markdown in ("uno  \ndue  \ntre", "parola " * 1400, "- uno\\\n  due", "# titolo " + "a" * 900):
+        assert len(drawn_parts(markdown)) == 1
+
+
+def test_the_lines_of_a_paragraph_in_pieces_are_evenly_spaced():
+    markdown = "".join(f"riga {at}\\\n" + "\\\n" * (at % 7 == 0) for at in range(600)) + "fine"
+    with pdfplumber.open(io.BytesIO(typeset(markdown, "pdf", "t"))) as pdf:
+        assert len(pdf.pages) > 5
+        for page in pdf.pages:
+            lines = page.extract_text_lines()[:-1]  # the last is the number of the page
+            for above, below in zip(lines, lines[1:]):
+                empty = re.fullmatch(r"riga (\d+)", above["text"]) and int(above["text"].split()[1]) % 7 == 0
+                assert below["top"] - above["top"] == pytest.approx(28 if empty else 14, abs=0.1)
+
+
+@both
+@pytest.mark.parametrize("before", ["", "- ", "> ", "# "])
+def test_nothing_is_lost_where_a_paragraph_is_cut(before, format):
+    chance = random.Random(9)
+    ends = [" ", " ", " "] if before == "# " else [" ", " ", "\\\n", "  \n", "\\\n\\\n"]
+    for breaks in (ends, [" "]):
+        looks = ("{}", "**{}**", "*{}*", "`{}`", "[{}](x)")
+        words = [chance.choice(looks).format(f"w{at}") + chance.choice(breaks) for at in range(3000)]
+        data = typeset(before + "".join(words) + "fine", format, "t")
+        text = "\n".join(pages(data)) if format == "pdf" else in_docx(data)
+        assert [int(number) for number in re.findall(r"\bw(\d+)", text)] == list(range(3000))
+        if format == "pdf":
+            assert_inside(data)
+            assert text.count("•") == (before == "- ")
+            assert len(outline(data)) == (before == "# ")
+
+
+@pytest.mark.parametrize("after", ["", "\n\ntesto", "\n\n# fine", "\n\n| a |\n|---|"])
+@pytest.mark.parametrize("words", [250, 600, 1300])
+def test_a_heading_taller_than_a_page(words, after):
+    """In another process: ReportLab went on for ever with one at the end of the text."""
+    code = (
+        "import sys; from iris.harness.typeset import typeset\n"
+        "sys.stdout.buffer.write(typeset(sys.argv[1], 'pdf', 't'))"
+    )  # fmt: skip
+    markdown = "prima\n\n# " + " ".join(f"w{at}" for at in range(words)) + after
+    done = subprocess.run([sys.executable, "-c", code, markdown], capture_output=True, check=True, timeout=30)
+    text = "\n".join(pages(done.stdout))
+    assert [int(number) for number in re.findall(r"\bw(\d+)", text)] == list(range(words))
+    assert len(outline(done.stdout)) == (2 if "#" in after else 1)

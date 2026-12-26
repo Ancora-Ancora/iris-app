@@ -36,6 +36,10 @@ _LINE_END = re.compile(r"\r\n?")  # as the reader sees them
 _HEADING_SIZES = {"h1": 20, "h2": 16, "h3": 13.5, "h4": 12, "h5": 11, "h6": 10}  # points, in a PDF
 _HIGHEST_HEADER = 250  # points: a header of a table higher than this is not repeated on each page
 
+# ReportLab reads again, at each page, all that is left of a paragraph: in one of 200,000 characters it takes minutes.
+_LONG = 300  # characters after which a paragraph is cut at the next hard break, where nobody sees it
+_ENDLESS = 10_000  # and at the next space, though it leaves a short line: far more than any real paragraph has
+
 _FONTS = Path(__file__).parent.parent / "fonts"
 _SANS, _BOLD, _OBLIQUE, _BOLD_OBLIQUE = "DejaVuSans", "DejaVuSans-Bold", "DejaVuSans-Oblique", "DejaVuSans-BoldOblique"
 _MONO = "DejaVuSansMono"
@@ -334,6 +338,7 @@ def _markup(runs: Iterable[_Run], bold: bool = False) -> str:
 def _draw_pdf(blocks: list[_Block], title: str) -> bytes:
     from reportlab.lib.pagesizes import A4
     from reportlab.platypus import SimpleDocTemplate
+    from reportlab.platypus.flowables import CallerMacro
 
     def number(canvas: Any, document: Any) -> None:
         canvas.setFont(_SANS, 8)
@@ -346,7 +351,9 @@ def _draw_pdf(blocks: list[_Block], title: str) -> bytes:
         title=title, author="", subject="", creator="", lang=LANGUAGE,
     )  # fmt: skip
     drawing = _PdfDrawing()
-    document.build([part for block in blocks for part in drawing.parts(block)], number, number)
+    end = CallerMacro()  # with nothing after it, a last heading taller than a page would be tried for ever
+    end._ZEROSIZE = True
+    document.build([*(part for block in blocks for part in drawing.parts(block)), end], number, number)
     return out.getvalue()
 
 
@@ -397,9 +404,18 @@ class _PdfDrawing:
                 return [XPreformatted(text, style)]
         name = f"h{block.level}" if block.level else "item" if block.marker else "text"
         style = self._style(name, indent, block.quoted)
-        text = _markup(block.runs, bold=block.level > 0)
-        paragraph = Paragraph(text or "&nbsp;", style, bulletText=block.marker and block.marker.text)
-        return [*self._bookmark(block, style.spaceBefore), paragraph]
+        parts = self._bookmark(block, style.spaceBefore)
+        pieces = _pieces(block.runs)
+        for at, piece in enumerate(pieces):
+            first, last = at == 0, at == len(pieces) - 1
+            look = style
+            if not (first and last):
+                before, after = style.spaceBefore if first else 0, style.spaceAfter if last else 0
+                keep = style.keepWithNext if last else 0
+                look = style.clone(style.name, spaceBefore=before, spaceAfter=after, keepWithNext=keep)
+            marker = block.marker.text if block.marker and first else None
+            parts.append(Paragraph(_markup(piece, bold=block.level > 0) or "&nbsp;", look, bulletText=marker))
+        return parts
 
     def _bookmark(self, block: _Block, space: float) -> list[Any]:
         """Put just before a heading, so that it stays one when the heading goes over two pages."""
@@ -454,7 +470,7 @@ class _PdfDrawing:
             look: dict[str, Any] = {"spaceBefore": 6, "spaceAfter": 6}
             if name in _HEADING_SIZES:
                 size = _HEADING_SIZES[name]
-                look = {"spaceBefore": size, "spaceAfter": size / 3, "keepWithNext": 1}
+                look = {"spaceBefore": size, "spaceAfter": size / 3}
             elif name == "item":
                 look = {"spaceBefore": 2, "spaceAfter": 2}
             elif name == "cell":
@@ -467,9 +483,30 @@ class _PdfDrawing:
             self._styles[key] = ParagraphStyle(
                 f"{name}-{len(self._styles)}", fontName=_SANS, fontSize=size, leading=size * 1.4,
                 leftIndent=indent, bulletIndent=indent - STEP, bulletFontName=_SANS, bulletFontSize=10,
-                textColor="#555555" if quoted else "#000000", **look,
+                textColor="#555555" if quoted else "#000000", keepWithNext=int(name in _HEADING_SIZES), **look,
             )  # fmt: skip
         return self._styles[key]
+
+
+def _pieces(runs: list[_Run]) -> list[list[_Run]]:
+    """The paragraph in parts to draw one under the other; one alone, unless it is long."""
+    pieces: list[list[_Run]] = [[]]
+    size = 0  # of the last piece
+    for run in runs:
+        start = 0
+        for at, char in enumerate(run.text, 1):
+            size += 1
+            if (
+                (char == "\n" and size >= _LONG)
+                or (char == " " and size >= _ENDLESS)
+                or size == 2 * _ENDLESS  # no space at all: such a word is broken at the end of each line anyway
+            ):
+                pieces[-1].append(replace(run, text=run.text[start:at]))
+                pieces.append([])
+                start, size = at, 0
+        if start < len(run.text):
+            pieces[-1].append(replace(run, text=run.text[start:]))
+    return pieces if size or len(pieces) == 1 else pieces[:-1]
 
 
 def _wrapped(text: str, room: float, size: float) -> Iterator[str]:
