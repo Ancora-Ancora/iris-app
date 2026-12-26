@@ -26,6 +26,7 @@ TABLE_ROWS = TABLE_COLUMNS = 2
 _SAME_LINE = 3  # points between the tops, or the feet, of two words of one line
 _MARK = re.compile(r"[^\w\s]|o|\(?(?:\d{1,3}|[A-Za-z]|[ivx]{1,5})[.)]")  # of an item of a list
 _NUMBER = re.compile(r"[0-9]{1,3}")  # that may count the lines
+_DRAWN = "\ufffc"  # stands for a mark of a symbol font, among the words
 _SYMBOLS = re.compile(r"dingbats|wingdings|webdings|D050000L", re.IGNORECASE)  # fonts of drawings, not of letters
 _GREEK = re.compile(r"(?:.*\+)?Symbol(?:MT|PS)?(?:[,-].*)?", re.IGNORECASE)  # the font of Greek letters and of signs, a code of its own
 _GREEK_CODE = {  # as its maker, Adobe, gives it
@@ -225,7 +226,7 @@ def _ordered(box: Any) -> tuple[float, float, float, float]:
 
 def _look(page: Any) -> PageLook:
     words = page.filter(lambda thing: not _is_mark(thing)).extract_words()
-    marks = [{**word, "text": "•"} for word in page.filter(_is_mark).extract_words()]  # not words, but they have their place
+    marks = [{**word, "text": _DRAWN} for word in page.filter(_is_mark).extract_words()]  # not words, but they have their place
     return PageLook(
         _without_marks(page).extract_text() or "",
         bool(page.images),
@@ -289,12 +290,19 @@ def _counted(lines: list[list[dict]]) -> set[int]:
     """The words, by `id`, that are the numbers of the lines, as in the margin of a draft: each one more than the one before,
     with words after it. Numbers before other values, or that do not count, are a column of a table; so are years."""
     first = [line[0] for line in lines if _NUMBER.fullmatch(line[0]["text"])]
-    follows = {id(line[0]): line[1]["text"] for line in lines if len(line) > 1}
+    before_words = {id(line[0]) for line in lines if _opens_with_words(line[1:])}
     counted: set[int] = set()
     for one, after in zip(first, first[1:]):
         if int(after["text"]) == int(one["text"]) + 1:
             counted |= {id(one), id(after)}
-    return {number for number in counted if follows.get(number, "")[:1].isalpha()}
+    return counted & before_words
+
+
+def _opens_with_words(line: list[dict]) -> bool:
+    """Whether its first letter or digit is a letter, whatever signs come before, as « or a dash: a value has a digit there.
+    A drawn mark is neither: it may be the tick of a table, which the text would lose."""
+    first = next((sign for word in line for sign in word["text"] if sign.isalnum() or sign == _DRAWN), "")
+    return first.isalpha()
 
 
 def _lines(words: list[dict]) -> list[list[dict]]:

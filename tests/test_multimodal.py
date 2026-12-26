@@ -413,9 +413,19 @@ def test_the_numbers_of_the_lines_are_not_a_column(tmp_path, first, size):
     assert choose(made(tmp_path, pdf([page]))).rule == "only running text"
 
 
+@pytest.mark.parametrize("opening", ["«", "« ", '"', "(", "[", "- ", "... ", "- «", "• "])
+def test_the_numbers_of_lines_that_open_with_a_sign_are_not_a_column(tmp_path, opening):
+    page = Page()
+    for number in range(12):
+        page.text(70, 100 + number * 14, str(number + 1), 7).text(100, 100 + number * 14, opening + PROSE[number % 4], 11)
+    assert choose(made(tmp_path, pdf([page]))).rule == "only running text"
+
+
 @pytest.mark.parametrize("rows", [
     [("12", "Sedie"), ("4", "Tavoli"), ("30", "Lampade"), ("7", "Armadi")],  # not a count
     [("1", "120"), ("2", "135"), ("3", "150"), ("4", "90")],  # days, and a value for each
+    [("1", "- 120"), ("2", "(135)"), ("3", "+ 150"), ("4", "- 90")],  # values with a sign
+    [("1", "-"), ("2", "-"), ("3", "-"), ("4", "-")],  # no value
     [("2023", "Torino"), ("2024", "Milano"), ("2025", "Roma"), ("2026", "Bari")],  # years
     [("1", "Sedie", "12"), ("2", "Tavoli", "4"), ("3", "Lampade", "30")],  # the other columns are seen
 ])
@@ -425,6 +435,13 @@ def test_a_table_whose_first_column_holds_numbers_is_in_columns(tmp_path, rows):
         for place, words in enumerate(row):
             page.text(72 + place * 120, 100 + number * 18, words, 11)
     assert choose(made(tmp_path, pdf([page]))).rule == "page 1 has text in columns"
+
+
+def test_ticks_between_a_count_and_words_are_in_columns(tmp_path):
+    page = Page()
+    for number, words in enumerate(["Sedie", "Tavoli", "Lampade", "Armadi"]):
+        page.text(72, 100 + number * 18, str(number + 1), 11).mark(110, 100 + number * 18, "48"[number % 2], 11).text(124, 100 + number * 18, words, 11)
+    assert choose(made(tmp_path, pdf([page]))).rule == "page 1 has text in columns"  # as text the ticks would be lost
 
 
 def test_a_mark_taller_than_its_line_does_not_move_it_over_the_one_above(tmp_path):
