@@ -25,6 +25,7 @@ COLUMN_LINES = 3  # successive lines that must have the strip in common
 TABLE_ROWS = TABLE_COLUMNS = 2
 _SAME_LINE = 3  # points between the tops, or the feet, of two words of one line
 _MARK = re.compile(r"[^\w\s]|o|\(?(?:\d{1,3}|[A-Za-z]|[ivx]{1,5})[.)]")  # of an item of a list
+_NUMBER = re.compile(r"[0-9]{1,3}")  # that may count the lines
 _SYMBOLS = re.compile(r"dingbats|wingdings|webdings|D050000L", re.IGNORECASE)  # fonts of drawings, not of letters
 _GREEK = re.compile(r"(?:.*\+)?Symbol(?:MT|PS)?(?:[,-].*)?", re.IGNORECASE)  # the font of Greek letters and of signs, a code of its own
 _GREEK_CODE = {  # as its maker, Adobe, gives it
@@ -260,12 +261,15 @@ def _in_columns(words: list[dict], marks: list[dict]) -> bool:
     apart = _join(marks, lines)
     open_strips: list[tuple[float, float, int]] = []  # from, to, and how many lines have it
     both = [(line, False) for line in lines] + [(line, True) for line in _lines(apart)]
-    for line, only_marks in sorted(both, key=lambda one: one[0][0]["bottom"]):  # by the foot of its first word: a tall one, or a mark, may pass the top of the line above
+    both.sort(key=lambda one: one[0][0]["bottom"])  # by the foot of its first word: a tall one, or a mark, may pass the top of the line above
+    for line, _ in both:
         line.sort(key=lambda w: w["x0"])
+    counted = _counted([line for line, _ in both])
+    for line, only_marks in both:
         gaps = [
             (left["x1"], right["x0"])
             for number, (left, right) in enumerate(zip(line, line[1:]))
-            if not (number == 0 and _MARK.fullmatch(left["text"]))
+            if not (number == 0 and (_MARK.fullmatch(left["text"]) or id(left) in counted))
         ]
         strips = [(start, end, 1) for start, end in gaps if end - start >= STRIP]
         if only_marks:  # a dot between two lines does not part them
@@ -279,6 +283,18 @@ def _in_columns(words: list[dict], marks: list[dict]) -> bool:
             return True
         open_strips = list({(low, high): (low, high, count) for low, high, count in sorted(strips, key=lambda s: s[2])}.values())
     return False
+
+
+def _counted(lines: list[list[dict]]) -> set[int]:
+    """The words, by `id`, that are the numbers of the lines, as in the margin of a draft: each one more than the one before,
+    with words after it. Numbers before other values, or that do not count, are a column of a table; so are years."""
+    first = [line[0] for line in lines if _NUMBER.fullmatch(line[0]["text"])]
+    follows = {id(line[0]): line[1]["text"] for line in lines if len(line) > 1}
+    counted: set[int] = set()
+    for one, after in zip(first, first[1:]):
+        if int(after["text"]) == int(one["text"]) + 1:
+            counted |= {id(one), id(after)}
+    return {number for number in counted if follows.get(number, "")[:1].isalpha()}
 
 
 def _lines(words: list[dict]) -> list[list[dict]]:

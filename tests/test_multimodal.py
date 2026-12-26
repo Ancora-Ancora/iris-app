@@ -404,6 +404,29 @@ def test_a_tall_initial_does_not_join_the_lines_beside_it(tmp_path):
     assert choose(made(tmp_path, pdf([page]))).rule == "page 1 has text in columns"
 
 
+@pytest.mark.parametrize("size", [6, 8, 11])
+@pytest.mark.parametrize("first", [1, 98])
+def test_the_numbers_of_the_lines_are_not_a_column(tmp_path, first, size):
+    page = Page()
+    for number in range(12):
+        page.text(70, 100 + number * 14, str(first + number), size).text(100, 100 + number * 14, PROSE[number % 4], 11)
+    assert choose(made(tmp_path, pdf([page]))).rule == "only running text"
+
+
+@pytest.mark.parametrize("rows", [
+    [("12", "Sedie"), ("4", "Tavoli"), ("30", "Lampade"), ("7", "Armadi")],  # not a count
+    [("1", "120"), ("2", "135"), ("3", "150"), ("4", "90")],  # days, and a value for each
+    [("2023", "Torino"), ("2024", "Milano"), ("2025", "Roma"), ("2026", "Bari")],  # years
+    [("1", "Sedie", "12"), ("2", "Tavoli", "4"), ("3", "Lampade", "30")],  # the other columns are seen
+])
+def test_a_table_whose_first_column_holds_numbers_is_in_columns(tmp_path, rows):
+    page = Page()
+    for number, row in enumerate(rows):
+        for place, words in enumerate(row):
+            page.text(72 + place * 120, 100 + number * 18, words, 11)
+    assert choose(made(tmp_path, pdf([page]))).rule == "page 1 has text in columns"
+
+
 def test_a_mark_taller_than_its_line_does_not_move_it_over_the_one_above(tmp_path):
     page = Page().text(72, 100, "Servizi compresi", 10)
     for number, words in enumerate(["Fatture", "Scadenze", "Report"]):
