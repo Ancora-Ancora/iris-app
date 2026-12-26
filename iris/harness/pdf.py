@@ -267,11 +267,10 @@ def _in_columns(words: list[dict], marks: list[dict]) -> bool:
         line.sort(key=lambda w: w["x0"])
     counted = _counted([line for line, _ in both])
     for line, only_marks in both:
-        gaps = [
-            (left["x1"], right["x0"])
-            for number, (left, right) in enumerate(zip(line, line[1:]))
-            if not (number == 0 and (_MARK.fullmatch(left["text"]) or id(left) in counted))
-        ]
+        first = 1 if id(line[0]) in counted else 0  # the first word that may be a cell
+        if first < len(line) and _MARK.fullmatch(line[first]["text"]):  # of an item of a list, which may stand on a numbered line
+            first += 1
+        gaps = [(left["x1"], right["x0"]) for left, right in zip(line[first:], line[first + 1:])]
         strips = [(start, end, 1) for start, end in gaps if end - start >= STRIP]
         if only_marks:  # a dot between two lines does not part them
             strips += open_strips
@@ -300,7 +299,9 @@ def _counted(lines: list[list[dict]]) -> set[int]:
 
 def _opens_with_words(line: list[dict]) -> bool:
     """Whether its first letter or digit is a letter, whatever signs come before, as « or a dash: a value has a digit there.
-    A drawn mark is neither: it may be the tick of a table, which the text would lose."""
+    The mark of a list, as 1. or a), is passed over. A drawn mark is neither: it may be the tick of a table, which the text would lose."""
+    if line and line[0]["text"] != _DRAWN and _MARK.fullmatch(line[0]["text"]):
+        line = line[1:]
     first = next((sign for word in line for sign in word["text"] if sign.isalnum() or sign == _DRAWN), "")
     return first.isalpha()
 
