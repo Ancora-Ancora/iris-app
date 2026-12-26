@@ -446,6 +446,47 @@ def test_a_list_on_numbered_lines_is_not_in_columns(tmp_path, marks):
     assert choose(made(tmp_path, pdf([page]))).rule == "only running text"
 
 
+CHECKS = ["Freni", "Luci", "Gomme", "Olio", "Tergicristalli", "Batteria"]
+
+
+@pytest.mark.parametrize("no, words", [(150, 200), (128, 150)], ids=["wide", "narrow"])
+@pytest.mark.parametrize("draw, sign", [(Page.text, "×"), (Page.text, "•"), (Page.text, "o"), (Page.text, "-"), (Page.mark, "4")], ids=["cross", "dot", "o", "dash", "drawn"])
+@pytest.mark.parametrize("counted", [True, False])
+def test_signs_at_two_places_before_the_words_are_in_columns(tmp_path, counted, draw, sign, no, words):  # Si and No: as text they are the same
+    page = Page()
+    for number, check in enumerate(CHECKS):
+        if counted:
+            page.text(72, 100 + number * 18, str(number + 1), 11)
+        draw(page, no if number in (1, 4) else 110, 100 + number * 18, sign, 11).text(words, 100 + number * 18, check, 11)
+    assert choose(made(tmp_path, pdf([page]))).rule == "page 1 has text in columns"
+
+
+@pytest.mark.parametrize("counted", [True, False])
+def test_values_in_brackets_before_the_words_are_in_columns(tmp_path, counted):
+    page = Page()
+    for number, value in enumerate(["(120)", "(135)", "(90)", "(70)"]):
+        if counted:
+            page.text(72, 100 + number * 18, str(number + 1), 11)
+        page.text(110, 100 + number * 18, value, 11).text(200, 100 + number * 18, CHECKS[number], 11)
+    assert choose(made(tmp_path, pdf([page]))).rule == "page 1 has text in columns"
+
+
+@pytest.mark.parametrize("counted", [True, False])
+@pytest.mark.parametrize("items", [
+    [(100, "•", 118), (118, "o", 136), (118, "o", 136), (118, "o", 136), (100, "•", 118), (100, "•", 118)],  # each level moves its words too
+    [(100, "1.", 118), (118, "1)", 136), (118, "2)", 136), (118, "3)", 136), (100, "2.", 118), (100, "3.", 118)],
+    [(106, "8.", 130), (106, "9.", 130), (100, "10.", 130), (100, "11.", 130), (100, "12.", 130)],  # aligned on the right
+    [(108, "i.", 130), (105, "ii.", 130), (102, "iii.", 130), (103, "iv.", 130)],
+], ids=["dots of two levels", "numbers of two levels", "numbers on the right", "roman"])
+def test_a_list_whose_marks_are_not_one_under_the_other_is_not_in_columns(tmp_path, items, counted):
+    page = Page()
+    for number, (place, mark, words) in enumerate(items):
+        if counted:
+            page.text(70, 100 + number * 14, str(number + 1), 7)
+        page.text(place, 100 + number * 14, mark, 11).text(words, 100 + number * 14, PROSE[number % 4], 11)
+    assert choose(made(tmp_path, pdf([page]))).rule == "only running text"
+
+
 def test_ticks_between_a_count_and_words_are_in_columns(tmp_path):
     page = Page()
     for number, words in enumerate(["Sedie", "Tavoli", "Lampade", "Armadi"]):

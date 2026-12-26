@@ -24,7 +24,8 @@ STRIP = 12  # points: an empty strip this wide, between words, parts two columns
 COLUMN_LINES = 3  # successive lines that must have the strip in common
 TABLE_ROWS = TABLE_COLUMNS = 2
 _SAME_LINE = 3  # points between the tops, or the feet, of two words of one line
-_MARK = re.compile(r"[^\w\s]|o|\(?(?:\d{1,3}|[A-Za-z]|[ivx]{1,5})[.)]")  # of an item of a list
+_SAME_PLACE = 3  # points between the starts of two words one under the other
+_MARK = re.compile(r"[^\w\s]|o|\(?(?:\d{1,3}|[A-Za-z]|[ivx]{1,5})[.)]")  # what may mark an item of a list
 _NUMBER = re.compile(r"[0-9]{1,3}")  # that may count the lines
 _DRAWN = "\ufffc"  # stands for a mark of a symbol font, among the words
 _SYMBOLS = re.compile(r"dingbats|wingdings|webdings|D050000L", re.IGNORECASE)  # fonts of drawings, not of letters
@@ -265,10 +266,11 @@ def _in_columns(words: list[dict], marks: list[dict]) -> bool:
     both.sort(key=lambda one: one[0][0]["bottom"])  # by the foot of its first word: a tall one, or a mark, may pass the top of the line above
     for line, _ in both:
         line.sort(key=lambda w: w["x0"])
-    counted = _counted([line for line, _ in both])
+    listed = _listed([line for line, _ in both])
+    counted = _counted([line for line, _ in both], listed)
     for line, only_marks in both:
         first = 1 if id(line[0]) in counted else 0  # the first word that may be a cell
-        if first < len(line) and _MARK.fullmatch(line[first]["text"]):  # of an item of a list, which may stand on a numbered line
+        if first < len(line) and id(line[first]) in listed:  # it may stand on a numbered line
             first += 1
         gaps = [(left["x1"], right["x0"]) for left, right in zip(line[first:], line[first + 1:])]
         strips = [(start, end, 1) for start, end in gaps if end - start >= STRIP]
@@ -285,11 +287,35 @@ def _in_columns(words: list[dict], marks: list[dict]) -> bool:
     return False
 
 
-def _counted(lines: list[list[dict]]) -> set[int]:
+def _listed(lines: list[list[dict]]) -> set[int]:
+    """The words, by `id`, that are the mark of an item of a list, first in their line or after a number. Their shape is not enough:
+    the numbers of a list count, those of a table, as (120) and (135), do not; and the level of an item moves its mark and its words
+    together, while signs at two places before words at one place are two columns, as Si and No, that the text would not tell apart."""
+    found = []  # each with what follows it
+    for line in lines:
+        place = 1 if _NUMBER.fullmatch(line[0]["text"]) else 0
+        if place < len(line) and _MARK.fullmatch(line[place]["text"]):
+            found.append((line[place], line[place + 1] if place + 1 < len(line) else None))
+    numbers = [(mark, int(digits[0])) for mark, _ in found if (digits := re.findall(r"[0-9]+", mark["text"]))]
+    alone = {id(mark) for mark, _ in numbers}
+    for (one, value), (after, following) in zip(numbers, numbers[1:]):
+        if following == value + 1:
+            alone -= {id(one), id(after)}
+    before = [(mark, words["x0"]) for mark, words in found if words]
+    apart = {
+        id(mark)
+        for mark, words in before
+        for other, others in before
+        if abs(words - others) <= _SAME_PLACE and (mark["x1"] < other["x0"] or other["x1"] < mark["x0"])
+    }
+    return {id(mark) for mark, _ in found} - alone - apart
+
+
+def _counted(lines: list[list[dict]], listed: set[int]) -> set[int]:
     """The words, by `id`, that are the numbers of the lines, as in the margin of a draft: each one more than the one before,
     with words after it. Numbers before other values, or that do not count, are a column of a table; so are years."""
     first = [line[0] for line in lines if _NUMBER.fullmatch(line[0]["text"])]
-    before_words = {id(line[0]) for line in lines if _opens_with_words(line[1:])}
+    before_words = {id(line[0]) for line in lines if _opens_with_words(line[1:], listed)}
     counted: set[int] = set()
     for one, after in zip(first, first[1:]):
         if int(after["text"]) == int(one["text"]) + 1:
@@ -297,10 +323,13 @@ def _counted(lines: list[list[dict]]) -> set[int]:
     return counted & before_words
 
 
-def _opens_with_words(line: list[dict]) -> bool:
+def _opens_with_words(line: list[dict], listed: set[int]) -> bool:
     """Whether its first letter or digit is a letter, whatever signs come before, as « or a dash: a value has a digit there.
-    The mark of a list, as 1. or a), is passed over. A drawn mark is neither: it may be the tick of a table, which the text would lose."""
+    The mark of a list, as 1. or a), is passed over; the same sign in a table is a value. A drawn mark is neither: it may be the tick
+    of a table, which the text would lose."""
     if line and line[0]["text"] != _DRAWN and _MARK.fullmatch(line[0]["text"]):
+        if id(line[0]) not in listed:
+            return False
         line = line[1:]
     first = next((sign for word in line for sign in word["text"] if sign.isalnum() or sign == _DRAWN), "")
     return first.isalpha()
