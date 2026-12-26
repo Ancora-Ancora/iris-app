@@ -527,7 +527,7 @@ def test_of_the_lone_letters_only_the_o_is_the_mark_of_a_list(tmp_path, first, r
     assert choose(made(tmp_path, pdf([page]))).rule == rule
 
 
-@pytest.mark.parametrize("name, seen", [("uni2714", " ✔"), ("u1F5F9", " \U0001f5f9"), ("uniF034", ""), ("uF0034", ""), ("fi", "")])
+@pytest.mark.parametrize("name, seen", [("uni2714", " ✔"), ("uni2192", " →"), ("uni25A0", " ■"), ("uni25CF", " ●"), ("u1F5F9", " \U0001f5f9"), ("uniF034", ""), ("uF0034", ""), ("fi", "")])
 def test_a_mark_the_file_says_the_meaning_of_is_kept(name, seen):  # not a private sign, nor a letter
     symbols = f"/BaseFont/ZapfDingbats/Encoding<</Type/Encoding/Differences[52/{name}]>>"
     [text] = Pdf(pdf([Page().text(72, 160, "Figli a carico:").mark(190, 160, "4")], symbols=symbols)).texts([1])
