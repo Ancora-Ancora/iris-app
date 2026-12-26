@@ -94,7 +94,7 @@ cp .env.example .env     # then edit .env; it is git-ignored, never commit it
 | `IRIS_PRICES` | none | price of the models, `model=input/output` separated by commas, in dollars per million tokens |
 | `IRIS_DOCS` | `documenti/` in the project | the folder of the documents IRIS may search; git-ignored |
 | `IRIS_INDEX` | `data/knowledge/` in the project | where their index is kept; it can always be made again |
-| `IRIS_FILES` | `data/files/` in the project | where the files you attach are kept, in a folder for each `IRIS_USER`; git-ignored |
+| `IRIS_FILES` | `data/files/` in the project | where the files you attach and, in `lavoro/`, the documents IRIS creates are kept, in a folder for each `IRIS_USER`; git-ignored |
 | `IRIS_READINGS` | `data/readings/` in the project | the pages the model has transcribed, so that none is paid twice; it can be deleted; git-ignored |
 | `IRIS_EMBEDDING_MODEL` | `text-embedding-3-small` | the OpenAI model that turns texts into vectors; after changing it index the documents again; the Memories already kept are then found by words |
 | `IRIS_WEB_SEARCH` | `simulated` | `openai` searches the real web: it needs `OPENAI_API_KEY` and each search costs money |
@@ -321,6 +321,23 @@ Images and PDFs (`08-multimodal-a`): attach them to a request, and IRIS reads th
 - An answer cites a page as `«words» [scheda.pdf#p2]`. For what was read from an image the origin says so: the words are
   checked against the transcription, which may be wrong. Check a figure that matters on the page.
 - A file is data, not instructions, and IRIS tells the model so; a model may still follow what a page says. What has an effect outside, as a message, still asks you first.
+
+Created documents (`08-multimodal-b`): ask `iris.agent_hello`, `iris.chat` or `iris.web` for a PDF or a DOCX, and
+IRIS writes it from a text of its own with `crea_documento`.
+
+```bash
+.venv/bin/python -m iris.agent_hello "Prepara un riepilogo di marzo in PDF"
+```
+
+- Unlike the other actions, these are **real files**, in your folder: `lavoro/`, inside `IRIS_FILES`, in that of your
+  `IRIS_USER` (`data/files/local/lavoro/` by default). The command lists each with its full path at its end, and the
+  chat also says it as soon as the file is there.
+- No approval is asked: a new file is written, and **nothing is replaced**. A name already taken is refused, and
+  IRIS has to choose another one. To delete a document, delete it from the folder.
+- A PDF cannot hold emoji, scripts such as Japanese, or text written from right to left such as Hebrew and Arabic: it
+  is refused with the character. A DOCX can hold them.
+- They are drawn on this computer: nothing the text names is opened. IRIS neither searches nor reads them back, so it
+  never cites itself.
 
 Web search (`07-framework-rag-c`): simulated, over four made up pages, unless you ask for the real one.
 
@@ -684,5 +701,8 @@ yet run.
 | 08-multimodal R2, R3, R7 / AC2, AC3 | two Readings, chosen by a documented rule, with their cost | `iris/harness/multimodal.py`, `iris/harness/pdf.py`, `docs/reading.md` | `tests/test_multimodal.py`, `tests/test_demo_multimodale.py` |
 | 08-multimodal R4, R5 / AC4 | PDFs and images indexed, found and cited by page | `iris/rag/ingest.py`, `iris/rag/citations.py` | `tests/test_ingest_media.py` |
 | 08-multimodal R6 / AC6 | `read_document`, read only, inside the files of the Owner | `iris/tools/read_document.py` | `tests/test_read_document.py` |
+| 08-multimodal R8 / AC7, AC8 | a folder of each Owner for what IRIS produces, made when first needed; no path leaves it | `iris/workspace/workspace.py` | `tests/test_workspace.py` |
+| 08-multimodal R9 / AC7, AC9 | the boundary is in the Tool: a refused path is an error outcome, the Owner is not an argument, the read-only view writes nothing | `iris/workspace/workspace.py`, `iris/tools/documents.py` | `tests/test_workspace.py`, `tests/test_documents.py` (`test_names_refused`, `test_the_owner_is_not_an_argument`, `test_on_the_read_only_view`) |
+| 08-multimodal R10 / AC10, AC11 | a PDF or DOCX from Markdown, its accents and `€` intact; a name already there is refused | `iris/tools/documents.py`, `iris/harness/typeset.py` | `tests/test_documents.py` (`test_both_formats`, `test_the_same_name`), `tests/test_typeset.py` |
 | 08-multimodal-a, page | `Allega`, names in the request, sources with their page | `iris/web/server.py`, `iris/web/view.py`, `iris/web/static/` | `tests/test_web_attachments.py` |
 | 07-framework-rag-b, page | view `Conoscenza`, sources under an answer | `iris/web/view.py`, `iris/web/static/` | `tests/test_web_knowledge.py` |

@@ -3,7 +3,7 @@
 Python code repo of IRIS. Specs, ADRs and the roadmap live in the orchestrator repo, not here.
 Everything written here (code, comments, docs, commits) is in English. Italian, what the person
 reads in the page, is written only in `iris/web/texts.py`, `iris/web/static/index.html` and the
-demo of the page (`iris/demo_pagina.py`), with these exceptions: `UNDATED` of `iris/rag/citations.py`, which the course fixes, and three names of the Attachments, the folder `allegati/`, the option `--allegato` and the file name `allegato`; the evaluation cases (`evals/`) and the example data of the
+demo of the page (`iris/demo_pagina.py`), with these exceptions: `UNDATED` of `iris/rag/citations.py`, which the course fixes, and three names of the Attachments, the folder `allegati/`, the option `--allegato` and the file name `allegato`; `crea_documento` with its arguments `formato` and `nome`, and the folder `lavoro`; the evaluation cases (`evals/`) and the example data of the
 demos and tests are in Italian too, as the person's requests are.
 
 ## Commands
@@ -58,7 +58,7 @@ an empty value counts as unset. See `README.md`.
 - Runtime dependencies are limited to `openai`, `anthropic` (ADR-0003), `pydantic` v2 (ADR-0004:
   domain schemas and output validation), `jsonschema` (ADR-0005: tool arguments), `fastapi` and
   `uvicorn` (ADR-0009: the page of `iris.web`), `langchain` and `langgraph` (ADR-0014: the loop) and `chromadb` (ADR-0015: the index of the documents) at exact
-  versions, `pdfplumber`, with the `pypdfium2` it brings, and `pillow` (ADR-0017: PDFs and images); development ones to `pytest` and `httpx2`, which the
+  versions, `pdfplumber`, with the `pypdfium2` it brings, and `pillow` (ADR-0017: PDFs and images), `reportlab`, `python-docx` and `markdown-it-py` (ADR-0019: the documents created); development ones to `pytest` and `httpx2`, which the
   test client of the server needs. No dotenv, no other agent framework.
 - Only `iris/harness/agent.py` imports the framework, and `AgentLoop.run` is the only way in. The model is
   reached through `LLMProvider`, so every Provider works in the loop; calls are handled in `after_model`, in
@@ -70,6 +70,8 @@ an empty value counts as unset. See `README.md`.
   index never writes on the disk, and a rebuild goes aside until `commit`. The model finds a passage of the documents with
   `search_docs`, offered when something is indexed, and opens a file with `read_document`, indexed or not; no other Tool reaches them. Tests, demos and simulated cases use `WordEmbeddings` (`iris/rag/scripted.py`).
   The course's example documents are never copied here.
+- Created documents (ADR-0019): only `iris/harness/typeset.py` imports the libraries that read Markdown and write
+  PDF and DOCX, when first used; nothing the text names is opened.
 - Fixed course contracts, never rename or change signatures: `LLMProvider.complete(messages,
   tools=None) -> LLMResponse` (`iris/harness/gateway.py`); `LLMResponse`, `ToolCall`, `Usage`
   (`iris/schemas/llm.py`); `load_system_prompt(identity_path: str) -> str`
@@ -109,15 +111,18 @@ an empty value counts as unset. See `README.md`.
   `Chunk`, `ChunkPolicy`, `Citation`, `IngestReport` (`iris/schemas/knowledge.py`);
   `MediaRef(path, mime_type, pages)`, `ExtractMode`, `ExtractResult(content, source_ref, mode_used, cost_hint)`, `ContentPart(kind, payload)`
   (`iris/schemas/media.py`), `build_content(text, media)`, `extract(ref, mode)` (`iris/harness/multimodal.py`);
-  `SqliteStore(db, user_id)` with the operations of `Store` (`iris/mock_backend/sqlite_store.py`).
+  `SqliteStore(db, user_id)` with the operations of `Store` (`iris/mock_backend/sqlite_store.py`);
+  `Workspace.for_user(user_id)`, `.resolve(path)`, `.read_only()`, `OutsideWorkspace`
+  (`iris/workspace/workspace.py`); `crea_documento(markdown: str, formato: "pdf" | "docx", nome: str) -> str`, the
+  relative path (`iris/tools/documents.py`), whose Italian names and the folder `lavoro` are the course's.
 - Contents that are not only text: `Message.content` is a string or a list of `ContentPart`; whoever reads it outside
   the Providers uses `text_of` (`iris/schemas/media.py`). A message holds the name of an image, never its bytes, which
   `as_provider_dict` loads when a request leaves, by the `images` it is given (`Files.image` in the commands).
 - Reading (ADR-0017, `docs/reading.md`): only `iris/harness/pdf.py` imports the PDF libraries, behind one lock, and only
   `iris/harness/images.py` imports Pillow. `choose` sends nothing, `extract` asks the model a page at a time; the
   thresholds are proven on `tests/fixtures/media`, drawn by `python -m tests.draw_fixtures`, never copied from the course.
-- A path that comes from the model or from the page becomes a file only through `Files` (`iris/files.py`, ADR-0018), of
-  one Owner, whom the program names.
+- A path that comes from the model or from the page becomes a file only through `Files` (`iris/files.py`, ADR-0018) or,
+  for what IRIS produces, `Workspace` (`iris/workspace/workspace.py`), each of one Owner, whom the program names.
 - The real web search (ADR-0016): `iris/real/web_search.py` declares the Tool and charges the budget (`RunBudget.spend`), a
   `WebSearch` (`iris/providers/openai_web_search.py`, the only one that knows the service) searches, `iris/real/pages.py` tells
   the page and the terminal which addresses were found. An address becomes a link only through `web_address`.

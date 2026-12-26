@@ -5,9 +5,10 @@ from __future__ import annotations
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 from iris.config import DEFAULT_OWNER, Settings
-from iris.effects import print_effects
+from iris.effects import print_documents, print_effects
 from iris.exchange import Exchange, exchanges_as_text, title_of
 from iris.harness.context_archive import ContextArchive
 from iris.harness.context_manager import ContextManager
@@ -70,13 +71,14 @@ def checkpoint(
     )
 
 
-def print_kept_effects(kept: Kept, before: dict) -> None:
+def print_kept_effects(kept: Kept, before: dict, documents: Sequence[Path] = ()) -> None:
     try:
         after = kept.snapshot()
     except DatabaseError as error:
         print(f"iris: the effects are not known: {one_line(str(error))}", file=sys.stderr)
+        print_documents(documents)  # known all the same: they were told as they were written
     else:
-        print_effects(before, after, kept=True)
+        print_effects(before, after, kept=True, documents=documents)
 
 
 def memory_lines(memory: MemoryStore) -> list[str]:

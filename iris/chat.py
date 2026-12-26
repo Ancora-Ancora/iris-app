@@ -10,6 +10,7 @@ import signal
 import sys
 import threading
 from collections.abc import Callable
+from pathlib import Path
 
 try:
     import readline  # noqa: F401  importing it gives `input` line editing and history
@@ -42,8 +43,9 @@ from iris.schemas.context import BUDGET_EXCEEDED
 from iris.schemas.media import Content
 from iris.schemas.run import AgentRun, StopReason
 from iris.schemas.text import is_blank, visible_only, writable
-from iris.tools import build_registry, read_document
+from iris.tools import build_registry, documents, read_document
 from iris.verification.goal import without_marker
+from iris.workspace.workspace import Workspace
 
 _Pursue = Callable[[Content], AgentRun]
 
@@ -163,8 +165,10 @@ def _resumed(kept: Kept, name: str, max_read_tokens: int) -> Checkpoint:
     return found
 
 
-def _open(args: argparse.Namespace) -> tuple[Settings, Kept, ContextManager, _Pursue, _Conversation, Indexed, Files]:
-    """What the whole chat shares, from the options and the environment."""
+def _open(
+    args: argparse.Namespace, created: list[Path]
+) -> tuple[Settings, Kept, ContextManager, _Pursue, _Conversation, Indexed, Files]:
+    """What the whole chat shares, from the options and the environment; `created` gets each document."""
     settings = load_settings(
         {
             "model": args.model,
@@ -187,7 +191,15 @@ def _open(args: argparse.Namespace) -> tuple[Settings, Kept, ContextManager, _Pu
     indexed = Documents(settings).now()
     files = open_files(settings)
     reader = read_document.make(files, meter, settings.model, Readings(settings.readings_path))
-    registry = build_registry(kept.store, archive, kept.memory, indexed.retriever, web and web(meter), reader)
+
+    def said(path: Path) -> None:
+        created.append(path)
+        print(f"[document created: {one_line(str(path))}]", file=sys.stderr)
+
+    writer = documents.make(Workspace.for_user(settings.user, root=settings.files_path), said)
+    registry = build_registry(
+        kept.store, archive, kept.memory, indexed.retriever, web and web(meter), reader, writer
+    )
     gate = ApprovalGate(registry, deny_all if args.nega else ask_on_terminal)
     context = ContextManager(
         identity,
@@ -332,8 +344,9 @@ def _discard_output() -> None:
 
 
 def _chat(args: argparse.Namespace) -> int:
+    created: list[Path] = []
     try:
-        settings, kept, context, pursue, conversation, indexed, files = _open(args)
+        settings, kept, context, pursue, conversation, indexed, files = _open(args, created)
         before = kept.snapshot()
     except (ConfigError, FileNotFoundError, ValueError, ProviderError, DatabaseError) as error:
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
@@ -370,7 +383,7 @@ def _chat(args: argparse.Namespace) -> int:
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
         return 1
     finally:
-        print_kept_effects(kept, before)
+        print_kept_effects(kept, before, created)
     return 0
 
 

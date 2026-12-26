@@ -2,15 +2,19 @@ import logging
 import re
 import sys
 import json
+from pathlib import Path
 
 import pytest
 
 import iris.agent_hello
 from iris.agent_hello import main
 from iris.config import PROJECT_ROOT
+from iris.harness.database import DatabaseError
 from iris.harness.gateway import ProviderError
 from iris.harness.prompt_loader import load_system_prompt
 from iris.harness.scripted import ScriptedProvider, answer, calls
+from iris.kept import Kept
+from iris.workspace.workspace import Workspace
 
 SEARCH = ("search_web", {"query": "python"})
 NOTE = ("save_note", {"content": "Buy milk"})
@@ -165,11 +169,12 @@ def test_call_proposed_after_a_denial_is_shown_as_not_run(script, ask, capsys):
 READ = ("read_archive", {"ref": "arc-9"})
 
 
-def test_first_request_offers_nine_tools_and_reading_asks_nobody(script, ask):
+def test_first_request_offers_ten_tools_and_reading_asks_nobody(script, ask):
     provider = script(calls(READ), answer("Done."))
     assert main(["Read it"]) == 0
     names = [t["function"]["name"] if "function" in t else t["name"] for t in provider.requests[0][1]]
-    assert len(names) == 9 and names[-4:] == ["read_archive", "read_document", "remember", "update_profile"]
+    assert len(names) == 10
+    assert names[-5:] == ["read_archive", "read_document", "crea_documento", "remember", "update_profile"]
     assert ask == []
 
 
@@ -311,7 +316,7 @@ def test_compaction_is_shown_only_with_verbose(context, ask, capsys):
 
 
 def test_restart_is_shown_once_by_default(context, ask, capsys):
-    context(4900, 1, *searches(5))
+    context(5185, 1, *searches(5))
     assert main(["Search"]) == 0
     err = capsys.readouterr().err
     lines = [line for line in err.splitlines() if "restart:" in line]
@@ -325,7 +330,7 @@ def test_restart_is_shown_once_by_default(context, ask, capsys):
 
 
 def test_restart_in_the_measures_and_the_trace(context, ask, capsys):
-    context(4900, 1, *searches(5))
+    context(5185, 1, *searches(5))
     assert main(["--verbose", "--trace", "Search"]) == 0
     err = capsys.readouterr().err
     assert re.search(r"; 0 compactions, 1 restarts, summaries", err)
@@ -343,14 +348,14 @@ def test_failed_summary_is_one_line_and_the_run_goes_on(context, ask, capsys):
 
 
 def test_limits_warning_when_the_threshold_is_above_half_the_budget(script, ask, capsys, monkeypatch, tmp_path):
-    monkeypatch.setenv("IRIS_CONTEXT_MAX_TOKENS", "2400")
+    monkeypatch.setenv("IRIS_CONTEXT_MAX_TOKENS", "2685")
     (tmp_path / "identity.md").write_text("You are IRIS.")  # the real one does not fit with the Tools
     script(answer("Done."))
     assert main(["--identity", str(tmp_path / "identity.md"), "Search"]) == 0
     err = capsys.readouterr().err
     warning = (
         "iris: warning: IRIS_MAX_TOOL_RESULT_TOKENS (2000) is above half of "
-        "IRIS_CONTEXT_MAX_TOKENS (2400): one result may fill the context"
+        "IRIS_CONTEXT_MAX_TOKENS (2685): one result may fill the context"
     )
     assert err.splitlines().count(warning) == 1
     assert err.index(warning) < err.index("turn 1")
@@ -397,7 +402,7 @@ def root_handler():
 def test_restart_and_failed_summary_lines_are_printed_once_with_a_root_handler(
     context, ask, capsys, root_handler, verbose
 ):
-    context(4900, 1, *searches(5))
+    context(5185, 1, *searches(5))
     assert main([*verbose, "Search"]) == 0
     err = capsys.readouterr().err
     assert err.count("restart: the conversation goes on") == 1
@@ -461,3 +466,69 @@ def test_what_cannot_be_attached_stops_before_any_request(script, ask, capsys, t
     err = capsys.readouterr().err.splitlines()
     assert len(err) == 1 and err[0].startswith("iris: ") and provider.requests == []
     assert wrong == "five" or given[0] in err[0]
+
+
+PDF = ("crea_documento", {"markdown": "# Riepilogo", "formato": "pdf", "nome": "riepilogo"})
+CREATED = "[documents created, real files on this computer]"
+
+
+def document() -> Path:
+    """Where `PDF` writes, for the Owner and the folder of the test."""
+    return Workspace.for_user("local").folder / "riepilogo.pdf"
+
+
+def test_a_document_of_a_run(script, ask, capsys):
+    script(calls(PDF), answer("È in riepilogo.pdf."))
+    assert main(["Prepara il riepilogo"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "È in riepilogo.pdf.\n"
+    assert captured.err.splitlines()[-2:] == [CREATED, f"  {document()}"]
+    assert "simulated" not in captured.err and "[no effects]" not in captured.err
+    assert document().is_file() and ask == []
+
+
+def test_a_document_refused(script, ask, capsys):
+    hidden = ("crea_documento", {**PDF[1], "nome": ".riepilogo"})
+    script(calls(hidden), answer("Non è stato creato."))
+    assert main(["Prepara il riepilogo"]) == 0
+    err = capsys.readouterr().err
+    assert "turn 1: crea_documento failed" in err
+    assert CREATED not in err and "[no effects]" in err
+
+
+@pytest.mark.parametrize("end", [ProviderError("boom"), KeyboardInterrupt()], ids=["error", "interrupted"])
+def test_a_document_of_a_run_that_does_not_end_is_told(script, ask, capsys, end):
+    provider = script(calls(PDF), answer("never given"))
+    real = provider.complete
+
+    def complete(messages, tools=None):
+        response = real(messages, tools)
+        if len(provider.requests) == 2:
+            raise end
+        return response
+
+    provider.complete = complete
+    if isinstance(end, KeyboardInterrupt):
+        with pytest.raises(KeyboardInterrupt):
+            main(["Prepara il riepilogo"])
+    else:
+        assert main(["Prepara il riepilogo"]) == 1
+    assert len(provider.requests) == 2
+    err = capsys.readouterr().err
+    assert f"{CREATED}\n  {document()}\n" in err and "[no effects]" not in err
+
+
+def test_a_document_is_told_when_the_effects_are_not_known(script, ask, capsys, monkeypatch):
+    real, taken = Kept.snapshot, []
+
+    def once(kept):
+        if taken:
+            raise DatabaseError("locked")
+        taken.append(True)
+        return real(kept)
+
+    monkeypatch.setattr(Kept, "snapshot", once)
+    script(calls(PDF), answer("Fatto."))
+    assert main(["Prepara il riepilogo"]) == 0
+    err = capsys.readouterr().err
+    assert f"iris: the effects are not known: locked\n{CREATED}\n  {document()}\n" in err

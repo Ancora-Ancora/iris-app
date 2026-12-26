@@ -9,13 +9,14 @@ import os
 import signal
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, redirect_stderr
 from dataclasses import replace
+from pathlib import Path
 
 from iris.accounts import open_accounts
 from iris.config import ConfigError, context_policy, load_settings
-from iris.effects import print_effects
+from iris.effects import print_documents, print_effects
 from iris.files import open_files
 from iris.harness.multimodal import Readings
 from iris.harness.database import DatabaseError
@@ -32,6 +33,7 @@ from iris.run_output import context_log, documents_warning, limits_warning, meas
 from iris.schemas.context import BUDGET_EXCEEDED, ContextMeasures
 from iris.schemas.run import AgentRun, StopReason
 from iris.web.server import open_socket, parse_port, serve
+from iris.workspace.workspace import Workspace
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -105,12 +107,12 @@ class _Report:
                 stop = stop_line(_without_provider_text(run))
                 print(f"{stop}\n{measures_line(measures)}\n", end="", file=sys.stderr)
 
-    def end(self, before: dict, after: dict) -> None:
+    def end(self, before: dict, after: dict, documents: Sequence[Path] = ()) -> None:
         with self._lock:
             self._ended = True
             text = io.StringIO()
             with redirect_stderr(text):
-                print_effects(before, after, kept=True)
+                print_effects(before, after, kept=True, documents=documents)
             # The first line break is for the terminal, which leaves the cursor after `^C`.
             print(f"\n{text.getvalue()}", end="", file=sys.stderr)
 
@@ -162,6 +164,7 @@ def _run(args: argparse.Namespace) -> int:
             web=web_search(settings),
             files=files,
             readings=Readings(settings.readings_path),
+            workspace=Workspace.for_user(settings.user, root=settings.files_path),
             on_run=report.run_ended if args.verbose else None,
         )
         listener = open_socket(port)
@@ -195,9 +198,10 @@ def _run(args: argparse.Namespace) -> int:
             _discard_output()
         finally:
             try:
-                report.end(*live.close())
+                report.end(*live.close(), live.created())
             except DatabaseError as error:
                 print(f"\niris: the effects are not known: {one_line(str(error))}", file=sys.stderr)
+                print_documents(live.created())
     return 0
 
 

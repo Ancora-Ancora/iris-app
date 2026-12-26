@@ -1,4 +1,8 @@
-from iris.effects import turn_line
+from pathlib import Path
+
+import pytest
+
+from iris.effects import print_documents, print_effects, turn_line
 from iris.harness.tool_turn import DENIED
 from iris.schemas.llm import ToolCall, Usage
 from iris.schemas.run import Turn
@@ -27,3 +31,30 @@ def test_done_denied_failed_and_not_run_statuses():
 def test_tool_name_is_one_line():
     call = ToolCall("a", "bad\nname", "{}")
     assert turn_line(turn([call], [ToolResult("a", "ok", None)])) == "turn 2: bad name done"
+
+
+NOTHING = {"notes": [], "reminders": [], "messages": []}
+NOTED = {**NOTHING, "notes": [{"id": "note-3", "content": "Buy milk"}]}
+HEADER = "[documents created, real files on this computer]\n"
+DOCUMENTS = [Path("/data/lavoro/riepilogo.pdf"), Path("/data/lavoro/due\nrighe.docx")]
+LISTED = HEADER + "  /data/lavoro/riepilogo.pdf\n  /data/lavoro/due righe.docx\n"
+SIMULATED = "[effects, simulated and not kept]\n  note note-3: Buy milk\n"
+
+
+@pytest.mark.parametrize(
+    "after, documents, said",
+    [
+        (NOTED, [], SIMULATED),
+        (NOTHING, DOCUMENTS, LISTED),
+        (NOTED, DOCUMENTS, SIMULATED + LISTED),
+        (NOTHING, [], "[no effects]\n"),
+    ],
+)
+def test_effects_and_documents(capsys, after, documents, said):
+    print_effects(NOTHING, after, documents=documents)
+    assert capsys.readouterr().err == said
+
+
+def test_no_documents_say_nothing(capsys):
+    print_documents([])
+    assert capsys.readouterr() == ("", "")
