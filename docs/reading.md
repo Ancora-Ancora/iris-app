@@ -20,7 +20,20 @@ A PDF can be read in two ways, an image and a text file in one.
 | images fill part of a page | over a fifth of its area, together | visual | it may say what the text does not |
 | none of these | – | textual | looking would cost more and tell no more |
 
-A sign before the words is a column, not the mark of a list, when the text would lose what its place says: signs at two places before words at one place, as under Si and No, or signs under a heading of their own. The second is seen only when the words too have a heading, which starts where they start, and the heading of the signs has no digit. So when every sign is under Si, and the heading of the words is centred over them or missing, or the headings are Turno 1 and Turno 2, the page is taken for running text, and which heading the signs are under is lost with nothing said: for such a page ask for `visual`. Numbers in brackets that do not count up, as (120) and (135), are a column too; a numbering, as 1. or a), is not, wherever it stands. In doubt the page is looked at: a list marked with a symbol font (Wingdings, Dingbats) on lines with a number in the margin is taken for columns, one request a page, because its marks may be the ticks of a table, which the text leaves out.
+What stands before the words, first in its line or after the number of the line, may be the mark of a list or a column of a table. It is a column when the text would lose what its place says:
+
+- **Signs**, as ×, • or a lone o, at two places before words at one place, as under Si and No; or all under a heading of their own. A heading is seen only when it has no digit and the words have a heading too, on the same line as that of the signs and starting where the words start.
+- **A letter with a bracket or a dot**, as (x) or x), is a sign when the same one is on successive items: a tick repeats, a numbering goes on.
+- **Numbers in brackets** that do not count up, as (120) and (135), or at two places before words at one place, as under 2024 and 2025. So a title marked (1) over a list marked (1), (2), (3), with the words of both at one place, is taken for columns too.
+- **Any other numbering**, as 1. or a) b) c), is the mark of a list.
+
+What these rules do not see is taken for running text, and under which heading it was is lost with nothing said. For such a page ask for `visual`:
+
+- every sign is under Si, and the heading of the words is centred over them, on another line or missing;
+- every sign is under one of two headings with a digit, as Turno 1 and Turno 2;
+- there are numberings in two columns, as 1. 1. 2. 2. under Uomini and Donne, or numbers in brackets that count up under one of two headings.
+
+A list marked with a symbol font (Wingdings, Dingbats) on lines with a number in the margin is taken for columns, one request a page: its marks may be the ticks of a table, which the text leaves out.
 
 The thresholds are constants of `iris/harness/multimodal.py` and `iris/harness/pdf.py`; the tests hold them on the documents of `tests/fixtures/media`.
 
