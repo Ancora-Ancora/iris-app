@@ -164,6 +164,14 @@ def test_a_link_inside_is_downloaded_with_the_name_asked(client, ws):
     assert client.get(FILES + "link.pdf").headers["content-disposition"] == 'attachment; filename="link.pdf"'
 
 
+def test_a_hidden_folder_above_the_workspace_hides_nothing(tmp_path):
+    ws = Workspace.for_user("anna", root=tmp_path / ".iris" / "files")
+    ws.create("vero.pdf", b"x")
+    (ws.folder / "link.pdf").symlink_to(ws.folder / "vero.pdf")
+    client = opened(ws)
+    assert [client.get(FILES + name).content for name in ("vero.pdf", "link.pdf")] == [b"x", b"x"]
+
+
 def assert_not_there(response):
     assert (response.status_code, response.json()) == (404, {"error": "not_there"})
     assert_protected(response)
@@ -181,12 +189,16 @@ def around(ws, tmp_path):
     (beside / "foto.png").write_bytes(b"secret")
     (ws.folder / "fuori.png").symlink_to(beside / "foto.png")
     (ws.folder / "fuori").symlink_to(beside)
+    (ws.folder / "velato.pdf").symlink_to(ws.folder / ".cartella" / "x.pdf")
+    (ws.folder / "velato").symlink_to(ws.folder / ".cartella")
+    (ws.folder / "svelato.pdf").symlink_to(ws.folder / ".nascosto")
     return ws
 
 
 REFUSED = [
     "..%2Fallegati%2Ffoto.png", "%2e%2e/allegati/foto.png", "%2Fetc%2Fpasswd", "/etc/passwd", "fuori.png",
     "fuori/foto.png", ".nascosto", ".cartella/x.pdf", "%2Ecartella%2Fx.pdf", "cartella", "cartella/", "manca.pdf",
+    "velato.pdf", "velato/x.pdf", "svelato.pdf",
     "", "%20", ".", "%00", "%0A", "manca%0A.pdf", "buono.pdf%0A", "%FF.pdf", "~", "x" * 5_000,
 ]  # fmt: skip
 

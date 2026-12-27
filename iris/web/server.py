@@ -13,7 +13,7 @@ import signal
 import socket
 import threading
 import traceback
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 
@@ -156,13 +156,20 @@ def _listing(workspace: Workspace) -> Listing | None:
         return None
 
 
+def _hidden(parts: Iterable[str]) -> bool:
+    return any(part.startswith(".") for part in parts)
+
+
 def _file_at(workspace: Workspace | None, path: str) -> Path | None:
     """The file the page may give at `path`; None for all the rest, with no reason why."""
-    if workspace is None or any(part.startswith(".") for part in path.split("/")):
+    if workspace is None or _hidden(path.split("/")):
         return None
     try:
         found = workspace.resolve(path)
-    except WorkspaceError:
+        inside = found.relative_to(workspace.folder.resolve())  # a hidden folder above it hides nothing
+    except (WorkspaceError, ValueError):  # the second when the folder was moved meanwhile
+        return None
+    if _hidden(inside.parts):  # where a link leads
         return None
     return found if os.path.isfile(found) else None  # unlike `Path.is_file`, never an error
 
