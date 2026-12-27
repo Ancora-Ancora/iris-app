@@ -298,8 +298,9 @@ def test_a_folder_that_cannot_be_read_hides_no_other(ws, allowed):
 
 
 @pytest.mark.parametrize("folder", ["", "sub/"])
+@pytest.mark.parametrize("asked", ["is_symlink", "is_dir", "is_file", "stat"])
 @pytest.mark.parametrize(("error", "partial"), [(PermissionError(13, "no"), True), (FileNotFoundError(), False)])
-def test_a_file_that_cannot_be_read_hides_no_other(ws, monkeypatch, folder, error, partial):
+def test_a_file_that_cannot_be_read_hides_no_other(ws, monkeypatch, folder, asked, error, partial):
     """An error of the disk on one file; one deleted meanwhile is not missing."""
     for name in ("a.pdf", "b.pdf", "c.pdf"):
         ws.create(folder + name, b"x")
@@ -310,10 +311,9 @@ def test_a_file_that_cannot_be_read_hides_no_other(ws, monkeypatch, folder, erro
             self._entry = entry
 
         def __getattr__(self, name):
+            if name == asked:
+                raise error
             return getattr(self._entry, name)
-
-        def stat(self, **_):
-            raise error
 
     @contextmanager
     def scanned(path):

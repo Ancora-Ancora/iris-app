@@ -141,21 +141,22 @@ class Workspace:
                 with os.scandir(self._folder / inside) as entries:
                     for entry in entries:
                         path = f"{inside}/{entry.name}" if inside else entry.name
-                        if entry.name.startswith(_LEFT_OUT) or entry.is_symlink():
+                        if entry.name.startswith(_LEFT_OUT):
                             continue
-                        if _refused(path):
-                            partial = True  # no page could ask for it
-                        elif entry.is_dir(follow_symlinks=False):
-                            folders.append(path)
-                        elif entry.is_file(follow_symlinks=False):
-                            try:
+                        try:  # each question may ask the disk, and its error is of this file alone
+                            if entry.is_symlink():
+                                continue
+                            if _refused(path):
+                                partial = True  # no page could ask for it
+                            elif entry.is_dir(follow_symlinks=False):
+                                folders.append(path)
+                            elif entry.is_file(follow_symlinks=False):
                                 status = entry.stat(follow_symlinks=False)
-                            except FileNotFoundError:  # gone meanwhile
-                                continue
-                            except OSError:
-                                partial = True
-                                continue
-                            found.append((status.st_mtime, path, status.st_size))
+                                found.append((status.st_mtime, path, status.st_size))
+                        except FileNotFoundError:  # gone meanwhile
+                            continue
+                        except OSError:
+                            partial = True
             except FileNotFoundError:
                 continue
             except OSError as error:
