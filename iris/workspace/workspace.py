@@ -147,9 +147,14 @@ class Workspace:
                         elif entry.is_dir(follow_symlinks=False):
                             folders.append(path)
                         elif entry.is_file(follow_symlinks=False):
-                            with suppress(FileNotFoundError):  # gone meanwhile
+                            try:
                                 status = entry.stat(follow_symlinks=False)
-                                found.append((status.st_mtime, path, status.st_size))
+                            except FileNotFoundError:  # gone meanwhile
+                                continue
+                            except OSError:
+                                partial = True
+                                continue
+                            found.append((status.st_mtime, path, status.st_size))
             except FileNotFoundError:
                 continue
             except OSError as error:

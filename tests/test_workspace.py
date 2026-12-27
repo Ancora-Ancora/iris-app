@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import os
 import stat
+from contextlib import contextmanager
 from datetime import datetime
 
 import pytest
@@ -294,6 +295,35 @@ def test_a_folder_that_cannot_be_read_hides_no_other(ws, allowed):
 
     assert sorted(file.path for file in listing.files) == ["a.pdf", "sub/c.pdf"]
     assert listing.partial and not ws.files(10).partial
+
+
+@pytest.mark.parametrize("folder", ["", "sub/"])
+@pytest.mark.parametrize(("error", "partial"), [(PermissionError(13, "no"), True), (FileNotFoundError(), False)])
+def test_a_file_that_cannot_be_read_hides_no_other(ws, monkeypatch, folder, error, partial):
+    """An error of the disk on one file; one deleted meanwhile is not missing."""
+    for name in ("a.pdf", "b.pdf", "c.pdf"):
+        ws.create(folder + name, b"x")
+    scandir = os.scandir
+
+    class Entry:
+        def __init__(self, entry):
+            self._entry = entry
+
+        def __getattr__(self, name):
+            return getattr(self._entry, name)
+
+        def stat(self, **_):
+            raise error
+
+    @contextmanager
+    def scanned(path):
+        with scandir(path) as entries:
+            yield [Entry(entry) if entry.name == "b.pdf" else entry for entry in entries]
+
+    monkeypatch.setattr(workspace.os, "scandir", scanned)
+    listing = ws.files(10)
+    assert sorted(file.path for file in listing.files) == [f"{folder}a.pdf", f"{folder}c.pdf"]
+    assert (listing.total, listing.partial) == (2, partial)
 
 
 def test_what_is_left_out_on_purpose_is_not_missing(ws):
