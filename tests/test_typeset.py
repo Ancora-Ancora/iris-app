@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import base64
 import getpass
 import io
+import json
 import os
 import random
 import re
@@ -544,3 +546,64 @@ def test_a_heading_taller_than_a_page(words, after):
     text = "\n".join(pages(done.stdout))
     assert [int(number) for number in re.findall(r"\bw(\d+)", text)] == list(range(words))
     assert len(outline(done.stdout)) == (2 if "#" in after else 1)
+
+
+def drawn_apart(texts):
+    """The pages of each text, drawn in another process: ReportLab may go on for ever."""
+    code = (
+        "import base64, json, sys; from iris.harness.typeset import typeset\n"
+        "print(json.dumps([base64.b64encode(typeset(text, 'pdf', 't')).decode() for text in json.load(sys.stdin)]))"
+    )  # fmt: skip
+    done = subprocess.run(
+        [sys.executable, "-c", code], input=json.dumps(texts), capture_output=True, text=True, check=True, timeout=60
+    )
+    return [pages(base64.b64decode(data)) for data in json.loads(done.stdout)]
+
+
+ROWS = "| Voce | Costo |\n|---|---|\n" + "".join(f"| riga{at} | x |\n" for at in range(80))
+CODE = "".join(f"codice{at}\n" for at in range(120))
+
+
+@pytest.mark.parametrize(
+    "under, first",
+    [
+        ("# Capitolo\n\n" + ROWS, "Capitolo\nVoce Costo\nriga0 x\n"),
+        ("# Capitolo\n\n## Parte\n\n" + ROWS, "Capitolo\nParte\nVoce Costo\nriga0 x\n"),
+        ("- " + ROWS.replace("\n", "\n  "), "•\nVoce Costo\nriga0 x\n"),
+        ("# Capitolo\n\n- " + ROWS.replace("\n", "\n  "), "Capitolo\n•\nVoce Costo\nriga0 x\n"),
+        (f"# Capitolo\n\n```\n{CODE}```", "Capitolo\ncodice0\ncodice1\n"),
+        (f"# Capitolo\n\n```python\n{CODE}```", "Capitolo\npython\ncodice0\ncodice1\n"),
+        (f"# Capitolo\n\n- ```python\n  {CODE.replace(chr(10), chr(10) + '  ')}```", "• python\ncodice0\ncodice1\n"),
+        ("# Capitolo\n\n```\nsola\n```", "Capitolo\nsola\n"),
+        ("# Capitolo\n\n```\nsola\n\n\n\nfine\n```", "Capitolo\nsola\n"),
+    ],
+    ids=["table", "two headings", "marker", "heading and marker", "code", "language", "marker and language", "short code", "empty lines"],
+)
+def test_a_heading_stays_with_the_table_or_the_code_under_it(under, first):
+    before = [20, *range(27, 38)]  # paragraphs: with the last ones not even the heading fits
+    for lines, found in zip(before, drawn_apart(["prima\n\n" * lines + under for lines in before])):
+        [at] = [at for at, page in enumerate(found) if first.split("\n")[0] in page]
+        assert first in found[at], lines
+        assert at == 0 or found[0].count("prima") >= 28  # it moves only for the first rows, not for all of them
+        if lines == 20 and "sola" not in under:
+            assert re.search(r"(riga|codice)5\b", found[0])
+
+
+@pytest.mark.parametrize("before", [0, 1, 25, 33, 37])
+@pytest.mark.parametrize("heading", ["# Capitolo", "# Capitolo\n\n## Capitolo\n\n### Capitolo"])
+def test_a_heading_before_a_row_that_no_page_can_hold_under_it(before, heading):
+    """A row of a bit less than a page, one of more, and a header alike: cut under the heading."""
+    sizes = [250, 290, 320, 340, 400, 1000]
+    texts = []
+    for size in sizes:
+        words = " ".join(f"p{at}" for at in range(size))
+        for table in (f"| Voce | b |\n|---|---|\n| {words} | x |\n| fine | y |", f"| {words} | b |\n|---|---|\n| fine | y |"):
+            texts.append("prima\n\n" * before + heading + "\n\n" + table)
+    for text, found in zip(texts, drawn_apart(texts)):
+        whole = "\n".join(found)
+        size = len(re.findall(r"\bp\d+", text))
+        assert [int(number) for number in re.findall(r"\bp(\d+)", whole)][:size] == list(range(size))
+        assert "fine y" in whole
+        assert all(len(page.split("\n")) > 1 for page in found), "a page with nothing but its number"
+        [at] = {at for at, page in enumerate(found) if "Capitolo" in page}
+        assert re.search(r"\bp0\b", found[at]), (size, at)

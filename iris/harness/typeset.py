@@ -34,6 +34,7 @@ _NESTING = 10_000  # over the limit of the reader the text would vanish; over th
 _LINE_END = re.compile(r"\r\n?")  # as the reader sees them
 
 _HEADING_SIZES = {"h1": 20, "h2": 16, "h3": 13.5, "h4": 12, "h5": 11, "h6": 10}  # points, in a PDF
+_FIRST_LINES = 3  # of a block of code, or of a row that is cut, that stay with the heading above
 _HIGHEST_HEADER = 250  # points: a header of a table higher than this is not repeated on each page
 
 # ReportLab reads again, at each page, all that is left of a paragraph: in one of 200,000 characters it takes minutes.
@@ -84,6 +85,7 @@ class _Block:
     runs: list[_Run] = field(default_factory=list)
     marker: _Marker | None = None
     level: int = 0  # of a heading
+    introduces: bool = False  # what follows: a page does not end between the two
     rows: list[list[list[_Run]]] = field(default_factory=list)
 
     @property
@@ -167,7 +169,7 @@ class _Reader:
                 of.items += 1
                 self._marker = _Marker(of, text)
             case "list_item_close":
-                self._marker_alone()
+                self._marker_alone(empty=True)
             case "heading_open":
                 self._level = int(token.tag[1:])
             case "heading_close":
@@ -187,7 +189,7 @@ class _Reader:
             case "inline":
                 self._add_text(list(_runs(token.children)))
             case "fence" | "code_block":
-                self._add_text([_Run(token.info, italic=True)])  # the name of the language
+                self._add_text([_Run(token.info, italic=True)], introduces=True)  # the name of the language
                 self._marker_alone()
                 self._add("code", runs=[_Run(token.content.removesuffix("\n"), code=True)])
             case "hr":
@@ -200,14 +202,15 @@ class _Reader:
         self.blocks.append(_Block(kind, len(self._around), None in self._around, marker=self._marker, **what))
         self._marker = None
 
-    def _add_text(self, runs: list[_Run]) -> None:
+    def _add_text(self, runs: list[_Run], introduces: bool = False) -> None:
         if any(run.text for run in runs):
-            self._add("heading" if self._level else "text", runs=runs, level=self._level)
+            kind = "heading" if self._level else "text"
+            self._add(kind, runs=runs, level=self._level, introduces=introduces or self._level > 0)
 
-    def _marker_alone(self) -> None:
+    def _marker_alone(self, empty: bool = False) -> None:
         """An item that does not begin with text has its marker on a line of its own."""
         if self._marker is not None:
-            self._add("text")
+            self._add("text", introduces=not empty)
 
     def _keep_cells_beyond(self) -> None:
         """The reader drops the cells beyond the header: they are joined to the last of the row."""
@@ -337,7 +340,7 @@ def _markup(runs: Iterable[_Run], bold: bool = False) -> str:
 
 def _draw_pdf(blocks: list[_Block], title: str) -> bytes:
     from reportlab.lib.pagesizes import A4
-    from reportlab.platypus import SimpleDocTemplate
+    from reportlab.platypus import SimpleDocTemplate, Spacer
     from reportlab.platypus.flowables import CallerMacro
 
     def number(canvas: Any, document: Any) -> None:
@@ -350,32 +353,63 @@ def _draw_pdf(blocks: list[_Block], title: str) -> bytes:
         out, pagesize=A4, leftMargin=side, rightMargin=side, topMargin=side, bottomMargin=side,
         title=title, author="", subject="", creator="", lang=LANGUAGE,
     )  # fmt: skip
+    document.keepTogetherClass = _group_class()
     drawing = _PdfDrawing()
+    parts = [part for block in blocks for part in drawing.parts(block)]
+    if parts and isinstance(parts[-1], Spacer):  # after a table that fills its page it would take one more
+        parts.pop()
     end = CallerMacro()  # with nothing after it, a last heading taller than a page would be tried for ever
     end._ZEROSIZE = True
-    document.build([*(part for block in blocks for part in drawing.parts(block)), end], number, number)
+    document.build([*parts, end], number, number)
     return out.getvalue()
 
 
 @lru_cache(maxsize=1)
 def _table_class() -> type:
-    """A table that cuts a row in two only when no page can hold it.
+    """A table that cuts a row in two only when no page can hold it, or not under its heading: `cut` says so.
 
     ReportLab alone cuts any row that is last in its page, with the header written again above it.
     """
     from reportlab.platypus import Table
 
     class Splitting(Table):
+        cut = False
+
         def split(self, width: float, height: float) -> list[Any]:
             self._calc(width, height)
             header = sum(self._rowHeights[: self.repeatRows])
             room = height
             over = next((row for row in self._rowHeights if (room := room - row) < 0), 0)
-            self.splitInRow = int(header + over > PAGE_HEIGHT)
+            self.splitInRow = int(self.cut or header + over > PAGE_HEIGHT)
             self.splitByRow = 1 - self.splitInRow
             return super().split(width, height)
 
     return Splitting
+
+
+@lru_cache(maxsize=1)
+def _group_class() -> type:
+    """What introduces something with the beginning of it, where ReportLab wants room for the whole of it.
+
+    The last part may have `beginnings`, that are only measured: the first is what should stay with
+    the parts before it, the second what is enough when no page can hold those and the first.
+    """
+    from reportlab.platypus import KeepTogether
+
+    class Group(KeepTogether):
+        def wrap(self, width: float, height: float) -> tuple[float, float]:
+            parts = self._content
+            *before, last = parts
+            for at, beginning in enumerate(getattr(last, "beginnings", [last])):
+                self._content = [*before, beginning]
+                size = super().wrap(width, height)
+                if self._H <= PAGE_HEIGHT:
+                    last.cut = at > 0
+                    break
+            self._content = parts
+            return size
+
+    return Group
 
 
 class _PdfDrawing:
@@ -385,23 +419,30 @@ class _PdfDrawing:
         self._styles: dict[tuple, Any] = {}
         self._headings: list[int] = []  # levels of the headings the next one may be under
         self._bookmarks = 0
+        self._introduced = False  # the next block, by the last one drawn
 
     def parts(self, block: _Block) -> list[Any]:
         from reportlab.platypus import HRFlowable, Paragraph, XPreformatted
 
         indent = _indent(block)
+        introduced, self._introduced = self._introduced, block.introduces
         match block.kind:
             case "rule":
                 width = PAGE_WIDTH - indent
                 return [HRFlowable(width, color="#999999", spaceBefore=10, spaceAfter=10, hAlign="RIGHT")]
             case "table":
-                return self._table(block.rows, PAGE_WIDTH - indent)
+                return self._table(block.rows, PAGE_WIDTH - indent, introduced)
             case "code":
                 style = self._style("code", indent)
                 room = PAGE_WIDTH - indent - 2 * style.borderPadding
-                lines = _wrapped(block.text.expandtabs(4), room, style.fontSize)
-                text = "\n".join(_markup([_Run(line, code=True)]) for line in lines)
-                return [XPreformatted(text, style)]
+                lines = [
+                    _markup([_Run(line, code=True)])
+                    for line in _wrapped(block.text.expandtabs(4), room, style.fontSize)
+                ]
+                code = XPreformatted("\n".join(lines), style)
+                # As many lines, but not those: ReportLab does not measure the empty ones at the end.
+                code.beginnings = [XPreformatted("\n".join(["x"] * min(len(lines), _FIRST_LINES)), style)]
+                return [code]
         name = f"h{block.level}" if block.level else "item" if block.marker else "text"
         style = self._style(name, indent, block.quoted)
         parts = self._bookmark(block, style.spaceBefore)
@@ -415,6 +456,8 @@ class _PdfDrawing:
                 look = style.clone(style.name, spaceBefore=before, spaceAfter=after, keepWithNext=keep)
             marker = block.marker.text if block.marker and first else None
             parts.append(Paragraph(_markup(piece, bold=block.level > 0) or "&nbsp;", look, bulletText=marker))
+        if block.introduces:
+            parts[-1].keepWithNext = 1
         return parts
 
     def _bookmark(self, block: _Block, space: float) -> list[Any]:
@@ -441,7 +484,7 @@ class _PdfDrawing:
         bookmark._ZEROSIZE = bookmark._SPACETRANSFER = True  # nothing changes for what comes after it
         return [bookmark]
 
-    def _table(self, rows: list[list[list[_Run]]], width: float) -> list[Any]:
+    def _table(self, rows: list[list[list[_Run]]], width: float, introduced: bool) -> list[Any]:
         from reportlab.platypus import Paragraph, Spacer
 
         column = width / len(rows[0])
@@ -460,7 +503,11 @@ class _PdfDrawing:
         header = _table_class()(cells[:1], widths, style=look).wrap(width, 0)[1]
         repeated = 1 if header < _HIGHEST_HEADER else 0
         table = _table_class()(cells, widths, style=look, repeatRows=repeated, hAlign="RIGHT")
-        return [Spacer(1, 4), table, Spacer(1, 10)]
+        least = header * repeated + _FIRST_LINES * style.leading + 6  # the padding above and below a cell
+        table.beginnings = [_table_class()(cells[:2], widths, style=look), Spacer(1, least)]
+        space = Spacer(1, 4)
+        space.keepWithNext = int(introduced)
+        return [space, table, Spacer(1, 10)]
 
     def _style(self, name: str, indent: float = 0, quoted: bool = False, size: float = 10) -> Any:
         from reportlab.lib.styles import ParagraphStyle
