@@ -483,8 +483,9 @@ provider and its key, as the chat does.
   attesa` holds the message waiting for your answer, `Archivio` the reminders and notes of the
   conversation, `Posta in uscita` its messages, sent and not sent; both list also
   what was kept before this conversation. `Memoria` shows the Profile and the latest fifty Memories,
-  `Conoscenza` the indexed documents with their dates, both read only. `File` lists the documents
-  created, the newest first and at most 200, each with `Scarica`; they are also under the answer that made them. Each has its own address (`#attesa`, `#archivio`, `#posta`, `#memoria`, `#conoscenza`, `#file`, `#esecuzioni`, `#valutazioni`), so Back works. On a phone the menu opens from the button at
+  `Conoscenza` the indexed documents with their dates, both read only. `File` lists the files
+  of the folder where IRIS creates documents, yours too if you put any there, the newest first and at most 200, each
+  with `Scarica`; the documents created are also under the answer that made them. Each has its own address (`#attesa`, `#archivio`, `#posta`, `#memoria`, `#conoscenza`, `#file`, `#esecuzioni`, `#valutazioni`), so Back works. On a phone the menu opens from the button at
   the top.
 - `Allega` chooses up to 4 images or PDFs for the next request; their names are above the box, each with a button that
   removes it. A file leaves the browser only when the request is sent, and a refusal leaves text and files where they were.
