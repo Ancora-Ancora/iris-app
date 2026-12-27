@@ -3,10 +3,11 @@
     python -m iris.demo_pagina               # then open http://localhost:8700
     python -m iris.demo_pagina --port 8800
 
-The model is simulated: its answer depends only on the messages it is sent. The requests to try
-are in `REQUESTS`, `MEMORY_REQUEST` and `KNOWLEDGE_REQUEST`; with an image or a PDF attached, any
-text gets an answer about the files; any other gets one that says so. The Context budget is small, so
-that a summary of the Conversation is written once the seven of `REQUESTS` are sent, in any order.
+The model is simulated: its answer depends only on the messages it is sent. The requests to try are
+in `REQUESTS`, `MEMORY_REQUEST`, `KNOWLEDGE_REQUEST` and `DOCUMENT_REQUEST`, which creates a PDF in
+a folder thrown away at the end; with an image or a PDF attached, any text gets an answer about the
+files; any other gets one that says so. The Context budget is small, so that a summary of the
+Conversation is written once the seven of `REQUESTS` are sent, in any order.
 """
 
 from __future__ import annotations
@@ -49,8 +50,10 @@ from iris.rag.scripted import WordEmbeddings
 from iris.schemas.context import ContextPolicy
 from iris.schemas.llm import LLMResponse, Price, ToolCall, Usage
 from iris.schemas.tools import ToolSpec
+from iris.tools import documents as document_tool
 from iris.tools import read_document, search_docs
 from iris.web.server import open_socket, parse_port, serve
+from iris.workspace.workspace import Workspace
 
 REQUESTS: tuple[str, ...] = (
     "Cerca una ricetta e salvala in una nota",
@@ -64,6 +67,20 @@ REQUESTS: tuple[str, ...] = (
 _RECIPE, _REMINDER, _MESSAGE, _ENDLESS, _FAILURE, _STORY, _RECIPE_AND_MESSAGE = REQUESTS
 MEMORY_REQUEST = "Vivo a Valencia, sono vegana e il 3 marzo ho la dentista"  # for the view of the memory
 KNOWLEDGE_REQUEST = "Quanti giorni posso lavorare da casa?"  # one Citation holds, the other does not
+DOCUMENT_REQUEST = "Preparami un riepilogo in PDF"  # the second time its name is taken
+_REPORT = """# Riepilogo
+
+Un documento di prova, scritto dal **modello simulato**.
+
+- Una ricetta: risotto ai funghi
+- Un promemoria: chiamare il dentista
+- Un messaggio a Marta: arrivo alle 8
+
+| Voce | Quanto |
+|---|---|
+| Spesa per la cena | 12 € |
+| Perché così poco? | I funghi c'erano già |
+"""
 _DOCUMENTS = {
     "lavoro-da-casa.md": "---\ndate: 2025-03-10\n---\nDa casa si può lavorare tre giorni a settimana, dal primo giorno.",
     "lavoro-da-casa-prima.md": "---\ndate: 2023-02-01\n---\nDa casa si può lavorare due giorni a settimana, dopo sei mesi.",
@@ -231,6 +248,12 @@ def _answer(request: str, outcomes: list[str]) -> LLMResponse:
             "Tre giorni a settimana: «Da casa si può lavorare tre giorni a settimana» [lavoro-da-casa.md#0]. "
             "Prima, dal 2023, erano due. Il venerdì no: «mai di venerdì» [lavoro-da-casa.md#0]."
         )
+    if request == DOCUMENT_REQUEST:
+        if step == 0:
+            return _tool(document_tool.NAME, {"markdown": _REPORT, "formato": "pdf", "nome": "riepilogo"}, 1)
+        if outcomes[-1] == "riepilogo.pdf":
+            return _text("Ho preparato il riepilogo: riepilogo.pdf")
+        return _text("Non ho creato il documento: c'è già un file con quel nome.")
     if request == _ENDLESS:
         return _tool("search_web", {"query": f"ricetta numero {step + 1}"}, step + 1)
     if request == _FAILURE:
@@ -265,6 +288,7 @@ def demo_live(pause: float = 1.0, documents: Documents | None = None, **options:
     kept = kept_in(Database())  # in memory: the demo keeps nothing once it ends
     added = [search_docs.SPEC] if documents else []
     added += [read_document.SPEC] if options.get("files") else []
+    added += [document_tool.SPEC] if options.get("workspace") else []
     return LiveConversation(
         DemoProvider(pause),
         load_system_prompt(str(PROJECT_ROOT / "SOUL.md")),
@@ -304,8 +328,9 @@ def _serve(argv: list[str] | None, opened: ExitStack) -> int:
     try:
         port = parse_port(args.port)
         listener = open_socket(port)
-        files = DemoFiles(Path(opened.enter_context(tempfile.TemporaryDirectory(prefix="iris-demo-"))), "local")
-        live = demo_live(documents=opened.enter_context(demo_documents()), files=files)
+        folder = Path(opened.enter_context(tempfile.TemporaryDirectory(prefix="iris-demo-")))
+        files, workspace = DemoFiles(folder, "local"), Workspace.for_user("local", root=folder)
+        live = demo_live(documents=opened.enter_context(demo_documents()), files=files, workspace=workspace)
     except ConfigError as error:
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
         return 1
@@ -315,10 +340,10 @@ def _serve(argv: list[str] | None, opened: ExitStack) -> int:
     try:
         try:
             print("The model is simulated: no key and no network, nothing is kept once it ends. Requests to try:", file=sys.stderr)
-            for request in (*REQUESTS, MEMORY_REQUEST, KNOWLEDGE_REQUEST):
+            for request in (*REQUESTS, MEMORY_REQUEST, KNOWLEDGE_REQUEST, DOCUMENT_REQUEST):
                 print(f"  {request}", file=sys.stderr)
             print("  any text with an image or a PDF attached", file=sys.stderr)
-            serve(live, listener, port, files)
+            serve(live, listener, port, files, workspace)
         finally:
             _ignore_interruptions()
     except KeyboardInterrupt:

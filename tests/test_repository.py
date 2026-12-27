@@ -47,3 +47,16 @@ def test_commands_of_the_loop_name_no_vendor():
     for name in ("agent_hello.py", "chat.py", "web/__main__.py"):
         source = (ROOT / "iris" / name).read_text(encoding="utf-8")
         assert re.findall(r"(?i)openai|anthropic|claude", source) == [], name
+
+
+def test_the_folder_of_the_files_is_said_to_hold_the_created_documents():
+    example = " ".join((ROOT / ".env.example").read_text(encoding="utf-8").replace("\n# ", " ").split())
+    assert "Files attached to a request and documents IRIS creates" in example
+    guide = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
+    assert "the Attachments and the Created documents, and the pages transcribed" in guide
+
+
+def test_file_is_said_to_list_the_whole_folder():
+    """Also what the person puts there, not only the documents created."""
+    readme = " ".join((ROOT / "README.md").read_text(encoding="utf-8").split())
+    assert "`File` lists the files of the folder where IRIS creates documents, yours too" in readme

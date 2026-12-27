@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 
 import iris.web.__main__ as command
 from iris.config import PROJECT_ROOT, ConfigError
+from iris.harness.database import DatabaseError
 from iris.harness.scripted import ScriptedProvider, answer, calls
 from iris.harness.turn_controller import TurnController
 from iris.live_conversation import LiveConversation
@@ -27,6 +28,7 @@ from iris.schemas.llm import Usage
 from iris.schemas.run import AgentRun, StopReason
 from iris.web import server
 from iris.web.server import create_app, open_socket, parse_port
+from iris.workspace.workspace import Workspace
 
 WAIT = 10  # seconds: the most a test waits for something
 NOTE = ("save_note", {"content": "Buy milk"})
@@ -91,11 +93,11 @@ def started(monkeypatch):
     def run(*steps, args=(), visit=lambda client: None, end=None, provider=None):
         served = []
 
-        def serve(live, listener, port, files):
+        def serve(live, listener, port, files, workspace):
             served.append(port)
             with listener:
                 here = f"http://localhost:{port}"
-                visit(TestClient(create_app(live, port), base_url=here, headers={"origin": here}))
+                visit(TestClient(create_app(live, port, files, workspace), base_url=here, headers={"origin": here}))
             if end is not None:
                 raise end
 
@@ -132,6 +134,28 @@ def test_effects_at_the_end(started, capsys, end):
     assert captured.out == ""
     assert captured.err == "\n[effects, simulated and kept on this computer]\n  note note-3: Buy milk\n"
     assert signal.getsignal(signal.SIGINT) is handler
+
+
+PDF = ("crea_documento", {"markdown": "# Riepilogo", "formato": "pdf", "nome": "riepilogo"})
+
+
+@pytest.mark.parametrize("known", [True, False], ids=["effects", "effects not known"])
+def test_a_document_created_from_the_page(started, monkeypatch, capsys, known):
+    def visit(client):
+        ask(client)
+        found = state_at_rest(client)
+        assert client.post("/api/conversation", json={"conversation": found["id"]}).status_code == 200
+
+    if not known:
+
+        def close(live):
+            raise DatabaseError("locked")
+
+        monkeypatch.setattr(LiveConversation, "close", close)
+    assert started(calls(PDF), answer("Fatto."), visit=visit, end=KeyboardInterrupt())[0] == 0
+    path = Workspace.for_user("local").folder / "riepilogo.pdf"
+    before = "" if known else "iris: the effects are not known: locked\n"
+    assert capsys.readouterr().err == f"\n{before}[documents created, real files on this computer]\n  {path}\n"
 
 
 @pytest.fixture
@@ -331,7 +355,7 @@ CHILD = textwrap.dedent(
         signal.signal = restored
     if "--broken" in sys.argv:
         sys.argv.remove("--broken")
-        def broken(*args):
+        def broken(*args, **options):
             raise ValueError("".join(["SEC", "RET"]))
         server.page = broken
     gateway.create_provider = lambda settings: Model()

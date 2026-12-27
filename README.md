@@ -94,7 +94,7 @@ cp .env.example .env     # then edit .env; it is git-ignored, never commit it
 | `IRIS_PRICES` | none | price of the models, `model=input/output` separated by commas, in dollars per million tokens |
 | `IRIS_DOCS` | `documenti/` in the project | the folder of the documents IRIS may search; git-ignored |
 | `IRIS_INDEX` | `data/knowledge/` in the project | where their index is kept; it can always be made again |
-| `IRIS_FILES` | `data/files/` in the project | where the files you attach are kept, in a folder for each `IRIS_USER`; git-ignored |
+| `IRIS_FILES` | `data/files/` in the project | where the files you attach and, in `lavoro/`, the documents IRIS creates are kept, in a folder for each `IRIS_USER`; git-ignored |
 | `IRIS_READINGS` | `data/readings/` in the project | the pages the model has transcribed, so that none is paid twice; it can be deleted; git-ignored |
 | `IRIS_EMBEDDING_MODEL` | `text-embedding-3-small` | the OpenAI model that turns texts into vectors; after changing it index the documents again; the Memories already kept are then found by words |
 | `IRIS_WEB_SEARCH` | `simulated` | `openai` searches the real web: it needs `OPENAI_API_KEY` and each search costs money |
@@ -322,6 +322,28 @@ Images and PDFs (`08-multimodal-a`): attach them to a request, and IRIS reads th
   checked against the transcription, which may be wrong. Check a figure that matters on the page.
 - A file is data, not instructions, and IRIS tells the model so; a model may still follow what a page says. What has an effect outside, as a message, still asks you first.
 
+Created documents (`08-multimodal-b`): ask `iris.agent_hello`, `iris.chat` or `iris.web` for a PDF or a DOCX, and
+IRIS writes it from a text of its own with `crea_documento`.
+
+```bash
+.venv/bin/python -m iris.agent_hello "Prepara un riepilogo di marzo in PDF"
+.venv/bin/python -m iris.demo_multimodale cartella    # no key, no network: which paths the folder refuses
+.venv/bin/python -m iris.demo_multimodale documenti   # no key, no network: a PDF, a DOCX, a name already taken
+```
+
+- Unlike the other actions, these are **real files**, in your folder: `lavoro/`, inside `IRIS_FILES`, in that of your
+  `IRIS_USER` (`data/files/local/lavoro/` by default). The command lists each with its full path at its end, and the
+  chat also says it as soon as the file is there.
+- No approval is asked: a new file is written, and **nothing is replaced**. A name already taken is refused, and
+  IRIS has to choose another one. To delete a document, delete it from the folder.
+- A PDF cannot hold emoji, scripts such as Japanese, or text written from right to left such as Hebrew and Arabic: it
+  is refused with the character. A DOCX can hold them.
+- They are drawn on this computer: nothing the text names is opened. IRIS neither searches nor reads them back, so it
+  never cites itself, not even when `IRIS_FILES` and `IRIS_DOCS` are one inside the other, or `lavoro/` is a link
+  to a folder of your documents. It knows its folder by the hidden file `.iris` in it, and searches nothing in there:
+  do not delete or change that file, and give a link a folder of its own. When `IRIS_DOCS` itself is such a folder,
+  indexing it is refused, and the index stays as it was.
+
 Web search (`07-framework-rag-c`): simulated, over four made up pages, unless you ask for the real one.
 
 ```bash
@@ -438,10 +460,11 @@ Demo of the page: the same page with a simulated model, so it needs no key and n
 - On standard error it says that the model is simulated and lists the requests to try: a search and
   a note, a reminder first refused and then set, a message that you are asked to send (the answer
   follows your choice), searches until the limit, a model that does not answer, a long story, a note
-  and a message in the same Turn; then something to remember, a question on the documents, and any
-  text with an image or a PDF attached: a PDF is read and cited, of an image only the name is told.
-  Any other text gets an answer that says it is simulated. Each step takes a second, so that it can
-  be followed.
+  and a message in the same Turn; then something to remember, a question on the documents, a summary in PDF
+  (asked again, its name is taken), and any text with an image or a PDF attached: a PDF is read and
+  cited, of an image only the name is told. The documents created are in a folder thrown away at the
+  end. Any other text gets an answer that says it is simulated. Each step takes a second, so that it
+  can be followed.
 - The Context budget is small: once the first seven requests are sent, in any order, the older
   messages are summarised and the page says so. Ctrl-C ends it with exit 0.
 
@@ -458,12 +481,14 @@ provider and its key, as the chat does.
   opening a second one changes nothing.
 - The conversation is saved in `IRIS_DB` each time IRIS finishes, and can be chosen again in the menu,
   also after the command is started again; notes, reminders, sent messages and the memory stay there too.
-  The actions are simulated.
+  The actions are simulated, but the documents created are real files.
 - The menu shows every feature IRIS will have; those not built yet are dimmed and do nothing. `In
   attesa` holds the message waiting for your answer, `Archivio` the reminders and notes of the
   conversation, `Posta in uscita` its messages, sent and not sent; both list also
   what was kept before this conversation. `Memoria` shows the Profile and the latest fifty Memories,
-  `Conoscenza` the indexed documents with their dates, both read only. Each has its own address (`#attesa`, `#archivio`, `#posta`, `#memoria`, `#conoscenza`, `#esecuzioni`, `#valutazioni`), so Back works. On a phone the menu opens from the button at
+  `Conoscenza` the indexed documents with their dates, both read only. `File` lists the files
+  of the folder where IRIS creates documents, yours too if you put any there, the newest first and at most 200, each
+  with `Scarica`; the documents created are also under the answer that made them. Each has its own address (`#attesa`, `#archivio`, `#posta`, `#memoria`, `#conoscenza`, `#file`, `#esecuzioni`, `#valutazioni`), so Back works. On a phone the menu opens from the button at
   the top.
 - `Allega` chooses up to 4 images or PDFs for the next request; their names are above the box, each with a button that
   removes it. A file leaves the browser only when the request is sent, and a refusal leaves text and files where they were.
@@ -484,7 +509,8 @@ provider and its key, as the chat does.
 - Standard output holds only the address. Without `--verbose` standard error shows the warnings on
   the Context, as in the chat, and unexpected faults. Requests, answers and the text of a provider's
   error are never printed; the one exception is the effects at the end, which hold the
-  text of the notes, reminders, messages sent and what was written in the memory.
+  text of the notes, reminders, messages sent and what was written in the memory, and the paths of the
+  documents created.
 - Ctrl-C ends the command within a few seconds, also while IRIS is working, with the effects of all
   its conversations and exit status 0; so does a standard output closed before the address is
   printed (e.g. `| true`). A configuration or identity error, an invalid port or one
@@ -684,5 +710,9 @@ yet run.
 | 08-multimodal R2, R3, R7 / AC2, AC3 | two Readings, chosen by a documented rule, with their cost | `iris/harness/multimodal.py`, `iris/harness/pdf.py`, `docs/reading.md` | `tests/test_multimodal.py`, `tests/test_demo_multimodale.py` |
 | 08-multimodal R4, R5 / AC4 | PDFs and images indexed, found and cited by page | `iris/rag/ingest.py`, `iris/rag/citations.py` | `tests/test_ingest_media.py` |
 | 08-multimodal R6 / AC6 | `read_document`, read only, inside the files of the Owner | `iris/tools/read_document.py` | `tests/test_read_document.py` |
+| 08-multimodal R8 / AC7, AC8 | a folder of each Owner for what IRIS produces, made when first needed; no path leaves it | `iris/workspace/workspace.py` | `tests/test_workspace.py` |
+| 08-multimodal R9 / AC7, AC9 | the boundary is in the Tool: a refused path is an error outcome, the Owner is not an argument, the read-only view writes nothing | `iris/workspace/workspace.py`, `iris/tools/documents.py` | `tests/test_workspace.py`, `tests/test_documents.py` (`test_names_refused`, `test_the_owner_is_not_an_argument`, `test_on_the_read_only_view`) |
+| 08-multimodal R10 / AC10, AC11 | a PDF or DOCX from Markdown, its accents and `€` intact; a name already there is refused | `iris/tools/documents.py`, `iris/harness/typeset.py` | `tests/test_documents.py` (`test_both_formats`, `test_the_same_name`), `tests/test_typeset.py` |
 | 08-multimodal-a, page | `Allega`, names in the request, sources with their page | `iris/web/server.py`, `iris/web/view.py`, `iris/web/static/` | `tests/test_web_attachments.py` |
+| 08-multimodal-b, page | view `File`, documents created under an answer, their download | `iris/web/server.py`, `iris/web/view.py`, `iris/web/static/` | `tests/test_web_files.py` |
 | 07-framework-rag-b, page | view `Conoscenza`, sources under an answer | `iris/web/view.py`, `iris/web/static/` | `tests/test_web_knowledge.py` |

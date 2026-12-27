@@ -15,6 +15,7 @@ import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 from iris.config import ConfigError
@@ -48,8 +49,9 @@ from iris.schemas.media import Content, text_of
 from iris.schemas.run import AgentRun, Turn
 from iris.schemas.text import is_blank, writable
 from iris.schemas.tools import RiskLevel, ToolResult, ToolSpec
-from iris.tools import build_registry, read_document, send_message
+from iris.tools import build_registry, documents as document_tool, read_document, send_message
 from iris.tools.registry import ToolRegistry
+from iris.workspace.workspace import Workspace
 
 _LATEST = 50  # Memories and Runs shown
 _WRITERS = ("save_note", "set_reminder", "send_message")  # of what `Earlier` lists
@@ -260,6 +262,7 @@ class _Conversation:
         web: Callable[[Meter], Tool] | None = None,
         files: Files | None = None,
         readings: Readings | None = None,
+        writer: Callable[..., str] | None = None,
     ) -> None:
         controller = self.controller = _PausingController(shared)
         memory = None if kept is None else kept.memory
@@ -280,6 +283,7 @@ class _Conversation:
                 None if documents is None else documents.now().retriever,
                 web and web(self.meter),
                 files and read_document.make(files, self.meter, model, readings),
+                writer,
             ),
             lambda outcome: on_step(self, outcome),
             lambda: self.provider.abandoned,
@@ -340,7 +344,8 @@ class LiveConversation:
     At most one Run of it is in progress. After `restart` or `close` nothing the Run left behind
     does reaches the state, and it sends no further request.
 
-    Each Conversation has its own Mock store, or shares what is `kept` with the others.
+    Each Conversation has its own Mock store, or shares what is `kept` with the others. With a
+    `workspace` IRIS can create documents in it; `created` lists them.
 
     Each critical call of a Run waits, as the state's `pending`, for `decide`; `restart` and
     `close` wake it with a denial.
@@ -363,6 +368,7 @@ class LiveConversation:
         web: Callable[[Meter], Tool] | None = None,
         files: Files | None = None,
         readings: Readings | None = None,
+        workspace: Workspace | None = None,
         on_run: Callable[[AgentRun, ContextMeasures], None] | None = None,
         spawn: Callable[[Callable[[], None]], None] = _start_thread,
     ) -> None:
@@ -376,6 +382,8 @@ class LiveConversation:
         self._accounts = accounts
         self._documents = documents
         self._files = files
+        self._created: list[Path] = []  # by every Conversation: the files outlive each one
+        writer = None if workspace is None else document_tool.make(workspace, self._add_document)
         self._max_read_tokens = policy.max_tool_result_tokens
         self._new = lambda found=None, exchanges=(): _Conversation(
             provider,
@@ -393,6 +401,7 @@ class LiveConversation:
             web,
             files,
             readings,
+            writer,
         )
         self._open = self._new()
         self._at_start = None if kept is None else self._open.at_start  # what is kept outlives each one
@@ -402,6 +411,15 @@ class LiveConversation:
     def state(self) -> ConversationState:
         with self._lock:
             return self._open.state
+
+    def created(self) -> tuple[Path, ...]:
+        """The full path of each document created, in every Conversation."""
+        with self._lock:
+            return tuple(self._created)
+
+    def _add_document(self, path: Path) -> None:
+        with self._lock:
+            self._created.append(path)
 
     def known(self) -> Known:
         """What IRIS knows of the person and their documents, read now."""

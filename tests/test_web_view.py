@@ -1,5 +1,7 @@
 import json
 import time
+from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -22,7 +24,9 @@ from iris.schemas.context import ContextPolicy
 from iris.schemas.llm import LLMResponse, ToolCall, Usage
 from iris.schemas.run import AgentRun, StopReason, Turn
 from iris.schemas.tools import ToolResult
+from iris.web import texts as words
 from iris.web.view import page, read_steps
+from iris.workspace.workspace import Listing, WorkspaceFile
 from tests.fakes import Answering
 
 NOTE = ("save_note", {"content": "Risotto", "tags": []})
@@ -510,10 +514,10 @@ def test_the_page_is_json():
     shown(conversation, "Uno", "Due")
     view = page(conversation.state())
     assert json.loads(json.dumps(view)) == view
-    assert set(view) == {"id", "working", "exchanges", "pending", "waiting", "records", "outbox", "memory", "unsaved", "kept", "saved", "runs", "knowledge"}
+    assert set(view) == {"id", "working", "exchanges", "pending", "waiting", "records", "outbox", "memory", "unsaved", "kept", "saved", "runs", "knowledge", "files"}
     assert set(view["exchanges"][0]) == {
         "request", "kept", "notice", "steps", "steps_title", "messages", "stopped", "answer",
-        "details", "ended", "sources", "pages", "attachments",
+        "details", "ended", "sources", "pages", "attachments", "documents",
     }
     assert set(view["exchanges"][0]["steps"][0]) >= {"status", "text", "detail"}
 
@@ -781,3 +785,119 @@ def test_markup_in_a_name_is_shown_as_text():
     assert view["exchanges"][0]["messages"][0]["name"] == "<b>Marta</b> Rossi"
     assert view["waiting"][0]["title"] == "Messaggio a <b>Marta</b> Rossi"
     assert json.loads(json.dumps(view)) == view
+
+
+# the files of the Workspace, and the documents under an answer
+
+NOW = datetime(2026, 12, 26, 12, 0).astimezone()
+FOLDER = Path("/dati/files/local/lavoro")
+NO_FILES = {"list": [], "more": False, "problem": None}
+
+
+@pytest.mark.parametrize(
+    ("path", "size", "modified", "text"),
+    [
+        ("riepilogo.pdf", 24_000, datetime(2026, 12, 26, 10, 32), "PDF, 24 KB, oggi alle 10:32"),
+        ("relazioni/marzo.docx", 38_400, datetime(2026, 12, 25, 18, 5), "DOCX, 38 KB, ieri alle 18:05"),
+        ("a.pdf", 512, datetime(2026, 12, 24, 23, 59), "PDF, 512 byte, giovedì 24 dicembre 2026, 23:59"),
+        ("a.pdf", 1_240_000, datetime(2026, 12, 27, 0, 0), "PDF, 1,2 MB, domenica 27 dicembre 2026, 00:00"),
+        ("v1.2/appunti", 0, datetime(2026, 12, 26, 0, 0), "File, 0 byte, oggi alle 00:00"),
+    ],
+)
+def test_a_file_in_words(path, size, modified, text):
+    assert words.file_text(path, size, modified.astimezone(), NOW) == text
+
+
+@pytest.mark.parametrize(
+    ("size", "text"),
+    [(999, "999 byte"), (1_000, "1 KB"), (999_499, "999 KB"), (999_500, "1 MB"), (20_000_000, "20 MB")],
+)
+def test_the_size_of_a_file_goes_by_thousands(size, text):
+    assert words.file_text("a.pdf", size, NOW, NOW) == f"PDF, {text}, oggi alle 12:00"
+
+
+def test_a_file_whose_date_no_calendar_holds():
+    assert words.file_text("a.pdf", 5, None, NOW) == "PDF, 5 byte, data non indicata"
+
+
+def files_of(**given):
+    return page(ConversationState("id", False, Limits(8, None, None), ()), **given)["files"]
+
+
+def test_the_files_without_a_workspace():
+    assert files_of() == {"folder": None, **NO_FILES}
+
+
+def test_no_files_yet():
+    assert files_of(folder=FOLDER, listing=Listing((), 0)) == {"folder": str(FOLDER), **NO_FILES}
+
+
+def test_the_files_listed():
+    listing = Listing((WorkspaceFile("sub/a\u202eb.pdf", 24_000, NOW), WorkspaceFile("<b>.docx", 5, NOW - timedelta(days=1))), 2)
+    assert files_of(folder=FOLDER, listing=listing, now=NOW) == {
+        "folder": str(FOLDER),
+        "list": [
+            {"name": "sub/a b.pdf", "path": "sub/a\u202eb.pdf", "text": "PDF, 24 KB, oggi alle 12:00"},
+            {"name": "<b>.docx", "path": "<b>.docx", "text": "DOCX, 5 byte, ieri alle 12:00"},
+        ],
+        "more": False,
+        "problem": None,
+    }
+
+
+def test_more_files_than_those_listed():
+    assert files_of(folder=FOLDER, listing=Listing((WorkspaceFile("a.pdf", 5, NOW),), 2))["more"] is True
+
+
+def test_a_workspace_that_cannot_be_read():
+    problem = "Non riesco a leggere la cartella dei file."
+    assert files_of(folder=FOLDER) == {"folder": str(FOLDER), **NO_FILES, "problem": problem}
+
+
+def test_a_workspace_read_in_part_shows_what_there_is_and_says_so():
+    shown = files_of(folder=FOLDER, listing=Listing((WorkspaceFile("a.pdf", 5, NOW),), 1, partial=True))
+    assert [file["path"] for file in shown["list"]] == ["a.pdf"]
+    assert shown["problem"] == "Non riesco a leggere una parte della cartella dei file: qui può mancare qualcosa."
+
+
+def created(path, id="c1"):
+    return ok(call("crea_documento", {"markdown": "# A", "formato": "pdf", "nome": "a"}, id), path)
+
+
+def documents_of(exchange, there=lambda path: True):
+    return page(ConversationState("id", False, Limits(8, None, None), (exchange,)), there=there)["exchanges"][0]["documents"]
+
+
+def document(path, there=True):
+    return {"name": path, "path": path, "there": there}
+
+
+def test_the_documents_of_a_request_once_each():
+    exchange = ended(created("b.pdf"), created("sub/a.pdf"), created("b.pdf"), ok(call("save_note"), '"c.pdf"'))
+    assert documents_of(exchange) == [document("b.pdf"), document("sub/a.pdf")]
+
+
+def test_a_document_no_longer_there():
+    exchange = ended(created("a.pdf"), created("b.pdf"))
+    assert documents_of(exchange, lambda path: path == "b.pdf") == [document("a.pdf", there=False), document("b.pdf")]
+
+
+def test_the_documents_of_a_request_in_progress_or_failed_later():
+    call_, result = created("a.pdf")
+    turns = (Turn(1, [call_], [result], None),)
+    in_progress = Exchange("Richiesta", turns=turns, current=(Outcome(*created("b.pdf")),))
+    failed = Exchange("Richiesta", turns=turns, failure=Failure(Fault.UNEXPECTED, "RuntimeError"))
+    assert documents_of(in_progress) == [document("a.pdf"), document("b.pdf")]
+    assert documents_of(failed) == [document("a.pdf")]
+
+
+def test_the_step_of_a_document():
+    (step,) = by_hand(created("riepilogo.pdf"))["steps"]
+    assert step == {"status": "done", "text": "Ha creato il documento riepilogo.pdf", "detail": None}
+
+
+def test_a_document_not_created_is_told_by_its_step_alone():
+    why = 'the name is already there, and nothing is replaced: choose another one, not "a.pdf"'
+    exchange = by_hand(bad(call("crea_documento"), why))
+    assert exchange["steps"] == [{"status": "failed", "text": "Documento non creato", "detail": why}]
+    assert exchange["documents"] == []

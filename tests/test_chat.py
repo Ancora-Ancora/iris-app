@@ -9,6 +9,7 @@ import textwrap
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -19,6 +20,7 @@ from iris.harness.gateway import LLMProvider, ProviderError
 from iris.harness.sample import EXCHANGES, SYSTEM, SampleProvider, simulated_summary
 from iris.harness.scripted import FakeClock, ScriptedProvider, answer, calls
 from iris.harness.turn_controller import TurnController
+from iris.workspace.workspace import Workspace
 
 NOTE = ("save_note", {"content": "Buy milk"})
 MESSAGE = ("send_message", {"to": "marta", "text": "Arrivo alle 8"})
@@ -296,6 +298,41 @@ def test_a_line_that_only_starts_like_a_command_is_sent(script, pipe, line):
     assert request_of(provider.requests[0]) == line
 
 
+# Created documents
+
+
+def test_a_document_is_said_at_once_and_at_the_end(script, pipe, monkeypatch):
+    pdf = ("crea_documento", {"markdown": "# Riepilogo", "formato": "pdf", "nome": "riepilogo"})
+    script(calls(pdf), answer("È in riepilogo.pdf."))
+    said = io.StringIO()  # both streams, to see the order
+    monkeypatch.setattr(sys, "stdout", said)
+    monkeypatch.setattr(sys, "stderr", said)
+    pipe("Prepara il riepilogo\n")
+    assert main([]) == 0
+    path = Workspace.for_user("local").folder / "riepilogo.pdf"
+    lines = said.getvalue().splitlines()
+    assert lines.index(f"[document created: {path}]") < lines.index("È in riepilogo.pdf.")
+    assert lines[-2:] == ["[documents created, real files on this computer]", f"  {path}"]
+    assert "[no effects]" not in lines
+
+
+@pytest.mark.parametrize("name", ["riepilogo  di  marzo.pdf", "spesa\u00a0marzo.pdf", "famiglia 👩\u200d💻.pdf"])
+def test_the_path_said_is_the_one_of_the_document(script, pipe, capsys, name):
+    script(calls(("crea_documento", {"markdown": "# Riepilogo", "formato": "pdf", "nome": name})), answer("Fatto."))
+    pipe("Prepara il riepilogo\n")
+    assert main([]) == 0
+    [said] = re.findall(r"^\[document created: (.*)\]$", capsys.readouterr().err, re.MULTILINE)
+    assert Path(said).name == name and Path(said).is_file()
+
+
+def test_the_path_said_does_not_harm_the_terminal(script, pipe, capsys, monkeypatch, tmp_path):
+    monkeypatch.setenv("IRIS_FILES", str(tmp_path / "a\x1b[2J\nb"))
+    script(calls(("crea_documento", {"markdown": "# Riepilogo", "formato": "pdf", "nome": "x"})), answer("Fatto."))
+    pipe("Prepara il riepilogo\n")
+    assert main([]) == 0
+    assert f"[document created: {tmp_path}/a [2J b/local/lavoro/x.pdf]" in capsys.readouterr().err.splitlines()
+
+
 # End of the chat
 
 
@@ -380,9 +417,9 @@ def second_interruption(monkeypatch):
     """A Ctrl-C that arrives when the chat is about to print the effects."""
     real = iris.chat.print_kept_effects
 
-    def interrupted(kept, before):
+    def interrupted(kept, before, documents):
         signal.raise_signal(signal.SIGINT)
-        real(kept, before)
+        real(kept, before, documents)
 
     monkeypatch.setattr(iris.chat, "print_kept_effects", interrupted)
 
@@ -541,13 +578,13 @@ def test_too_much_protected_content(script, pipe, capsys, monkeypatch):
     monkeypatch.setenv("IRIS_MAX_TOOL_RESULT_TOKENS", "500")
     provider = script(answer("ok"))
     pipe("!" + "keep this " * 250 + "\n" + "!" + "and this " * 250 + "\nTwo\n")
-    assert main(["--budget", "3980"]) == 0
+    assert main(["--budget", "4294"]) == 0
     captured = capsys.readouterr()
     assert len(provider.requests) == 1
     assert captured.out.count("the context does not fit its budget") == 2
     lines = captured.err.splitlines()
     assert lines.count(HINT) == 2
-    assert lines[lines.index(HINT) - 1].startswith("stop: error (context budget of 3980 tokens")
+    assert lines[lines.index(HINT) - 1].startswith("stop: error (context budget of 4294 tokens")
 
 
 def test_no_hint_for_another_error(script, pipe, capsys):

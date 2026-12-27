@@ -28,6 +28,7 @@ from iris.live_conversation import (
 from iris.mock_backend.store import Store
 from iris.schemas.context import BUDGET_EXCEEDED, ContextPolicy
 from iris.schemas.run import StopReason
+from iris.workspace.workspace import Workspace
 from tests.fakes import Answering
 
 WAIT = 5  # seconds: the most a test with real threads waits for an event
@@ -1035,3 +1036,23 @@ def test_a_yes_and_a_restart_while_the_run_wakes_never_send(stores, monkeypatch)
     spawn.wait()
     assert stores[0].list_messages() == []
     assert len(provider.requests) == 1
+
+
+# Created documents
+
+PDF = ("crea_documento", {"markdown": "# Riepilogo", "formato": "pdf", "nome": "riepilogo"})
+
+
+def test_the_documents_created_outlive_their_conversation(tmp_path):
+    workspace = Workspace(tmp_path / "files", "anna")
+    live = opened(Model(calls(PDF), answer("Fatto.")), workspace=workspace)
+    ask(live, "Prepara il riepilogo")
+    live.restart(live.state().id)
+    assert live.created() == (workspace.folder / "riepilogo.pdf",)
+
+
+def test_without_a_workspace_nothing_is_created():
+    live = opened(Model(calls(PDF), answer("Non posso.")))
+    exchange = ask(live, "Prepara il riepilogo")
+    assert "unknown tool crea_documento" in exchange.turns[0].results[0].error
+    assert live.created() == ()

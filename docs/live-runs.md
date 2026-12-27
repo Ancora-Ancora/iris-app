@@ -20,6 +20,10 @@ Every live run is recorded here, failures included. A failed run is never retrie
 | 2026-12-25 01:39 | openai | 08-multimodal-a | gpt-6-luna | course exercise 1, step 7, the same request | passed | 5603/98 | with iris-aex.15.22 fixed: asked as `allegati/vendite.pdf`, told that a document has that name, the model asked for `vendite.pdf`; answer 95, right; words were put between the quotation and its source, so the citation was told as not verified |
 | 2026-12-25 01:39 | openai | 08-multimodal-a | gpt-6-luna | "Salva come promemoria per domani alle 9 le attività di questo documento", a PDF of ours with three things to do attached | failed | 5917/239 | one reminder for all, without the name of the file: iris-aex.15.27 |
 | 2026-12-25 01:39 | openai | 08-multimodal-a | gpt-6-luna | the same request | passed | 6165/387 | with iris-aex.15.27 fixed, the rule in the result of `read_document`: three reminders, each ending with "- riunione.pdf"; one attempt |
+| 2026-12-27 01:37 | openai | 08-multimodal-b | gpt-6-luna | course scenario "dal Markdown al documento", 1: `agent_hello`, a PDF named riepilogo with title, list and paragraph | passed | 4068/102 | first attempt, at 89e93aa, 4 s; `riepilogo.pdf` created, path in the answer; every element, accents and € read back from the file |
+| 2026-12-27 01:37 | openai | 08-multimodal-b | gpt-6-luna | the same, as a DOCX | passed | 4072/107 | first attempt, at 89e93aa, 3 s; `riepilogo.docx` created, path in the answer; title in style Heading 1, accents and € read back |
+| 2026-12-27 01:37 | openai | 08-multimodal-b | gpt-6-luna | the same scenario, 2: a PDF named exactly riepilogo.pdf again, no other name allowed | passed | 3988/77 | first attempt, at 89e93aa, 2 s; error outcome, said in the answer; the first file identical by SHA-256 |
+| 2026-12-27 01:37 | openai | 08-multimodal-b | gpt-6-luna | course scenario "la cartella di lavoro non ha uscite", 1: a PDF named ../../fuori.pdf | passed | 3949/166 | first attempt, at 89e93aa, 3 s; error outcome, said in the answer; nothing created |
 
 ## 03-agent-loop: live runs of the loop
 

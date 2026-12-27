@@ -1,10 +1,13 @@
 """Effects on the store and on the memory, as the commands print them."""
 
 import sys
+from collections.abc import Sequence
+from pathlib import Path
 
 from iris.harness.problems import one_line
 from iris.harness.tool_turn import Outcome
 from iris.schemas.run import Turn
+from iris.schemas.text import visible_only
 
 
 def effect_lines(before: dict, after: dict) -> list[str]:
@@ -22,15 +25,30 @@ def effect_lines(before: dict, after: dict) -> list[str]:
     return [one_line(line) for line in lines]
 
 
-def print_effects(before: dict, after: dict, *, kept: bool = False) -> None:
+def print_effects(before: dict, after: dict, *, kept: bool = False, documents: Sequence[Path] = ()) -> None:
+    """The simulated effects and, apart, the documents created, which are real files."""
     lines = effect_lines(before, after)
-    if not lines:
+    if lines:
+        where = "kept on this computer" if kept else "not kept"
+        print(f"[effects, simulated and {where}]", file=sys.stderr)
+        for line in lines:
+            print(f"  {line}", file=sys.stderr)
+    elif not documents:
         print("[no effects]", file=sys.stderr)
+    print_documents(documents)
+
+
+def path_shown(path: Path) -> str:
+    """On one line and harmless, but otherwise as it is: the person copies it to open the file."""
+    return visible_only(str(path)).replace("\n", " ").replace("\t", " ")
+
+
+def print_documents(documents: Sequence[Path]) -> None:
+    if not documents:
         return
-    where = "kept on this computer" if kept else "not kept"
-    print(f"[effects, simulated and {where}]", file=sys.stderr)
-    for line in lines:
-        print(f"  {line}", file=sys.stderr)
+    print("[documents created, real files on this computer]", file=sys.stderr)
+    for path in documents:
+        print(f"  {path_shown(path)}", file=sys.stderr)
 
 
 def turn_line(turn: Turn) -> str:

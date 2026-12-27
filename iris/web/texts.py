@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
+from pathlib import PurePosixPath
 
 NOTICE_COMPACTED = "I messaggi più vecchi sono stati riassunti. IRIS può ancora rileggerli."
 NOTICE_RESTARTED = "Ho ricominciato con l'essenziale: il resto posso ancora rileggerlo."
@@ -40,6 +41,8 @@ READ_FROM_IMAGE = "letta da un'immagine"
 NOT_VERIFIED = "Citazione non verificata"
 INDEX_OF_ANOTHER_MODEL = "I documenti vanno indicizzati di nuovo: il modello è cambiato."
 INDEX_WITHOUT_KEY = "IRIS non può cercare nei documenti: serve una chiave di OpenAI."
+FILES_UNREADABLE = "Non riesco a leggere la cartella dei file."
+FILES_PARTLY_READ = "Non riesco a leggere una parte della cartella dei file: qui può mancare qualcosa."
 INDEX_UNREADABLE = "Non riesco a leggere i documenti indicizzati. Prova a indicizzarli di nuovo."
 
 _KINDS = {"event": "Evento", "decision": "Decisione", "person": "Persona", "detail": "Dettaglio"}
@@ -73,6 +76,29 @@ def day_text(day: date | None) -> str:
 
 def document_text(day: date | None, segments: int) -> str:
     return f"{day_text(day)}, {'1 segmento' if segments == 1 else f'{number(segments)} segmenti'}"
+
+
+def _size(value: int) -> str:
+    """By thousands, as the limit of an Attachment."""
+    if value < 1_000:
+        return f"{value} byte"
+    if value < 999_500:  # from there on it would be rounded to 1000 KB
+        return f"{value / 1_000:.0f} KB"
+    return f"{value / 1_000_000:.1f}".removesuffix(".0").replace(".", ",") + " MB"
+
+
+def file_text(path: str, size: int, modified: datetime | None, now: datetime) -> str:
+    """`PDF, 24 KB, oggi alle 10:32`; both moments are in the computer's time zone."""
+    kind = PurePosixPath(path).suffix.removeprefix(".").upper() or "File"
+    if modified is None:
+        when = UNDATED
+    elif modified.date() == now.date():
+        when = f"oggi alle {modified:%H:%M}"
+    elif modified.date() == now.date() - timedelta(days=1):
+        when = f"ieri alle {modified:%H:%M}"
+    else:
+        when = date_text(modified)
+    return f"{kind}, {_size(size)}, {when}"
 
 
 def source_title(name: str, day: date | None, page: int | None = None, seen: bool = False) -> str:
@@ -216,7 +242,10 @@ def step_text(
         if done:
             return f"Ha letto {file}" if file else "Ha letto un documento"
         return f"Lettura di {file} non riuscita" if file else "Lettura non riuscita"
+    if tool == "crea_documento" and done and file:
+        return f"Ha creato il documento {file}"
     fixed = {
+        "crea_documento": ("Ha creato un documento", "Documento non creato"),
         "save_note": ("Ha salvato una nota", "Nota non salvata"),
         "set_reminder": ("Ha creato un promemoria", "Promemoria non creato"),
         "remember": ("Ha aggiunto un ricordo", "Ricordo non salvato"),

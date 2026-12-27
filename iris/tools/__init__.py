@@ -8,6 +8,7 @@ from iris.harness.memory import MemoryStore
 from iris.mock_backend.store import Store
 from iris.rag.retriever import Retriever
 from iris.tools import (
+    documents,
     read_archive,
     read_document,
     recall,
@@ -30,12 +31,14 @@ def build_registry(
     retriever: Retriever | None = None,
     web: tuple[ToolSpec, Callable[..., str]] | None = None,
     reader: Callable[..., str] | None = None,
+    writer: Callable[..., str] | None = None,
 ) -> ToolRegistry:
     """A registry with the five tools on the given store.
 
     With an archive also read_archive; with a memory also remember and update_profile; with
-    a retriever also search_docs; with a `reader`, made by read_document, also that one. Without a memory recall has nothing to find. `web` is the real
-    search, in place of the simulated one.
+    a retriever also search_docs; with a `reader`, made by read_document, also that one; with
+    a `writer`, made by documents, also crea_documento. Without a memory recall has nothing to
+    find. `web` is the real search, in place of the simulated one.
     """
     registry = ToolRegistry()
     known = memory if memory is not None else MemoryStore(Database())
@@ -47,6 +50,8 @@ def build_registry(
         registry.register(read_archive.SPEC, read_archive.make(archive))
     if reader is not None:
         registry.register(read_document.SPEC, reader)
+    if writer is not None:
+        registry.register(documents.SPEC, writer)
     if memory is not None:
         registry.register(remember.SPEC, remember.make(memory))
         registry.register(update_profile.SPEC, update_profile.make(memory))

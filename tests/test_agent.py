@@ -207,7 +207,7 @@ def test_only_the_packages_asked_for_are_imported():
     from pathlib import Path
 
     asked = {re.split(r"[\[<>=]", line)[0].replace("-", "_") for line in Path("requirements.txt").read_text().split()}
-    known = asked - {"pillow"} | {"PIL", "iris"} | sys.stdlib_module_names
+    known = asked - {"pillow", "python_docx", "markdown_it_py"} | {"PIL", "docx", "markdown_it", "iris"} | sys.stdlib_module_names
     known |= {"pypdfium2", "pydantic_core", "starlette"}  # brought by pdfplumber, pydantic and fastapi
     imported = set()
     for file in Path("iris").rglob("*.py"):

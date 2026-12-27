@@ -3,7 +3,7 @@
 Python code repo of IRIS. Specs, ADRs and the roadmap live in the orchestrator repo, not here.
 Everything written here (code, comments, docs, commits) is in English. Italian, what the person
 reads in the page, is written only in `iris/web/texts.py`, `iris/web/static/index.html` and the
-demo of the page (`iris/demo_pagina.py`), with these exceptions: `UNDATED` of `iris/rag/citations.py`, which the course fixes, and three names of the Attachments, the folder `allegati/`, the option `--allegato` and the file name `allegato`; the evaluation cases (`evals/`) and the example data of the
+demo of the page (`iris/demo_pagina.py`), with these exceptions: `UNDATED` of `iris/rag/citations.py`, which the course fixes, and three names of the Attachments, the folder `allegati/`, the option `--allegato` and the file name `allegato`; `crea_documento` with its arguments `formato` and `nome`, and the folder `lavoro`; the evaluation cases (`evals/`) and the example data of the
 demos and tests are in Italian too, as the person's requests are.
 
 ## Commands
@@ -27,7 +27,7 @@ python3 -m venv .venv                  # where ensurepip is missing or python3 i
 .venv/bin/python -m iris.demo_memoria  # memory demo, no key, no network, on a new temporary file; also: selettiva, utenti, ripresa
 .venv/bin/python -m iris.rag.ingest     # index the documents of documenti/ (needs OPENAI_API_KEY, sends the texts to OpenAI: only on request); FILE ... for these only, --anew for everything again; pages of PDFs and images go to the model, at most --max-pages (50)
 .venv/bin/python -m iris.demo_conoscenza  # documents demo, no key, no network; also: citazione, assente, versioni
-.venv/bin/python -m iris.demo_multimodale  # the two Readings of a document, no key, no network
+.venv/bin/python -m iris.demo_multimodale  # the two Readings of a document, no key, no network; also: cartella, documenti
 .venv/bin/python -m iris.runtime.telemetry  # what the recorded runs did and cost, no key; --days N, or the start of a run id for its trace
 .venv/bin/python -m iris.demo_verifica budget  # run budget demo, no key, no network; also: percorso, completamento
 .venv/bin/python -m iris.runtime.verification  # the evaluation suite, simulated model, no key; --dir, --trace RUN; --live asks the real model: only on request
@@ -41,7 +41,7 @@ Configuration: `OPENAI_API_KEY` (or `ANTHROPIC_API_KEY`, or an `ant auth login` 
 limits of an agent run (whole numbers above 0, else `ConfigError`); `IRIS_CONTEXT_MAX_TOKENS` (default 100000, the budget of one request) and
 `IRIS_MAX_TOOL_RESULT_TOKENS` (default 2000, at least 500, the size above which a Tool result is archived); `IRIS_COMPACT_THRESHOLD` (default 0.8, a number from 0 to 1: the share of the budget above which the older conversation is to be summarised; 1 = off) and
 `IRIS_KEEP_RECENT` (default 6, a whole number 0 or more: the latest messages kept as they are); `load_settings` takes the override key `context_max_tokens`, and
-`context_policy(settings)` builds the `ContextPolicy`; `IRIS_DB` (default `data/iris.sqlite3` in the project) and `IRIS_USER` (default `local`): the file and the Owner of what is kept; `IRIS_BUDGET_MAX_TOKENS`, `IRIS_BUDGET_MAX_COST` (dollars) and `IRIS_PRICES` (`model=input/output,...`, dollars per million tokens), all unset by default: the budget of each run; `IRIS_DOCS` (default `documenti/`), `IRIS_INDEX` (default `data/knowledge/`), `IRIS_EMBEDDING_MODEL` (default `text-embedding-3-small`) and `IRIS_RETRIEVAL_MIN_SCORE` (default 0.3, from -1 to 1): the documents; `IRIS_FILES` (default `data/files/`) and `IRIS_READINGS` (default `data/readings/`): the Attachments and the pages transcribed; `IRIS_WEB_SEARCH` (`simulated` by default, or `openai`): the search of `search_web`; precedence CLI > environment > `.env` > default;
+`context_policy(settings)` builds the `ContextPolicy`; `IRIS_DB` (default `data/iris.sqlite3` in the project) and `IRIS_USER` (default `local`): the file and the Owner of what is kept; `IRIS_BUDGET_MAX_TOKENS`, `IRIS_BUDGET_MAX_COST` (dollars) and `IRIS_PRICES` (`model=input/output,...`, dollars per million tokens), all unset by default: the budget of each run; `IRIS_DOCS` (default `documenti/`), `IRIS_INDEX` (default `data/knowledge/`), `IRIS_EMBEDDING_MODEL` (default `text-embedding-3-small`) and `IRIS_RETRIEVAL_MIN_SCORE` (default 0.3, from -1 to 1): the documents; `IRIS_FILES` (default `data/files/`) and `IRIS_READINGS` (default `data/readings/`): the Attachments and the Created documents, and the pages transcribed; `IRIS_WEB_SEARCH` (`simulated` by default, or `openai`): the search of `search_web`; precedence CLI > environment > `.env` > default;
 an empty value counts as unset. See `README.md`.
 
 ## Rules
@@ -58,7 +58,7 @@ an empty value counts as unset. See `README.md`.
 - Runtime dependencies are limited to `openai`, `anthropic` (ADR-0003), `pydantic` v2 (ADR-0004:
   domain schemas and output validation), `jsonschema` (ADR-0005: tool arguments), `fastapi` and
   `uvicorn` (ADR-0009: the page of `iris.web`), `langchain` and `langgraph` (ADR-0014: the loop) and `chromadb` (ADR-0015: the index of the documents) at exact
-  versions, `pdfplumber`, with the `pypdfium2` it brings, and `pillow` (ADR-0017: PDFs and images); development ones to `pytest` and `httpx2`, which the
+  versions, `pdfplumber`, with the `pypdfium2` it brings, and `pillow` (ADR-0017: PDFs and images), `reportlab`, `python-docx` and `markdown-it-py` (ADR-0019: the documents created); development ones to `pytest` and `httpx2`, which the
   test client of the server needs. No dotenv, no other agent framework.
 - Only `iris/harness/agent.py` imports the framework, and `AgentLoop.run` is the only way in. The model is
   reached through `LLMProvider`, so every Provider works in the loop; calls are handled in `after_model`, in
@@ -70,6 +70,8 @@ an empty value counts as unset. See `README.md`.
   index never writes on the disk, and a rebuild goes aside until `commit`. The model finds a passage of the documents with
   `search_docs`, offered when something is indexed, and opens a file with `read_document`, indexed or not; no other Tool reaches them. Tests, demos and simulated cases use `WordEmbeddings` (`iris/rag/scripted.py`).
   The course's example documents are never copied here.
+- Created documents (ADR-0019): only `iris/harness/typeset.py` imports the libraries that read Markdown and write
+  PDF and DOCX, when first used; nothing the text names is opened.
 - Fixed course contracts, never rename or change signatures: `LLMProvider.complete(messages,
   tools=None) -> LLMResponse` (`iris/harness/gateway.py`); `LLMResponse`, `ToolCall`, `Usage`
   (`iris/schemas/llm.py`); `load_system_prompt(identity_path: str) -> str`
@@ -109,15 +111,21 @@ an empty value counts as unset. See `README.md`.
   `Chunk`, `ChunkPolicy`, `Citation`, `IngestReport` (`iris/schemas/knowledge.py`);
   `MediaRef(path, mime_type, pages)`, `ExtractMode`, `ExtractResult(content, source_ref, mode_used, cost_hint)`, `ContentPart(kind, payload)`
   (`iris/schemas/media.py`), `build_content(text, media)`, `extract(ref, mode)` (`iris/harness/multimodal.py`);
-  `SqliteStore(db, user_id)` with the operations of `Store` (`iris/mock_backend/sqlite_store.py`).
+  `SqliteStore(db, user_id)` with the operations of `Store` (`iris/mock_backend/sqlite_store.py`);
+  `Workspace.for_user(user_id)`, `.resolve(path)`, `.read_only()`, `OutsideWorkspace`
+  (`iris/workspace/workspace.py`); `crea_documento(markdown: str, formato: "pdf" | "docx", nome: str) -> str`, the
+  relative path (`iris/tools/documents.py`), whose Italian names and the folder `lavoro` are the course's.
 - Contents that are not only text: `Message.content` is a string or a list of `ContentPart`; whoever reads it outside
   the Providers uses `text_of` (`iris/schemas/media.py`). A message holds the name of an image, never its bytes, which
   `as_provider_dict` loads when a request leaves, by the `images` it is given (`Files.image` in the commands).
 - Reading (ADR-0017, `docs/reading.md`): only `iris/harness/pdf.py` imports the PDF libraries, behind one lock, and only
   `iris/harness/images.py` imports Pillow. `choose` sends nothing, `extract` asks the model a page at a time; the
   thresholds are proven on `tests/fixtures/media`, drawn by `python -m tests.draw_fixtures`, never copied from the course.
-- A path that comes from the model or from the page becomes a file only through `Files` (`iris/files.py`, ADR-0018), of
-  one Owner, whom the program names.
+- A path that comes from the model or from the page becomes a file only through `Files` (`iris/files.py`, ADR-0018) or,
+  for what IRIS produces, `Workspace` (`iris/workspace/workspace.py`), each of one Owner, whom the program names.
+  The page gives a file of the `Workspace` only as a download (`GET /api/files/`), one answer for every path that is not one.
+  The bytes of its mark `.iris` are a lasting format: changed, the Workspaces already there are no longer known. Only
+  `in_a_workspace` decides what is in a Workspace, and so is never a source.
 - The real web search (ADR-0016): `iris/real/web_search.py` declares the Tool and charges the budget (`RunBudget.spend`), a
   `WebSearch` (`iris/providers/openai_web_search.py`, the only one that knows the service) searches, `iris/real/pages.py` tells
   the page and the terminal which addresses were found. An address becomes a link only through `web_address`.

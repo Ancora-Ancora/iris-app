@@ -183,6 +183,38 @@ function drawSources(section, sources, pages) {
   section.querySelector("ul").replaceChildren(...sources.map(drawSource), ...pages.map(drawPage));
 }
 
+/**
+ * Bring a list of files of the Workspace up to date, each known by its path. Those that stay are not
+ * drawn again: a link in use keeps its focus. `fill` draws what a list says of a file beside its name.
+ */
+function drawFiles(list, template, files, fill) {
+  const focused = document.activeElement;
+  const there = new Map([...list.children].map((item) => [item.dataset.path, item]));
+  const named = new Set(files.map(({ path }) => path));
+  for (const [path, item] of there) if (!named.has(path)) item.remove();
+  files.forEach((file, i) => {
+    const { name, path } = file;
+    const item = there.get(path) ?? copy(template);
+    if (!there.has(path)) {
+      item.dataset.path = path;
+      item.querySelector(".title").textContent = item.querySelector(".which").textContent = name;
+      item.querySelector("a").href = `/api/files/${path.split("/").map(encodeURIComponent).join("/")}`;
+    }
+    fill(item, file);
+    if (list.children[i] !== item) list.insertBefore(item, list.children[i] ?? null);
+  });
+  if (focused !== document.activeElement && holds(focused)) focused.focus({ preventScroll: true }); // its item moved
+}
+
+/** The documents a request created, under its answer; one deleted since can only be named. */
+function drawDocuments(list, documents) {
+  drawFiles(list, "document", documents, (item, { there }) => {
+    item.querySelector("a").hidden = !there;
+    item.querySelector(".gone").hidden = there;
+  });
+  list.hidden = documents.length === 0;
+}
+
 /** Bring one exchange up to date in place, so that what the person unfolded stays so. */
 function fill(element, exchange) {
   const find = (name) => element.querySelector(`.${name}`);
@@ -198,6 +230,7 @@ function fill(element, exchange) {
   put(element, "answer", exchange.answer);
   put(element, "details", exchange.details);
   find("why").hidden = exchange.details === null;
+  drawDocuments(find("documents"), exchange.documents);
   drawSources(find("sources"), exchange.sources, exchange.pages);
   put(element, "steps-title", exchange.steps_title);
 
@@ -234,6 +267,17 @@ function drawPile(name, entries) {
   });
   while (list.children.length > entries.length) list.lastElementChild.remove();
   pile.hidden = entries.length === 0;
+}
+
+/** The files of the Workspace, with the folder they are in. */
+function drawWorkspace({ folder, list, more, problem }) {
+  byId("where-files").hidden = folder === null;
+  byId("folder").textContent = folder ?? "";
+  drawFiles(byId("my-files").querySelector("ul"), "file", list, (item, { text }) => put(item, "more", text));
+  byId("my-files").hidden = list.length === 0;
+  byId("more-files").hidden = !more;
+  byId("files-unreadable").hidden = problem === null;
+  byId("files-unreadable").textContent = problem ?? "";
 }
 
 /** The numbers of the last days and the latest Runs. */
@@ -322,7 +366,8 @@ function drawTurn({ title, message, calls }) {
 }
 
 /** Draw the views beside the Conversation, and what the menu says of them. */
-function drawViews({ waiting, records, outbox, memory, knowledge, runs, reports }) {
+function drawViews({ waiting, records, outbox, memory, knowledge, files, runs, reports }) {
+  drawWorkspace(files);
   drawRuns(runs);
   drawReports(reports);
   drawPile("waiting", waiting);

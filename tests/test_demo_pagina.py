@@ -14,9 +14,10 @@ import iris.demo_pagina as demo
 from iris.config import PROJECT_ROOT
 from iris.harness.compaction import SUMMARY_INSTRUCTIONS
 from iris.harness.gateway import ProviderError
-from iris.tools import send_message
+from iris.tools import documents, send_message
 from iris.web.server import create_app
 from iris.web.view import page
+from iris.workspace.workspace import Workspace
 from tests.fakes import Answering
 
 HERE = "http://localhost:8700"
@@ -206,20 +207,20 @@ def test_twenty_requests_summarise_without_a_restart(client):
 
 def test_main_says_the_model_is_simulated(monkeypatch, capsys):
     served = []
-    monkeypatch.setattr(demo, "serve", lambda live, listener, port, files: (served.append(port), listener.close()))
+    monkeypatch.setattr(demo, "serve", lambda live, listener, port, files, workspace: (served.append(port), listener.close()))
     port = free_port()
     before = signal.getsignal(signal.SIGINT)
     assert demo.main(["--port", str(port)]) == 0
     err = capsys.readouterr().err
     assert served == [port]
-    assert "simulated" in err and all(request in err for request in demo.REQUESTS)
+    assert "simulated" in err and all(request in err for request in (*demo.REQUESTS, demo.DOCUMENT_REQUEST))
     assert signal.getsignal(signal.SIGINT) is before
 
 
 def test_main_needs_no_environment(monkeypatch, capsys):
     for name in ("IRIS_PROVIDER", "IRIS_MODEL", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(demo, "serve", lambda live, listener, port, files: listener.close())
+    monkeypatch.setattr(demo, "serve", lambda live, listener, port, files, workspace: listener.close())
     assert demo.main(["--port", str(free_port())]) == 0
 
 
@@ -290,6 +291,46 @@ def test_ctrl_c_before_serving_ends_with_no_trace(monkeypatch, capsys, where):
 def test_the_readme_and_the_module_name_every_kind_of_request_to_try():
     readme = " ".join((PROJECT_ROOT / "README.md").read_text(encoding="utf-8").split())
     told = readme.split("Demo of the page:")[1].split("Page (`web-conversation`)")[0]
-    for words in ("something to remember", "a question on the documents", "an image or a PDF attached"):
+    for words in ("something to remember", "a question on the documents", "a summary in PDF", "an image or a PDF attached"):
         assert words in told
     assert "an image or a PDF attached" in " ".join(demo.__doc__.split())
+
+
+@pytest.fixture
+def with_workspace(tmp_path):
+    """The demo as its command serves it, but for the documents it searches and the Attachments."""
+    workspace = Workspace.for_user("local", root=tmp_path)
+    spawn = Answering(timeout=10)
+    spawn.live = demo.demo_live(pause=0, spawn=spawn, workspace=workspace)
+    app = create_app(spawn.live, 8700, workspace=workspace)
+    return TestClient(app, base_url=HERE, headers={"origin": HERE}), workspace
+
+
+def test_a_document_created_and_then_its_name_taken(with_workspace):
+    client, workspace = with_workspace
+    exchange = send(client, demo.DOCUMENT_REQUEST)
+    assert exchange["answer"] == "Ho preparato il riepilogo: riepilogo.pdf"
+    assert [step["text"] for step in exchange["steps"]] == ["Ha creato il documento riepilogo.pdf"]
+    assert exchange["documents"] == [{"name": "riepilogo.pdf", "path": "riepilogo.pdf", "there": True}]
+    data = (workspace.folder / "riepilogo.pdf").read_bytes()
+    assert data.startswith(b"%PDF") and client.get("/api/files/riepilogo.pdf").content == data
+
+    again = send(client, demo.DOCUMENT_REQUEST)
+    assert again["answer"] == "Non ho creato il documento: c'è già un file con quel nome."
+    assert [step["status"] for step in again["steps"]] == ["failed"] and again["documents"] == []
+    assert (workspace.folder / "riepilogo.pdf").read_bytes() == data
+
+
+def test_the_demo_with_a_workspace_still_summarises_and_never_restarts(with_workspace):
+    client, _ = with_workspace
+    shown = [send(client, text) for text in (*demo.REQUESTS, demo.MEMORY_REQUEST, demo.DOCUMENT_REQUEST) * 2]
+    notices = {e["notice"] for e in shown}
+    assert any(n and "riassunti" in n for n in notices) and not any(n and "ricominciato" in n for n in notices)
+
+
+def test_the_budget_of_the_demo_grows_by_the_tool_of_the_documents(tmp_path, monkeypatch):
+    budgets = []
+    monkeypatch.setattr(demo, "LiveConversation", lambda *args, policy, **options: budgets.append(policy.max_tokens))
+    demo.demo_live()
+    demo.demo_live(workspace=Workspace.for_user("local", root=tmp_path))
+    assert budgets[1] - budgets[0] == demo._tool_tokens(documents.SPEC)
