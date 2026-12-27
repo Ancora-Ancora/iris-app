@@ -108,6 +108,7 @@ def test_names(desk, nome, path):
     [
         "riepilogo.docx", "riepilogo.DOCX", ".nascosto", ".cartella/riepilogo", "cartella/", "cartella/.",
         " ", ".", "..", "x/..", "a\nb", "../../fuori.pdf", "/tmp/x.pdf", "collegamento.pdf", "fuori/x.pdf",
+        "\u3164", "\u2800", "\u200d", "\u3164.pdf", "cartella/\u3164", "\u3164/riepilogo",
     ],
 )  # fmt: skip
 def test_names_refused(desk, tmp_path, nome):

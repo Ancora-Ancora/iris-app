@@ -66,6 +66,9 @@ def _path(nome: str, formato: str) -> str:
     name = nome.strip()
     if not name or name.split("/")[-1] in ("", ".", ".."):  # `Path` would drop the end and write a file
         raise ToolError("the name is that of a folder or is blank: name the file")
+    *folders, last = Path(name).parts
+    if any(map(is_blank, (*folders, Path(last).stem))):
+        raise ToolError("a part of the name cannot be seen: write it with visible characters")
     if any(unicodedata.category(char) in ("Cc", "Zl", "Zp") for char in name):
         raise ToolError("the name is on one line, without control characters")
     if any(part.startswith(".") and part != ".." for part in Path(name).parts):  # `..` is the Workspace's to refuse
