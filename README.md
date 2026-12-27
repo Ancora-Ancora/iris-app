@@ -339,7 +339,7 @@ IRIS writes it from a text of its own with `crea_documento`.
 - A PDF cannot hold emoji, scripts such as Japanese, or text written from right to left such as Hebrew and Arabic: it
   is refused with the character. A DOCX can hold them.
 - They are drawn on this computer: nothing the text names is opened. IRIS neither searches nor reads them back, so it
-  never cites itself.
+  never cites itself, not even when `IRIS_FILES` and `IRIS_DOCS` are one inside the other.
 
 Web search (`07-framework-rag-c`): simulated, over four made up pages, unless you ask for the real one.
 

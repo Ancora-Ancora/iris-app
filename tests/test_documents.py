@@ -10,7 +10,7 @@ import pdfplumber
 import pytest
 
 from iris.config import load_settings
-from iris.files import open_files
+from iris.files import Outside, open_files
 from iris.gates.approval import ApprovalGate, deny_all
 from iris.harness.budget import Meter
 from iris.harness.context_archive import ContextArchive
@@ -19,7 +19,7 @@ from iris.harness.typeset import NotDrawable
 from iris.mock_backend.store import Store
 from iris.rag.embeddings import embedding_name
 from iris.rag.index import DocumentIndex
-from iris.rag.ingest import main
+from iris.rag.ingest import ingest, main
 from iris.rag.scripted import WordEmbeddings
 from iris.schemas.llm import ToolCall
 from iris.schemas.tools import RiskLevel
@@ -195,3 +195,28 @@ def test_never_a_source(tmp_path, monkeypatch):
     for path in ("riepilogo.pdf", "lavoro/riepilogo.pdf", str(workspace.folder / "riepilogo.pdf")):
         result = registry.execute(ToolCall("c", "read_document", json.dumps({"path": path})))
         assert result.error and not result.content
+
+
+@pytest.mark.parametrize("files, docs", [("documenti/files", "documenti"), ("files", "files/local/lavoro")])
+def test_never_a_source_when_the_folders_overlap(tmp_path, monkeypatch, capsys, files, docs):
+    monkeypatch.setenv("IRIS_DOCS", str(tmp_path / docs))
+    monkeypatch.setenv("IRIS_FILES", str(tmp_path / files))
+    monkeypatch.setenv("IRIS_INDEX", str(tmp_path / "knowledge"))
+    settings = load_settings()
+    for owner in (settings.user, "anna"):
+        assert Desk(Workspace.for_user(owner, root=settings.files_path)).create().error is None
+    created = Workspace.for_user(settings.user, root=settings.files_path).folder / "riepilogo.pdf"
+    own = settings.docs_path / "orari.md"
+    if docs == "documenti":
+        own.write_text("Apre alle 9.", encoding="utf-8")
+
+    monkeypatch.setattr("iris.rag.ingest.embeddings_from_config", lambda settings: WordEmbeddings())
+    main([])
+    main([str(created)])
+    assert "created by IRIS" in capsys.readouterr().err
+    index = DocumentIndex(settings.index_path, embedding_name(WordEmbeddings()))
+    assert set(index.digests()) == ({"orari.md"} if own.exists() else set())
+    assert "created by IRIS" in ingest([str(created)], index=index).errors[str(created)]
+
+    with pytest.raises(Outside):
+        open_files(settings).resolve(created.relative_to(settings.docs_path).as_posix())

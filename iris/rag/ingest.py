@@ -37,6 +37,7 @@ from iris.rag.index import DocumentIndex, IndexUnusable, writer
 from iris.schemas.knowledge import Chunk, ChunkPolicy, IngestReport, day
 from iris.schemas.media import PDF_TYPE, ExtractMode
 from iris.schemas.text import invisible, is_blank, visible_only
+from iris.workspace.workspace import is_created
 
 SUFFIXES = (".md", ".txt")
 MEDIA_SUFFIXES = (".pdf", ".png", ".jpg", ".jpeg", ".webp")
@@ -154,14 +155,20 @@ class _File:
 
 
 def _look(
-    paths: list[str], root: Path, known: dict[str, tuple[str, int]], policy: ChunkPolicy, readings: Readings, model: str
-) -> tuple[list[_File], dict[str, str]]:
-    """The files, each once, and the paths that name none. Nothing is sent, and nothing changes."""
+    paths: list[str], root: Path, known: dict[str, tuple[str, int]], policy: ChunkPolicy, readings: Readings, model: str,
+    files_path: Path | None = None,
+) -> tuple[list[_File], dict[str, str]]:  # fmt: skip
+    """The files, each once, and the paths that name none. Nothing is sent, and nothing changes.
+
+    `files_path` is the folder of the files, when one of the documents IRIS created could be named.
+    """
     files: dict[str, _File] = {}
     errors: dict[str, str] = {}
     for given in paths:
         try:
             source, path = _place(Path(given), root)
+            if files_path is not None and is_created(path, files_path):
+                raise _BadFile("created by IRIS, which never cites itself")
         except _BadFile as error:
             errors[given] = str(error)
             continue
@@ -325,15 +332,17 @@ def ingest(
     """
     if not paths:
         return IngestReport()
+    files_path = None
     if index is None or embeddings is None or root is None or provider is None or model is None or readings is None:
         settings = load_settings()
+        files_path = settings.files_path
         root = settings.docs_path if root is None else root
         embeddings = embeddings_from_config(settings) if embeddings is None else embeddings
         if index is None:  # not `or`: an empty one is false
             index = DocumentIndex(settings.index_path, embedding_name(embeddings))
         model = settings.model if model is None else model
         readings = Readings(settings.readings_path) if readings is None else readings
-    files, errors = _look(paths, root, index.digests(), policy, readings, model)
+    files, errors = _look(paths, root, index.digests(), policy, readings, model, files_path)
     if provider is None and _to_send(files):
         provider = create_provider(settings)
     return _ingest(files, errors, index, embeddings, policy, provider, model, readings)[0]
@@ -397,13 +406,14 @@ def _ingest(
     return IngestReport(files, segments, errors), failed
 
 
-def found_in(folder: Path) -> list[str]:
-    """The documents of the folder; hidden files and folders are left out."""
+def found_in(folder: Path, files_path: Path) -> list[str]:
+    """The documents of the folder, without hidden files and folders and without those IRIS created."""
     return sorted(
         str(path)
         for path in folder.rglob("*")
         if path.is_file() and path.suffix.lower() in SUFFIXES + MEDIA_SUFFIXES
         and not any(part.startswith(".") for part in path.relative_to(folder).parts)
+        and not is_created(path, files_path)
     )
 
 
@@ -411,7 +421,7 @@ def _run(paths: list[str], settings: Settings, anew: bool, most_pages: int) -> I
     folder, whole = settings.docs_path, not paths
     if whole and not folder.is_dir():
         raise ConfigError(f"{folder} is not a folder: make it and put the documents there")
-    paths = paths or found_in(folder)
+    paths = paths or found_in(folder, settings.files_path)
     embeddings = embeddings_from_config(settings)
     model = embedding_name(embeddings)
     readings = Readings(settings.readings_path)
@@ -425,7 +435,7 @@ def _run(paths: list[str], settings: Settings, anew: bool, most_pages: int) -> I
                 raise
         index = DocumentIndex(settings.index_path, model, anew=True) if anew or good is None else good
         try:
-            files, errors = _look(paths, folder, index.digests(), policy, readings, settings.model)
+            files, errors = _look(paths, folder, index.digests(), policy, readings, settings.model, settings.files_path)
             pages = _to_send(files)
             if pages > most_pages:
                 raise ConfigError(

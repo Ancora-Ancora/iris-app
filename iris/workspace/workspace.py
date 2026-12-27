@@ -168,6 +168,12 @@ class Workspace:
         return Listing(tuple(newest), len(found), partial)
 
 
+def is_created(path: Path, root: Path) -> bool:
+    """Whether the file, every link followed, is in the Workspace of any Owner under the folder of the files `root`."""
+    path, root = path.resolve(), root.resolve()
+    return path.is_relative_to(root) and path.relative_to(root).parts[1:2] == (FOLDER,)
+
+
 def _refused(path: str) -> bool:
     """What the text alone says is no path of a Workspace."""
     try:
