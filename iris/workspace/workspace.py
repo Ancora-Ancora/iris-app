@@ -17,7 +17,7 @@ from iris.harness.folders import owner_folder, private_folder, write_new
 FOLDER = "lavoro"
 _MARK = ".iris"  # in a Workspace with files: a folder of the person may have the same name and place
 _MARK_TEXT = b"IRIS writes its documents in this folder, and never searches them. Do not delete this file.\n"
-_LEFT_OUT = (".", "~$")  # hidden files, and those Office keeps beside a document while it is open
+LEFT_OUT = (".", "~$")  # hidden files, and those Office keeps beside a document while it is open
 _NOT_A_FOLDER = "a part of the path is a file, or a link that leads nowhere, not a folder: choose another path"
 
 
@@ -149,7 +149,7 @@ class Workspace:
                 with os.scandir(self._folder / inside) as entries:
                     for entry in entries:
                         path = f"{inside}/{entry.name}" if inside else entry.name
-                        if entry.name.startswith(_LEFT_OUT):
+                        if entry.name.startswith(LEFT_OUT):
                             continue
                         try:  # each question may ask the disk, and its error is of this file alone
                             if entry.is_symlink():
