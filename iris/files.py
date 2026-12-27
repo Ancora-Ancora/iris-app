@@ -1,6 +1,7 @@
 """The files of the Owner that IRIS may open: their Attachments and the documents.
 
-The only place where a path that comes from the model or from the page becomes a file.
+The only place where a path that comes from the model or from the page becomes one of them: the files IRIS
+produces are those of the `Workspace`.
 """
 
 from __future__ import annotations
