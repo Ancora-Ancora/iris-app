@@ -239,6 +239,13 @@ def test_links_and_images(format):
     assert "x.png" in text_of("![](x.png)", format)
 
 
+@both
+@pytest.mark.parametrize("address", ["file:///etc/passwd", "javascript:alert", "data:text/html,x"])
+def test_an_address_of_any_kind_is_only_text(address, format):
+    text = text_of(f"![una foto]({address}) e [testo]({address})", format)
+    assert f"una foto e testo ({address})" in " ".join(text.split())
+
+
 def test_links_are_not_active():
     markdown = "[testo](http://x.it/a) <http://y.it> [b](javascript:alert)"
     with pdfplumber.open(io.BytesIO(typeset(markdown, "pdf", "t"))) as pdf:

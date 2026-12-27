@@ -140,6 +140,7 @@ class _Reader:
         reader = MarkdownIt("commonmark", {"html": False, "maxNesting": _NESTING})
         reader.enable("table").disable("reference")  # a definition stays as text
         reader.normalizeLink = reader.normalizeLinkText = lambda url: url  # addresses as they are written
+        reader.validateLink = lambda url: True  # of any kind: none is ever opened, nor made active
         self.blocks: list[_Block] = []
         self._reader = reader
         self._lines = _LINE_END.sub("\n", markdown).split("\n")
