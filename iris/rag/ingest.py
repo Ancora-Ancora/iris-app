@@ -37,7 +37,7 @@ from iris.rag.index import DocumentIndex, IndexUnusable, writer
 from iris.schemas.knowledge import Chunk, ChunkPolicy, IngestReport, day
 from iris.schemas.media import PDF_TYPE, ExtractMode
 from iris.schemas.text import invisible, is_blank, visible_only
-from iris.workspace.workspace import is_created
+from iris.workspace.workspace import in_a_workspace
 
 SUFFIXES = (".md", ".txt")
 MEDIA_SUFFIXES = (".pdf", ".png", ".jpg", ".jpeg", ".webp")
@@ -163,7 +163,7 @@ def _look(
     for given in paths:
         try:
             source, path = _place(Path(given), root)
-            if is_created(path):
+            if in_a_workspace(path):
                 raise _BadFile("in the folder of the documents created by IRIS, which never cites itself")
         except _BadFile as error:
             errors[given] = str(error)
@@ -407,7 +407,7 @@ def found_in(folder: Path) -> list[str]:
         for path in folder.rglob("*")
         if path.is_file() and path.suffix.lower() in SUFFIXES + MEDIA_SUFFIXES
         and not any(part.startswith(".") for part in path.relative_to(folder).parts)
-        and not is_created(path)
+        and not in_a_workspace(path)
     )
 
 
@@ -415,6 +415,11 @@ def _run(paths: list[str], settings: Settings, anew: bool, most_pages: int) -> I
     folder, whole = settings.docs_path, not paths
     if whole and not folder.is_dir():
         raise ConfigError(f"{folder} is not a folder: make it and put the documents there")
+    if whole and in_a_workspace(folder):  # every document would be left out, and the index emptied
+        raise ConfigError(
+            f"{folder} is in a folder where IRIS writes its documents, which are never searched: nothing was done. "
+            "Keep your documents in another folder, and name it in IRIS_DOCS"
+        )
     paths = paths or found_in(folder)
     embeddings = embeddings_from_config(settings)
     model = embedding_name(embeddings)

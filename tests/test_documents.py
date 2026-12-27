@@ -265,3 +265,43 @@ def test_never_a_source_when_the_workspace_is_a_link_into_the_documents(tmp_path
     assert set(index.digests()) == {"orari.md"}
     with pytest.raises(Outside):
         open_files(settings).resolve(f"{created}/riepilogo.pdf")
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    """The settings of a person whose only document is orari.md."""
+    monkeypatch.setenv("IRIS_DOCS", str(tmp_path / "documenti"))
+    monkeypatch.setenv("IRIS_FILES", str(tmp_path / "files"))
+    monkeypatch.setenv("IRIS_INDEX", str(tmp_path / "knowledge"))
+    monkeypatch.setenv("IRIS_USER", "local")
+    monkeypatch.setattr("iris.rag.ingest.embeddings_from_config", lambda settings: WordEmbeddings())
+    settings = load_settings()
+    settings.docs_path.mkdir()
+    (settings.docs_path / "orari.md").write_text("Apre alle 9.", encoding="utf-8")
+    return settings
+
+
+def indexed(settings) -> set[str]:
+    return set(DocumentIndex(settings.index_path, embedding_name(WordEmbeddings())).digests())
+
+
+@pytest.mark.parametrize("place", [".", "documenti"])
+def test_a_file_named_as_the_mark_that_iris_did_not_write_hides_nothing(home, tmp_path, place):
+    (tmp_path / place / ".iris").write_text("the settings of another program", encoding="utf-8")
+    assert main([]) == 0
+    assert indexed(home) == {"orari.md"}
+    assert open_files(home).resolve("orari.md") == (home.docs_path / "orari.md").resolve()
+
+
+def test_a_folder_of_the_documents_that_is_a_workspace_is_told_and_the_index_stays(home, capsys):
+    assert main([]) == 0
+    (home.files_path / "local").mkdir(parents=True)
+    (home.files_path / "local" / "lavoro").symlink_to(home.docs_path)
+    assert Desk(Workspace.for_user("local", root=home.files_path)).create().error is None
+    capsys.readouterr()
+
+    assert main([]) == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert str(home.docs_path) in err and "where IRIS writes its documents" in err
+    assert indexed(home) == {"orari.md"}

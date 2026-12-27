@@ -19,7 +19,7 @@ from iris.harness.multimodal import build_content
 from iris.harness.pdf import BadPdf, Pdf
 from iris.schemas.media import PDF_TYPE, Content, ContentPart, MediaRef, how_to_save, image_label
 from iris.schemas.text import visible_only
-from iris.workspace.workspace import is_created
+from iris.workspace.workspace import in_a_workspace
 
 ATTACHMENTS = "allegati"
 MOST = 4  # Attachments of a request
@@ -168,7 +168,7 @@ class Files:
         """Judged with every link followed, but under the name given, as the index does; never one in a Workspace."""
         if self._docs is None or _inside(self._docs / path, self._docs) is None:
             return None
-        if is_created(self._docs / path):
+        if in_a_workspace(self._docs / path):
             return None
         return self._docs.resolve() / path
 

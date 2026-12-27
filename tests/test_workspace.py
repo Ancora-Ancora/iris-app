@@ -371,3 +371,22 @@ def test_a_date_no_calendar_holds_hides_no_file(ws, monkeypatch, seconds):
     assert [(file.path, file.modified and file.modified.timestamp()) for file in ws.files(10).files] == [
         ("odd.pdf", None), ("good.pdf", 1_000),
     ]  # fmt: skip
+
+
+@pytest.mark.parametrize("kind", ["file", "folder", "link that leads nowhere"])
+def test_no_document_where_another_thing_has_the_name_of_the_mark(ws, kind):
+    """It would leave the Workspace unmarked."""
+    ws.folder.mkdir(parents=True)
+    mark = ws.folder / ".iris"
+    if kind == "file":
+        mark.write_bytes(b"of another program")
+    elif kind == "folder":
+        mark.mkdir()
+    else:
+        mark.symlink_to(ws.folder / "missing")
+    before = disk(ws.folder)
+
+    with pytest.raises(WorkspaceError, match=r'"\.iris"'):
+        ws.create("sub/a.pdf", b"x")
+
+    assert disk(ws.folder) == before

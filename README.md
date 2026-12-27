@@ -341,7 +341,8 @@ IRIS writes it from a text of its own with `crea_documento`.
 - They are drawn on this computer: nothing the text names is opened. IRIS neither searches nor reads them back, so it
   never cites itself, not even when `IRIS_FILES` and `IRIS_DOCS` are one inside the other, or `lavoro/` is a link
   to a folder of your documents. It knows its folder by the hidden file `.iris` in it, and searches nothing in there:
-  do not delete that file, and give a link a folder of its own.
+  do not delete or change that file, and give a link a folder of its own. When `IRIS_DOCS` itself is such a folder,
+  indexing it is refused, and the index stays as it was.
 
 Web search (`07-framework-rag-c`): simulated, over four made up pages, unless you ask for the real one.
 

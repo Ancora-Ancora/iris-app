@@ -16,9 +16,14 @@ from iris.harness.folders import owner_folder, private_folder, write_new
 
 FOLDER = "lavoro"
 _MARK = ".iris"  # in a Workspace with files: a folder of the person may have the same name and place
+# It is how the mark is recognised: another text would no longer know the Workspaces already there.
 _MARK_TEXT = b"IRIS writes its documents in this folder, and never searches them. Do not delete this file.\n"
 LEFT_OUT = (".", "~$")  # hidden files, and those Office keeps beside a document while it is open
 _NOT_A_FOLDER = "a part of the path is a file, or a link that leads nowhere, not a folder: choose another path"
+_NOT_THE_MARK = (
+    f'the workspace holds something named "{_MARK}" that is not the file IRIS marks it with: '
+    "no document can be created until the person moves it away"
+)
 
 
 class WorkspaceError(Exception):
@@ -124,8 +129,11 @@ class Workspace:
             except FileExistsError:
                 raise NameTaken(path) from None
             try:
-                with suppress(FileExistsError):
+                try:
                     write_new(self._folder / _MARK, _MARK_TEXT)
+                except FileExistsError:
+                    if not _marked(self._folder):
+                        raise WorkspaceError(_NOT_THE_MARK) from None
             except BaseException:
                 target.unlink(missing_ok=True)
                 raise
@@ -176,12 +184,25 @@ class Workspace:
         return Listing(tuple(newest), len(found), partial)
 
 
-def is_created(path: Path) -> bool:
-    """Whether the file, every link followed, is in a folder that `create` marked as a Workspace, wherever that is.
+def in_a_workspace(path: Path) -> bool:
+    """Whether the file or folder, every link followed, is in a folder that `create` marked, or is that folder.
 
     The mark alone says it: a Workspace may be reached through a link, and lie outside the folder of the files.
     """
-    return any(os.path.isfile(folder / _MARK) for folder in path.resolve().parents)
+    path = path.resolve()
+    return any(_marked(folder) for folder in (path, *path.parents))
+
+
+def _marked(folder: Path) -> bool:
+    """By what the mark says: another program may give a file the same name."""
+    mark = folder / _MARK
+    try:
+        if not mark.is_file():  # opening a pipe would wait for ever
+            return False
+        with mark.open("rb") as file:
+            return file.read(len(_MARK_TEXT)) == _MARK_TEXT
+    except OSError:
+        return False
 
 
 def _refused(path: str) -> bool:
