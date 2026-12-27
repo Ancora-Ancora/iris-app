@@ -15,6 +15,7 @@ from iris.config import load_settings
 from iris.harness.folders import owner_folder, private_folder, write_new
 
 FOLDER = "lavoro"
+_LEFT_OUT = (".", "~$")  # hidden files, and those Office keeps beside a document while it is open
 _NOT_A_FOLDER = "a part of the path is a file, or a link that leads nowhere, not a folder: choose another path"
 
 
@@ -130,7 +131,7 @@ class Workspace:
         return target.relative_to(self._folder).as_posix()
 
     def files(self, most: int) -> Listing:
-        """The newest first, without hidden files and links; `partial` when others may be missing."""
+        """The newest first, without hidden files, links and lock files of Office; `partial` when others may be missing."""
         found: list[tuple[float, str, int]] = []
         partial = False
         folders = [""]
@@ -140,7 +141,7 @@ class Workspace:
                 with os.scandir(self._folder / inside) as entries:
                     for entry in entries:
                         path = f"{inside}/{entry.name}" if inside else entry.name
-                        if entry.name.startswith(".") or entry.is_symlink():
+                        if entry.name.startswith(_LEFT_OUT) or entry.is_symlink():
                             continue
                         if _refused(path):
                             partial = True  # no page could ask for it

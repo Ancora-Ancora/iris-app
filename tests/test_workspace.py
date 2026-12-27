@@ -327,11 +327,16 @@ def test_a_file_that_cannot_be_read_hides_no_other(ws, monkeypatch, folder, erro
 
 
 def test_what_is_left_out_on_purpose_is_not_missing(ws):
-    """Hidden files and links, whatever their name."""
+    """Hidden files, links whatever their name, and the lock files of Office."""
     ws.create("a.pdf", b"x")
     ws.create(".~a.pdf", b"x")
+    ws.create("sub/b.docx", b"x")
+    for lock in ("~$a.docx", "sub/~$b.docx"):  # Word has the document open
+        (ws.folder / lock).write_bytes(b"x")
     (ws.folder / "~link.pdf").symlink_to(ws.folder / "a.pdf")
-    assert not ws.files(10).partial
+    listing = ws.files(10)
+    assert sorted(file.path for file in listing.files) == ["a.pdf", "sub/b.docx"]
+    assert not listing.partial
 
 
 @pytest.mark.parametrize("seconds", [1e15, 1e18, -1e12])
