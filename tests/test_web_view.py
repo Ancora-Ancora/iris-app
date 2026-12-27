@@ -854,6 +854,12 @@ def test_a_workspace_that_cannot_be_read():
     assert files_of(folder=FOLDER) == {"folder": str(FOLDER), **NO_FILES, "problem": problem}
 
 
+def test_a_workspace_read_in_part_shows_what_there_is_and_says_so():
+    shown = files_of(folder=FOLDER, listing=Listing((WorkspaceFile("a.pdf", 5, NOW),), 1, partial=True))
+    assert [file["path"] for file in shown["list"]] == ["a.pdf"]
+    assert shown["problem"] == "Non riesco a leggere una parte della cartella dei file: qui può mancare qualcosa."
+
+
 def created(path, id="c1"):
     return ok(call("crea_documento", {"markdown": "# A", "formato": "pdf", "nome": "a"}, id), path)
 

@@ -51,7 +51,8 @@ class WorkspaceFile:
 @dataclass(frozen=True)
 class Listing:
     files: tuple[WorkspaceFile, ...]
-    total: int  # those there are, listed or not
+    total: int  # those found, listed or not
+    partial: bool = False  # a folder could not be read: there may be others
 
 
 class Workspace:
@@ -129,8 +130,9 @@ class Workspace:
         return target.relative_to(self._folder).as_posix()
 
     def files(self, most: int) -> Listing:
-        """The newest first, without hidden files, links and what is in a folder that cannot be read."""
+        """The newest first, without hidden files and links; `partial` when a folder in it cannot be read."""
         found: list[tuple[float, str, int]] = []
+        partial = False
         folders = [""]
         while folders:
             inside = folders.pop()
@@ -149,12 +151,12 @@ class Workspace:
             except FileNotFoundError:
                 continue
             except OSError as error:
-                if inside:  # one folder that cannot be read must not hide the others
-                    continue
-                raise _of_the_disk(error) from None
+                if not inside:
+                    raise _of_the_disk(error) from None
+                partial = True  # it must not hide the others, nor pass for empty
         found.sort(key=lambda file: (-file[0], file[1]))
         newest = (WorkspaceFile(path, size, _moment(when)) for when, path, size in found[:most])
-        return Listing(tuple(newest), len(found))
+        return Listing(tuple(newest), len(found), partial)
 
 
 def _refused(path: str) -> bool:

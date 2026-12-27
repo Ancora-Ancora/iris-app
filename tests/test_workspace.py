@@ -293,6 +293,7 @@ def test_a_folder_that_cannot_be_read_hides_no_other(ws, allowed):
         closed.chmod(0o700)
 
     assert sorted(file.path for file in listing.files) == ["a.pdf", "sub/c.pdf"]
+    assert listing.partial and not ws.files(10).partial
 
 
 @pytest.mark.parametrize("seconds", [1e15, 1e18, -1e12])

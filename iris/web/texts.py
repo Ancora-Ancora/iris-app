@@ -42,6 +42,7 @@ NOT_VERIFIED = "Citazione non verificata"
 INDEX_OF_ANOTHER_MODEL = "I documenti vanno indicizzati di nuovo: il modello è cambiato."
 INDEX_WITHOUT_KEY = "IRIS non può cercare nei documenti: serve una chiave di OpenAI."
 FILES_UNREADABLE = "Non riesco a leggere la cartella dei file."
+FILES_PARTLY_READ = "Non riesco a leggere una parte della cartella dei file: qui può mancare qualcosa."
 INDEX_UNREADABLE = "Non riesco a leggere i documenti indicizzati. Prova a indicizzarli di nuovo."
 
 _KINDS = {"event": "Evento", "decision": "Decisione", "person": "Persona", "detail": "Dettaglio"}

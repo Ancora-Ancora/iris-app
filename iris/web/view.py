@@ -423,6 +423,11 @@ def _knowledge(indexed: Indexed) -> dict:
 
 def _files(folder: Path | None, listing: Listing | None, now: datetime) -> dict:
     files = [] if listing is None else listing.files
+    problem = None
+    if listing is None:
+        problem = None if folder is None else texts.FILES_UNREADABLE
+    elif listing.partial:
+        problem = texts.FILES_PARTLY_READ
     return {
         "folder": None if folder is None else visible_only(str(folder)),
         "list": [
@@ -434,7 +439,7 @@ def _files(folder: Path | None, listing: Listing | None, now: datetime) -> dict:
             for file in files
         ],
         "more": listing is not None and listing.total > len(files),
-        "problem": texts.FILES_UNREADABLE if folder is not None and listing is None else None,
+        "problem": problem,
     }
 
 

@@ -23,6 +23,7 @@ HERE = "http://localhost:8700"
 FILES, STATE, REQUESTS = "/api/files/", "/api/conversation", "/api/requests"
 CREATED = ("crea_documento", {"markdown": "# Riepilogo", "formato": "pdf", "nome": "riepilogo"})
 NOT_READ = "Non riesco a leggere la cartella dei file."
+PARTLY_READ = "Non riesco a leggere una parte della cartella dei file: qui può mancare qualcosa."
 
 
 @pytest.fixture
@@ -103,6 +104,21 @@ def test_a_workspace_that_cannot_be_read_leaves_the_conversation(client, ws):
     state = client.get(STATE).json()
     assert state["files"] == {"folder": str(ws.folder), "list": [], "more": False, "problem": NOT_READ}
     assert state["exchanges"][0]["answer"] == "Fatto"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every folder")
+@pytest.mark.parametrize("closed", [".", "sub"])
+def test_files_that_cannot_be_read_are_never_no_files(client, ws, closed):
+    """The Workspace that can be opened but not entered shows its subfolders, not what they hold."""
+    ws.create("sub/a.pdf", b"x")
+    folder = ws.folder / closed
+    folder.chmod(0o400)
+    try:
+        seen = listed(client)
+    finally:
+        folder.chmod(0o700)
+    assert (seen["list"], seen["problem"]) == ([], PARTLY_READ)
+    assert [file["path"] for file in listed(client)["list"]] == ["sub/a.pdf"]
 
 
 def test_whatever_the_listing_meets_leaves_the_conversation(client, monkeypatch):
