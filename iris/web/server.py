@@ -24,6 +24,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
+from starlette.convertors import PathConvertor, register_url_convertor
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -166,6 +167,34 @@ def _file_at(workspace: Workspace | None, path: str) -> Path | None:
     return found if os.path.isfile(found) else None  # unlike `Path.is_file`, never an error
 
 
+class _AnyPath(PathConvertor):
+    """Also one with line breaks, which a name can hold and `path` leaves to no route."""
+
+    regex = "(?s:.*)"
+
+
+register_url_convertor("any_path", _AnyPath())
+
+
+class _Download(FileResponse):
+    """A file that is opened only once the handler has returned: one that cannot be opened then is not there."""
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        started = False
+
+        async def send_noting(message: Message) -> None:
+            nonlocal started
+            started = True
+            await send(message)
+
+        try:
+            await super().__call__(scope, receive, send_noting)
+        except (OSError, RuntimeError):  # the second is how a file gone meanwhile is told
+            if started:
+                raise
+            raise LookupError("no file") from None
+
+
 def create_app(
     live: LiveConversation, port: int, files: Files | None = None, workspace: Workspace | None = None
 ) -> FastAPI:
@@ -236,13 +265,13 @@ def create_app(
     def one_report(name: str) -> JSONResponse:
         return JSONResponse(report_cases(reports.named(reports.REPORTS, name)))
 
-    @app.get("/api/files/{path:path}")
-    def download(path: str) -> FileResponse:
+    @app.get("/api/files/{path:any_path}")
+    def download(path: str) -> _Download:
         found = _file_at(workspace, path)
         if found is None:
             raise LookupError("no file")
         # The name asked, not that of where a link leads; no type the browser would open.
-        return FileResponse(found, media_type="application/octet-stream", filename=PurePosixPath(path).name)
+        return _Download(found, media_type="application/octet-stream", filename=PurePosixPath(path).name)
 
     @app.post("/api/attachments")
     async def attach(request: Request, name: str) -> Response:

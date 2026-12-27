@@ -14,6 +14,7 @@ from iris.harness.turn_controller import TurnController
 from iris.kept import kept_in
 from iris.live_conversation import LiveConversation
 from iris.schemas.context import ContextPolicy
+from iris.web import server
 from iris.web.server import create_app
 from iris.workspace.workspace import Workspace
 from tests.test_web_server import assert_forbidden, assert_protected
@@ -148,7 +149,7 @@ def test_downloaded_as_it_is(client, ws):
     assert_protected(response)
 
 
-@pytest.mark.parametrize("name", ["50%.pdf", "a%2Fb.pdf", "n#1.pdf", "ma?.pdf", "a+b.pdf", 'a"b;.html'])
+@pytest.mark.parametrize("name", ["50%.pdf", "a%2Fb.pdf", "a\nb.pdf", "a.pdf\n", "n#1.pdf", "ma?.pdf", "a+b.pdf", 'a"b;.html'])
 def test_names_with_characters_of_an_address(client, ws, name):
     ws.create(name, name.encode())
     status, headers, body = as_served(client, FILES + quote(name, safe=""))
@@ -186,7 +187,7 @@ def around(ws, tmp_path):
 REFUSED = [
     "..%2Fallegati%2Ffoto.png", "%2e%2e/allegati/foto.png", "%2Fetc%2Fpasswd", "/etc/passwd", "fuori.png",
     "fuori/foto.png", ".nascosto", ".cartella/x.pdf", "%2Ecartella%2Fx.pdf", "cartella", "cartella/", "manca.pdf",
-    "", "%20", ".", "%00", "%FF.pdf", "~", "x" * 5_000,
+    "", "%20", ".", "%00", "%0A", "manca%0A.pdf", "buono.pdf%0A", "%FF.pdf", "~", "x" * 5_000,
 ]  # fmt: skip
 
 
@@ -199,6 +200,36 @@ def test_not_found_with_one_answer_for_all(client, around, path):
 def test_not_found_also_for_a_program_that_is_no_browser(client, around, path):
     status, _, body = as_served(client, FILES + path)
     assert (status, json.loads(body)) == (404, {"error": "not_there"})
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens a file whatever its mode")
+def test_a_file_that_cannot_be_opened_is_not_there(client, around):
+    (around.folder / "buono.pdf").chmod(0)
+    assert as_served(client, FILES + "buono.pdf") == as_served(client, FILES + "manca.pdf")
+    assert_not_there(client.get(FILES + "buono.pdf"))
+
+
+@pytest.mark.parametrize("instead", [None, "folder"])
+def test_a_file_gone_after_the_check_is_not_there(client, around, monkeypatch, instead):
+    check = server._file_at
+
+    def checked_then_gone(workspace, path):
+        found = check(workspace, path)
+        if found is not None:
+            found.unlink()
+            if instead:
+                found.mkdir()
+        return found
+
+    missing = as_served(client, FILES + "manca.pdf")
+    monkeypatch.setattr(server, "_file_at", checked_then_gone)
+    assert as_served(client, FILES + "buono.pdf") == missing
+
+
+def test_a_part_of_a_file(client, ws):
+    ws.create("a.pdf", b"0123456789")
+    response = client.get(FILES + "a.pdf", headers={"range": "bytes=2-4"})
+    assert (response.status_code, response.content) == (206, b"234")
 
 
 @pytest.mark.parametrize("path", ["buono.pdf", ""])
