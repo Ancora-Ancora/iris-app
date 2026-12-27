@@ -35,6 +35,22 @@ def write_new(path: Path, data: bytes) -> None:
         raise
 
 
+def write_new_whole(path: Path, data: bytes) -> None:
+    """As `write_new`, and whoever reads finds all of it or nothing; not so on a disk without hard links."""
+    handle, beside = tempfile.mkstemp(prefix=".", dir=path.parent)
+    try:
+        with os.fdopen(handle, "wb") as file:
+            file.write(data)
+        try:
+            os.link(beside, path)
+        except FileExistsError:
+            raise
+        except OSError:
+            write_new(path, data)
+    finally:
+        Path(beside).unlink(missing_ok=True)
+
+
 def write_whole(path: Path, data: bytes) -> None:
     """Write beside it, then put it in place: whoever reads finds all of it or nothing."""
     handle, beside = tempfile.mkstemp(prefix=".", dir=path.parent)

@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from iris.config import load_settings
-from iris.harness.folders import owner_folder, private_folder, write_new
+from iris.harness.folders import owner_folder, private_folder, write_new, write_new_whole
 
 FOLDER = "lavoro"
 _MARK = ".iris"  # in a Workspace with files: a folder of the person may have the same name and place
@@ -130,7 +130,9 @@ class Workspace:
                 raise NameTaken(path) from None
             try:
                 try:
-                    write_new(self._folder / _MARK, _MARK_TEXT)
+                    if not _marked(self._folder):
+                        # Whole at once: another program that saw it in part would take it for a foreign file.
+                        write_new_whole(self._folder / _MARK, _MARK_TEXT)
                 except FileExistsError:
                     if not _marked(self._folder):
                         raise WorkspaceError(_NOT_THE_MARK) from None

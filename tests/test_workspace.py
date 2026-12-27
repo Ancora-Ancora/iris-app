@@ -215,13 +215,41 @@ def test_no_document_without_the_mark_of_the_workspace(ws, tmp_path, monkeypatch
     def full_for_the_mark(path, data):
         if path.name == ".iris":
             raise OSError(errno.ENOSPC, "No space left on device", str(path))
-        write_new(path, data)
+        write_new_whole(path, data)
 
-    write_new = workspace.write_new
-    monkeypatch.setattr(workspace, "write_new", full_for_the_mark)
+    write_new_whole = workspace.write_new_whole
+    monkeypatch.setattr(workspace, "write_new_whole", full_for_the_mark)
     with pytest.raises(WorkspaceError, match="No space left on device"):
         ws.create("a.pdf", b"x")
     assert not (tmp_path / "files").exists()
+
+
+def test_two_programs_write_the_first_document_at_the_same_moment(ws, monkeypatch):
+    """The mark is never seen in part: it would be taken for the file of another program."""
+    fdopen, opened = os.fdopen, []
+
+    def meanwhile(handle, *how):
+        opened.append(handle)
+        if len(opened) == 2:  # the document is written, the mark is about to be
+            ws.create("b.pdf", b"b")
+        return fdopen(handle, *how)
+
+    monkeypatch.setattr(os, "fdopen", meanwhile)
+    ws.create("a.pdf", b"a")
+
+    assert disk(ws.folder) == [".iris", "a.pdf", "b.pdf"]
+    assert workspace.in_a_workspace(ws.folder)
+
+
+def test_the_workspace_is_marked_on_a_disk_without_hard_links(ws, monkeypatch):
+    def refused(source, link):
+        raise PermissionError(errno.EPERM, "Operation not permitted", str(source))
+
+    monkeypatch.setattr(os, "link", refused)
+    ws.create("a.pdf", b"a")
+
+    assert disk(ws.folder) == [".iris", "a.pdf"]
+    assert workspace.in_a_workspace(ws.folder)
 
 
 @pytest.mark.parametrize("path", ["a.pdf/b.pdf", "a.pdf/nuova/b.pdf", "sub/a.pdf/b.pdf", "nowhere/b.pdf"])
