@@ -97,6 +97,16 @@ def test_a_name_that_is_not_utf_8_hides_no_other(client, ws):
     assert [file["path"] for file in listed(client)["list"]] == ["buono.pdf"]
 
 
+@pytest.mark.parametrize("name", [b"~bozza.pdf", b"a\\b.pdf", b"caff\xe8.pdf", b"~vecchi/m.pdf"])
+def test_files_with_a_name_that_is_refused_are_never_no_files(client, ws, name):
+    path = os.path.join(os.fsencode(ws.folder), name)
+    os.makedirs(os.path.dirname(path))
+    with open(path, "wb"):
+        pass
+    seen = listed(client)
+    assert (seen["list"], seen["problem"]) == ([], PARTLY_READ)
+
+
 def test_a_workspace_that_cannot_be_read_leaves_the_conversation(client, ws):
     ask(client)
     ws.folder.parent.mkdir(parents=True)

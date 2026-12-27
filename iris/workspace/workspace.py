@@ -52,7 +52,7 @@ class WorkspaceFile:
 class Listing:
     files: tuple[WorkspaceFile, ...]
     total: int  # those found, listed or not
-    partial: bool = False  # a folder could not be read: there may be others
+    partial: bool = False  # something could not be read or named: there may be others
 
 
 class Workspace:
@@ -130,7 +130,7 @@ class Workspace:
         return target.relative_to(self._folder).as_posix()
 
     def files(self, most: int) -> Listing:
-        """The newest first, without hidden files and links; `partial` when a folder in it cannot be read."""
+        """The newest first, without hidden files and links; `partial` when others may be missing."""
         found: list[tuple[float, str, int]] = []
         partial = False
         folders = [""]
@@ -140,9 +140,11 @@ class Workspace:
                 with os.scandir(self._folder / inside) as entries:
                     for entry in entries:
                         path = f"{inside}/{entry.name}" if inside else entry.name
-                        if entry.name.startswith(".") or _refused(path):
+                        if entry.name.startswith(".") or entry.is_symlink():
                             continue
-                        if entry.is_dir(follow_symlinks=False):
+                        if _refused(path):
+                            partial = True  # no page could ask for it
+                        elif entry.is_dir(follow_symlinks=False):
                             folders.append(path)
                         elif entry.is_file(follow_symlinks=False):
                             with suppress(FileNotFoundError):  # gone meanwhile

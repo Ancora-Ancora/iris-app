@@ -296,6 +296,14 @@ def test_a_folder_that_cannot_be_read_hides_no_other(ws, allowed):
     assert listing.partial and not ws.files(10).partial
 
 
+def test_what_is_left_out_on_purpose_is_not_missing(ws):
+    """Hidden files and links, whatever their name."""
+    ws.create("a.pdf", b"x")
+    ws.create(".~a.pdf", b"x")
+    (ws.folder / "~link.pdf").symlink_to(ws.folder / "a.pdf")
+    assert not ws.files(10).partial
+
+
 @pytest.mark.parametrize("seconds", [1e15, 1e18, -1e12])
 def test_a_date_no_calendar_holds_hides_no_file(ws, monkeypatch, seconds):
     """Not every disk can keep such a date, so the one of the calendar refuses it here."""
