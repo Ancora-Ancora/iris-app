@@ -129,6 +129,13 @@ def test_the_same_name(desk, monkeypatch):  # AC11
     assert (desk.folder / "riepilogo.pdf").read_bytes() == before and len(desk.created) == 1
 
 
+def test_a_long_name_taken_is_told_with_its_reason(desk):
+    name = "relazione di marzo " * 11 + "fine"
+    desk.create(name)
+    error = desk.create(name).error
+    assert "already there" in error and "nothing is replaced" in error and "relazione di marzo" in error
+
+
 def test_a_name_the_disk_refuses(desk):
     result = desk.create("a" * 300)
     assert result.error and str(desk.folder) not in result.error and desk.created == []

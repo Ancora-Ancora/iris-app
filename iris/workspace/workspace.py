@@ -15,6 +15,7 @@ from iris.config import load_settings
 from iris.harness.folders import owner_folder, private_folder, write_new
 
 FOLDER = "lavoro"
+_NOT_A_FOLDER = "a part of the path is a file, or a link that leads nowhere, not a folder: choose another path"
 
 
 class WorkspaceError(Exception):
@@ -23,7 +24,10 @@ class WorkspaceError(Exception):
 
 class OutsideWorkspace(WorkspaceError):
     def __init__(self) -> None:
-        super().__init__("not a path of the workspace: name a file by its path relative to it, without ..")
+        super().__init__(
+            "not a path of the workspace, or a link that leads out of it: "
+            "name a file by its path relative to the workspace, without .."
+        )
 
 
 class ReadOnlyWorkspace(WorkspaceError):
@@ -33,7 +37,8 @@ class ReadOnlyWorkspace(WorkspaceError):
 
 class NameTaken(WorkspaceError):
     def __init__(self, path: str) -> None:
-        super().__init__(f'"{path}" is already there, and nothing is replaced: choose another name')
+        # The name last: it may be long, and the end of an error is cut.
+        super().__init__(f'the name is already there, and nothing is replaced: choose another one, not "{path}"')
 
 
 @dataclass(frozen=True)
@@ -103,7 +108,12 @@ class Workspace:
             for part in ("", *target.parent.relative_to(self._root).parts):
                 folder /= part
                 if not folder.is_dir():
-                    private_folder(folder)
+                    try:
+                        private_folder(folder)
+                    except FileExistsError:
+                        if self._folder not in folder.parents:
+                            raise
+                        raise WorkspaceError(_NOT_A_FOLDER) from None
                     made.append(folder)
             try:
                 write_new(target, data)

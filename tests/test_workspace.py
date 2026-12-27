@@ -208,6 +208,36 @@ def test_a_path_the_disk_refuses(ws, tmp_path, path):
     assert disk(tmp_path) == before
 
 
+@pytest.mark.parametrize("path", ["a.pdf/b.pdf", "a.pdf/nuova/b.pdf", "sub/a.pdf/b.pdf", "nowhere/b.pdf"])
+def test_a_file_where_a_folder_is_needed_is_told(ws, path):
+    ws.create("a.pdf", b"x")
+    ws.create("sub/a.pdf", b"x")
+    (ws.folder / "nowhere").symlink_to(ws.folder / "missing")
+    with pytest.raises(WorkspaceError, match="^a part of the path is a file, .*not a folder") as failed:
+        ws.create(path, b"x")
+    assert str(ws.folder) not in str(failed.value)
+
+
+def test_a_file_in_place_of_the_workspace_is_not_the_fault_of_the_path(ws):
+    ws.folder.parent.mkdir(parents=True)
+    ws.folder.write_bytes(b"x")
+    with pytest.raises(WorkspaceError) as failed:
+        ws.create("a.pdf", b"x")
+    assert "part of the path" not in str(failed.value) and str(ws.folder) not in str(failed.value)
+
+
+def test_the_refusal_is_true_also_for_a_link_and_does_not_tell_which(ws, tmp_path):
+    ws.create("a.pdf", b"x")
+    (ws.folder / "link.pdf").symlink_to(tmp_path / "secret.pdf")
+    said = set()
+    for path in ("link.pdf", "../x", "/etc/passwd"):
+        with pytest.raises(OutsideWorkspace) as refused:
+            ws.resolve(path)
+        said.add(str(refused.value))
+    [message] = said
+    assert "or a link that leads out of it" in message and "secret" not in message
+
+
 def test_files_newest_first(ws):
     for path, when in (("old.pdf", 1_000), ("sub/new.pdf", 3_000), ("middle.pdf", 2_000)):
         ws.create(path, b"x" * (when // 1_000))

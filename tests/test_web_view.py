@@ -891,6 +891,7 @@ def test_the_step_of_a_document():
 
 
 def test_a_document_not_created_is_told_by_its_step_alone():
-    exchange = by_hand(bad(call("crea_documento"), '"a.pdf" is already there'))
-    assert exchange["steps"] == [{"status": "failed", "text": "Documento non creato", "detail": '"a.pdf" is already there'}]
+    why = 'the name is already there, and nothing is replaced: choose another one, not "a.pdf"'
+    exchange = by_hand(bad(call("crea_documento"), why))
+    assert exchange["steps"] == [{"status": "failed", "text": "Documento non creato", "detail": why}]
     assert exchange["documents"] == []
