@@ -242,3 +242,26 @@ def test_a_folder_of_the_person_named_as_the_workspace_is_searched(tmp_path, mon
     source = own.relative_to(settings.docs_path).as_posix()
     assert set(index.digests()) == {source}
     assert open_files(settings).resolve(source) == own.resolve()
+
+
+@pytest.mark.parametrize("link, created", [("local/lavoro", "IRIS"), ("local", "IRIS/lavoro")])
+def test_never_a_source_when_the_workspace_is_a_link_into_the_documents(tmp_path, monkeypatch, link, created):
+    monkeypatch.setenv("IRIS_DOCS", str(tmp_path / "documenti"))
+    monkeypatch.setenv("IRIS_FILES", str(tmp_path / "files"))
+    monkeypatch.setenv("IRIS_INDEX", str(tmp_path / "knowledge"))
+    monkeypatch.setenv("IRIS_USER", "local")
+    settings = load_settings()
+    (settings.docs_path / "IRIS").mkdir(parents=True)
+    (settings.docs_path / "orari.md").write_text("Apre alle 9.", encoding="utf-8")
+    place = settings.files_path / link
+    place.parent.mkdir(parents=True)
+    place.symlink_to(settings.docs_path / "IRIS")
+    assert Desk(Workspace.for_user(settings.user, root=settings.files_path)).create().error is None
+    assert (settings.docs_path / created / "riepilogo.pdf").is_file()
+
+    monkeypatch.setattr("iris.rag.ingest.embeddings_from_config", lambda settings: WordEmbeddings())
+    assert main([]) == 0
+    index = DocumentIndex(settings.index_path, embedding_name(WordEmbeddings()))
+    assert set(index.digests()) == {"orari.md"}
+    with pytest.raises(Outside):
+        open_files(settings).resolve(f"{created}/riepilogo.pdf")

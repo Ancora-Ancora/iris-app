@@ -100,7 +100,7 @@ class Workspace:
             raise NameTaken(path)
 
     def create(self, path: str, data: bytes) -> str:
-        """Write a new file, making the folders it needs; its path in the Workspace."""
+        """Write a new file, making the folders it needs, and mark the Workspace; its path in the Workspace."""
         if not self._writable:
             raise ReadOnlyWorkspace
         self.check_free(path)
@@ -176,13 +176,12 @@ class Workspace:
         return Listing(tuple(newest), len(found), partial)
 
 
-def is_created(path: Path, root: Path) -> bool:
-    """Whether the file, every link followed, is in the Workspace of any Owner under the folder of the files `root`."""
-    path, root = path.resolve(), root.resolve()
-    if not path.is_relative_to(root):
-        return False
-    owner, *inside = path.relative_to(root).parts or ("",)
-    return inside[:1] == [FOLDER] and os.path.lexists(root / owner / FOLDER / _MARK)
+def is_created(path: Path) -> bool:
+    """Whether the file, every link followed, is in a folder that `create` marked as a Workspace, wherever that is.
+
+    The mark alone says it: a Workspace may be reached through a link, and lie outside the folder of the files.
+    """
+    return any(os.path.isfile(folder / _MARK) for folder in path.resolve().parents)
 
 
 def _refused(path: str) -> bool:

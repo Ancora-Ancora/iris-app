@@ -165,10 +165,10 @@ class Files:
         return _inside(self._folder / name, self._folder)
 
     def _document(self, path: Path) -> Path | None:
-        """Judged with every link followed, but under the name given, as the index does; never one that IRIS created."""
+        """Judged with every link followed, but under the name given, as the index does; never one in a Workspace."""
         if self._docs is None or _inside(self._docs / path, self._docs) is None:
             return None
-        if is_created(self._docs / path, self._root):
+        if is_created(self._docs / path):
             return None
         return self._docs.resolve() / path
 
