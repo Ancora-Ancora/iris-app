@@ -10,6 +10,7 @@ from datetime import datetime
 import pytest
 
 from iris.config import load_settings
+from iris.workspace import workspace
 from iris.workspace.workspace import (
     Listing,
     NameTaken,
@@ -247,3 +248,22 @@ def test_a_workspace_that_cannot_be_read(ws, tmp_path):
         ws.files(10)
 
     assert str(tmp_path) not in str(failed.value)
+
+
+@pytest.mark.parametrize("seconds", [1e15, 1e18, -1e12])
+def test_a_date_no_calendar_holds_hides_no_file(ws, monkeypatch, seconds):
+    """Not every disk can keep such a date, so the one of the calendar refuses it here."""
+    ws.create("good.pdf", b"x")
+    ws.create("odd.pdf", b"x")
+    os.utime(ws.folder / "good.pdf", (1_000, 1_000))
+    os.utime(ws.folder / "odd.pdf", (2_000, 2_000))
+
+    class Calendar(datetime):
+        @classmethod
+        def fromtimestamp(cls, when, tz=None):
+            return datetime.fromtimestamp(seconds if when == 2_000 else when, tz)
+
+    monkeypatch.setattr(workspace, "datetime", Calendar)
+    assert [(file.path, file.modified and file.modified.timestamp()) for file in ws.files(10).files] == [
+        ("odd.pdf", None), ("good.pdf", 1_000),
+    ]  # fmt: skip

@@ -457,10 +457,11 @@ Demo of the page: the same page with a simulated model, so it needs no key and n
 - On standard error it says that the model is simulated and lists the requests to try: a search and
   a note, a reminder first refused and then set, a message that you are asked to send (the answer
   follows your choice), searches until the limit, a model that does not answer, a long story, a note
-  and a message in the same Turn; then something to remember, a question on the documents, and any
-  text with an image or a PDF attached: a PDF is read and cited, of an image only the name is told.
-  Any other text gets an answer that says it is simulated. Each step takes a second, so that it can
-  be followed.
+  and a message in the same Turn; then something to remember, a question on the documents, a summary in PDF
+  (asked again, its name is taken), and any text with an image or a PDF attached: a PDF is read and
+  cited, of an image only the name is told. The documents created are in a folder thrown away at the
+  end. Any other text gets an answer that says it is simulated. Each step takes a second, so that it
+  can be followed.
 - The Context budget is small: once the first seven requests are sent, in any order, the older
   messages are summarised and the page says so. Ctrl-C ends it with exit 0.
 
@@ -482,7 +483,8 @@ provider and its key, as the chat does.
   attesa` holds the message waiting for your answer, `Archivio` the reminders and notes of the
   conversation, `Posta in uscita` its messages, sent and not sent; both list also
   what was kept before this conversation. `Memoria` shows the Profile and the latest fifty Memories,
-  `Conoscenza` the indexed documents with their dates, both read only. Each has its own address (`#attesa`, `#archivio`, `#posta`, `#memoria`, `#conoscenza`, `#esecuzioni`, `#valutazioni`), so Back works. On a phone the menu opens from the button at
+  `Conoscenza` the indexed documents with their dates, both read only. `File` lists the documents
+  created, the newest first and at most 200, each with `Scarica`; they are also under the answer that made them. Each has its own address (`#attesa`, `#archivio`, `#posta`, `#memoria`, `#conoscenza`, `#file`, `#esecuzioni`, `#valutazioni`), so Back works. On a phone the menu opens from the button at
   the top.
 - `Allega` chooses up to 4 images or PDFs for the next request; their names are above the box, each with a button that
   removes it. A file leaves the browser only when the request is sent, and a refusal leaves text and files where they were.
@@ -707,4 +709,5 @@ yet run.
 | 08-multimodal R9 / AC7, AC9 | the boundary is in the Tool: a refused path is an error outcome, the Owner is not an argument, the read-only view writes nothing | `iris/workspace/workspace.py`, `iris/tools/documents.py` | `tests/test_workspace.py`, `tests/test_documents.py` (`test_names_refused`, `test_the_owner_is_not_an_argument`, `test_on_the_read_only_view`) |
 | 08-multimodal R10 / AC10, AC11 | a PDF or DOCX from Markdown, its accents and `€` intact; a name already there is refused | `iris/tools/documents.py`, `iris/harness/typeset.py` | `tests/test_documents.py` (`test_both_formats`, `test_the_same_name`), `tests/test_typeset.py` |
 | 08-multimodal-a, page | `Allega`, names in the request, sources with their page | `iris/web/server.py`, `iris/web/view.py`, `iris/web/static/` | `tests/test_web_attachments.py` |
+| 08-multimodal-b, page | view `File`, documents created under an answer, their download | `iris/web/server.py`, `iris/web/view.py`, `iris/web/static/` | `tests/test_web_files.py` |
 | 07-framework-rag-b, page | view `Conoscenza`, sources under an answer | `iris/web/view.py`, `iris/web/static/` | `tests/test_web_knowledge.py` |

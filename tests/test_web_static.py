@@ -177,7 +177,7 @@ def test_menu_has_the_entries_of_the_reference_in_order():
 def test_entries_not_yet_available_say_so_and_cannot_be_chosen():
     document = (STATIC / "index.html").read_text(encoding="utf-8")
     off = re.findall(r'<span class="([^"]*\boff\b[^"]*)" title="([^"]*)">(.*?)</span></span>', document)
-    assert len(off) == 9 and not any("Allega" in inside for _, _, inside in off)
+    assert len(off) == 8 and not any("Allega" in inside for _, _, inside in off)
     assert any("Impostazioni" in inside for _, _, inside in off)
     assert {title for _, title, _ in off} == {"Non ancora disponibile"}
     for _, _, inside in off:
@@ -188,7 +188,7 @@ def test_entries_not_yet_available_say_so_and_cannot_be_chosen():
 def test_every_entry_that_leads_to_a_view_has_one(start):
     views = [attrs["data-view"] for _, attrs in start.tags if "data-view" in attrs]
     entries = [(attrs["data-entry"], attrs["href"]) for _, attrs in start.tags if "data-entry" in attrs]
-    assert views == ["", "attesa", "archivio", "posta", "memoria", "conoscenza", "esecuzioni", "valutazioni"]
+    assert views == ["", "attesa", "archivio", "posta", "memoria", "conoscenza", "file", "esecuzioni", "valutazioni"]
     assert sorted(name for name, _ in entries) == sorted(views)
     assert all(href == f"#{name}" for name, href in entries)
     assert all(attrs.get("data-title") for _, attrs in start.tags if "data-view" in attrs)
@@ -221,7 +221,7 @@ def luminance(colour: str) -> float:
         *((text, ground) for text in ("ink", "soft") for ground in ("ground", "side", "sheet", "pale", "wait-pale")),
         ("dim", "side"), ("dim", "sheet"),
         ("bad", "ground"), ("bad", "sheet"), ("bad", "pale"),
-        ("on-iris", "iris"), ("on-iris", "iris-hover"), ("on-wait", "wait"), ("on-mark", "stem"), ("on-mark", "bad"),
+        ("iris", "sheet"), ("on-iris", "iris"), ("on-iris", "iris-hover"), ("on-wait", "wait"), ("on-mark", "stem"), ("on-mark", "bad"),
         ("off-ink", "off"),
     ],
 )  # fmt: skip
@@ -392,7 +392,7 @@ def test_every_colour_is_named_in_the_themes():
 
 def test_views_say_nothing_before_the_state_is_known(start):
     words = [attrs for _, attrs in start.tags if attrs.get("class") == "nothing"]
-    assert len(words) == 7 and all("hidden" in attrs for attrs in words)
+    assert len(words) == 8 and all("hidden" in attrs for attrs in words)
 
 
 def test_every_id_of_the_page_is_there_once():
@@ -424,3 +424,34 @@ def test_files_are_chosen_with_a_button_and_every_refusal_has_its_words(start):
 def test_the_view_of_the_documents_says_what_is_sent():
     view = (STATIC / "index.html").read_text(encoding="utf-8").split('data-view="conoscenza"')[1].split("</section>")[0]
     assert "PDF" in view and "OpenAI" in view and "Le pagine con tabelle o immagini vengono mostrate al modello" in view
+
+
+def test_the_view_of_the_files_says_where_they_are_and_how_to_delete_one():
+    document = (STATIC / "index.html").read_text(encoding="utf-8")
+    view = document.split('data-view="file"')[1].split('data-view="esecuzioni"')[0]
+    assert ('I documenti che IRIS crea per te, in <code id="folder"></code>. '
+            "Per eliminarne uno, cancellalo da quella cartella.") in view  # fmt: skip
+    for words in (
+        "<h2>I tuoi file</h2>",
+        "Qui troverai i documenti che IRIS crea per te.",
+        "Qui vedi i 200 più recenti: gli altri sono nella cartella.",
+    ):
+        assert words in view
+    assert "<button" not in view and "<input" not in view  # read only
+
+
+@pytest.mark.parametrize("name", ["file", "document"])
+def test_a_file_is_a_download_named_to_a_screen_reader(name):
+    """`download` has no value: the name is that of the server, and a file gone meanwhile does not leave the page."""
+    document = (STATIC / "index.html").read_text(encoding="utf-8")
+    template = document.split(f'<template id="{name}">')[1].split("</template>")[0]
+    assert '<a class="download" download>Scarica<span class="sr"> <span class="which"></span></span></a>' in template
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert '`/api/files/${path.split("/").map(encodeURIComponent).join("/")}`' in script
+
+
+def test_the_documents_are_between_the_answer_and_its_sources():
+    document = (STATIC / "index.html").read_text(encoding="utf-8")
+    exchange = document.split('<template id="exchange">')[1].split("</template>")[0]
+    assert exchange.index('class="answer"') < exchange.index('<ul class="documents"') < exchange.index('class="sources"')
+    assert "Non è più nella cartella" in document.split('<template id="document">')[1].split("</template>")[0]

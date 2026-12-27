@@ -123,6 +123,7 @@ an empty value counts as unset. See `README.md`.
   thresholds are proven on `tests/fixtures/media`, drawn by `python -m tests.draw_fixtures`, never copied from the course.
 - A path that comes from the model or from the page becomes a file only through `Files` (`iris/files.py`, ADR-0018) or,
   for what IRIS produces, `Workspace` (`iris/workspace/workspace.py`), each of one Owner, whom the program names.
+  The page gives a file of the `Workspace` only as a download (`GET /api/files/`), one answer for every path that is not one.
 - The real web search (ADR-0016): `iris/real/web_search.py` declares the Tool and charges the budget (`RunBudget.spend`), a
   `WebSearch` (`iris/providers/openai_web_search.py`, the only one that knows the service) searches, `iris/real/pages.py` tells
   the page and the terminal which addresses were found. An address becomes a link only through `web_address`.

@@ -40,7 +40,7 @@ class NameTaken(WorkspaceError):
 class WorkspaceFile:
     path: str  # relative to the Workspace, with "/"
     size: int
-    modified: datetime  # aware, local
+    modified: datetime | None  # aware, local; None when no calendar holds it
 
 
 @dataclass(frozen=True)
@@ -141,7 +141,7 @@ class Workspace:
             except OSError as error:
                 raise _of_the_disk(error) from None
         found.sort(key=lambda file: (-file[0], file[1]))
-        newest = (WorkspaceFile(path, size, datetime.fromtimestamp(when).astimezone()) for when, path, size in found[:most])
+        newest = (WorkspaceFile(path, size, _moment(when)) for when, path, size in found[:most])
         return Listing(tuple(newest), len(found))
 
 
@@ -161,6 +161,13 @@ def _refused(path: str) -> bool:
         or "\\" in path
         or ".." in given.parts
     )
+
+
+def _moment(seconds: float) -> datetime | None:
+    try:
+        return datetime.fromtimestamp(seconds).astimezone()
+    except (OverflowError, OSError, ValueError):
+        return None
 
 
 def _of_the_disk(error: OSError) -> WorkspaceError:

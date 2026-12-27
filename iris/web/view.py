@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import zip_longest
+from pathlib import Path
 from typing import Any
 
 from iris.config import ConfigError
@@ -24,8 +26,10 @@ from iris.schemas.context import BUDGET_EXCEEDED
 from iris.schemas.llm import ToolCall
 from iris.schemas.run import AgentRun, StopReason, Turn
 from iris.schemas.text import is_blank, visible_only
+from iris.tools import documents
 from iris.verification.goal import without_marker
 from iris.web import texts
+from iris.workspace.workspace import Listing
 
 _LIMIT_UNITS = {
     StopReason.MAX_TURNS: "turns",
@@ -44,6 +48,7 @@ class Step:
     detail: str | None
     item: tuple[str, str | None] | None = None  # (title, text) for the list of a view
     key: tuple[int, int] | None = None  # (turn index, position in its Turn)
+    document: str | None = None  # the path of the one it created
 
 
 def _json(text: str) -> Any:
@@ -143,11 +148,13 @@ def _item(tool: str, status: str, text: str, detail: str | None, arguments: Any,
 def _read(turn: int, position: int, outcome: Outcome, exchange: Exchange) -> Step:
     call, status = outcome.call, outcome.status
     arguments = _json(call.arguments)
-    query = name = asked_text = file = None
+    query = name = asked_text = file = document = None
     if call.name in ("search_web", "search_docs"):
         query = _text(_field(arguments, "query"))
     elif call.name == "read_document":
         file = (_text(_field(arguments, "path")) or "").removeprefix(f"{ATTACHMENTS}/") or None
+    elif call.name == documents.NAME and status == "done":
+        file = document = _text(outcome.result.content)
     elif call.name == "send_message":
         asked = next((a for a in exchange.asked if (a.turn, a.position) == (turn, position)), None)
         name = asked.name if asked else (_text(_field(arguments, "to")) if status == "done" else None)
@@ -158,7 +165,7 @@ def _read(turn: int, position: int, outcome: Outcome, exchange: Exchange) -> Ste
     else:
         detail = _text(outcome.result.error) if status == "failed" else None
     item = _item(call.name, status, text, detail, arguments, outcome.result.content, name, asked_text)
-    return Step(call.name, status, text, detail, item, (turn, position))
+    return Step(call.name, status, text, detail, item, (turn, position), document)
 
 
 def read_steps(exchange: Exchange) -> tuple[Step, ...]:
@@ -282,18 +289,24 @@ def _sources(answer: str | None, found: Found) -> list[dict]:
     ]
 
 
-def _exchanges(state: ConversationState) -> list[dict]:
+def _documents(steps: tuple[Step, ...], there: Callable[[str], bool]) -> list[dict]:
+    """The Created documents of a request, once each; `path` is for the address, never to be shown."""
+    paths = dict.fromkeys(s.document for s in steps if s.document is not None)
+    return [{"name": visible_only(path), "path": path, "there": there(path)} for path in paths]
+
+
+def _exchanges(state: ConversationState, there: Callable[[str], bool]) -> list[dict]:
     """Each with its Citations checked on what the Conversation had found by then."""
     shown, found = [], {}
     for exchange in state.exchanges:
         if exchange.run is not None:
             for name, segments in found_segments([exchange.run]).items():
                 found.setdefault(name, set()).update(segments)
-        shown.append(_exchange(exchange, exchange.limits or state.limits, found))
+        shown.append(_exchange(exchange, exchange.limits or state.limits, found, there))
     return shown
 
 
-def _exchange(exchange: Exchange, limits: Limits, found: Found) -> dict:
+def _exchange(exchange: Exchange, limits: Limits, found: Found, there: Callable[[str], bool]) -> dict:
     steps = read_steps(exchange)
     by_key = {s.key: s for s in steps if s.tool == "send_message"}
     stopped = answer = details = None
@@ -312,6 +325,7 @@ def _exchange(exchange: Exchange, limits: Limits, found: Found) -> dict:
         "messages": [_message(a, by_key.get((a.turn, a.position))) for a in exchange.asked],
         "stopped": stopped,
         "answer": _clean(answer),
+        "documents": _documents(steps, there),
         "sources": _sources(answer if exchange.run is not None else None, found),
         "pages": [
             {"title": p.title, "site": p.site, "url": p.url}
@@ -405,6 +419,23 @@ def _knowledge(indexed: Indexed) -> dict:
             problem = texts.INDEX_UNREADABLE
     listed = [_still(d.source_ref, texts.document_text(d.date, d.segments)) for d in indexed.documents]
     return {"documents": listed, "problem": problem}
+
+
+def _files(folder: Path | None, listing: Listing | None, now: datetime) -> dict:
+    files = [] if listing is None else listing.files
+    return {
+        "folder": None if folder is None else visible_only(str(folder)),
+        "list": [
+            {
+                "name": visible_only(file.path),
+                "path": file.path,
+                "text": visible_only(texts.file_text(file.path, file.size, file.modified, now)),
+            }
+            for file in files
+        ],
+        "more": listing is not None and listing.total > len(files),
+        "problem": texts.FILES_UNREADABLE if folder is not None and listing is None else None,
+    }
 
 
 def _saved(state: ConversationState, known: Known | None) -> list[dict] | None:
@@ -529,8 +560,20 @@ def _pending_and_waiting(state: ConversationState) -> tuple[dict | None, list[di
     )
 
 
-def page(state: ConversationState, known: Known | None = None) -> dict:
-    """The whole Conversation, and what IRIS knows of the person, as the page shows them, JSON-ready."""
+def page(
+    state: ConversationState,
+    known: Known | None = None,
+    *,
+    folder: Path | None = None,
+    listing: Listing | None = None,
+    there: Callable[[str], bool] = lambda path: False,
+    now: datetime | None = None,
+) -> dict:
+    """The whole Conversation, and what IRIS knows of the person, as the page shows them, JSON-ready.
+
+    `folder` is that of the Workspace, None without one, and `listing` its files, None when they could
+    not be read; `there` says whether a file is still at a path of it.
+    """
     views, earlier = _came_of(state), _earlier(state.earlier)
     pending, waiting = _pending_and_waiting(state)
     return {
@@ -538,7 +581,7 @@ def page(state: ConversationState, known: Known | None = None) -> dict:
         "working": state.working,
         "unsaved": state.unsaved,
         "kept": state.kept,
-        "exchanges": _exchanges(state),
+        "exchanges": _exchanges(state, there),
         "saved": _saved(state, known),
         "pending": pending,
         "waiting": waiting,
@@ -546,5 +589,6 @@ def page(state: ConversationState, known: Known | None = None) -> dict:
         "outbox": {**views["outbox"], "earlier": earlier["outbox"]},
         "memory": _memory(known),
         "knowledge": _knowledge(Indexed() if known is None else known.indexed),
+        "files": _files(folder, listing, now or datetime.now().astimezone()),
         "runs": _runs(known),
     }

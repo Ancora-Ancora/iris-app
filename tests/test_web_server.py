@@ -32,6 +32,7 @@ HEADERS = {
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer",
     "cache-control": "no-store",
+    "cross-origin-resource-policy": "same-origin",
 }
 
 
@@ -402,7 +403,7 @@ def test_headers_on_every_answer(live, monkeypatch):
         client.post(REQUESTS, json={}),
     ]
 
-    def broken(state):
+    def broken(*args, **options):
         raise RuntimeError(SECRET)
 
     monkeypatch.setattr(server, "page", broken)

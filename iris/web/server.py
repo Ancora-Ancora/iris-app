@@ -15,7 +15,7 @@ import threading
 import traceback
 from collections.abc import Iterator
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import uvicorn
 from fastapi import FastAPI, Request
@@ -35,12 +35,14 @@ from iris.harness.database import DatabaseError
 from iris.live_conversation import Busy, Closed, LiveConversation, NotOpen, NotSaved
 from iris.runtime import reports
 from iris.web.view import page, report_cases, report_list, trace
+from iris.workspace.workspace import Listing, Workspace, WorkspaceError
 
 _ADDRESS = "127.0.0.1"  # never another: only this computer may reach the page
 _DEFAULT_PORT = 8700
 _LOWEST_PORT, _HIGHEST_PORT = 1024, 65535
 _PORT = re.compile(r"[0-9]{1,5}")
 _REPORTS = 20  # shown in the page
+_FILES = 200  # of the Workspace, as the page says
 _REFUSED_WITH = {"size": 413}  # an Attachment; for any other reason 422
 _SECONDS_TO_END = 2  # for the answers in progress, once interrupted
 _STATIC = Path(__file__).parent / "static"
@@ -54,6 +56,7 @@ _SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "Cache-Control": "no-store",
+    "Cross-Origin-Resource-Policy": "same-origin",
 }
 
 
@@ -144,10 +147,32 @@ async def _body_within(request: Request, most: int) -> bytes | None:
     return bytes(body)
 
 
-def create_app(live: LiveConversation, port: int, files: Files | None = None) -> FastAPI:
+def _listing(workspace: Workspace) -> Listing | None:
+    """The newest files, or None: whatever keeps them from being read must not hide the Conversation."""
+    try:
+        return workspace.files(_FILES)
+    except Exception:
+        return None
+
+
+def _file_at(workspace: Workspace | None, path: str) -> Path | None:
+    """The file the page may give at `path`; None for all the rest, with no reason why."""
+    if workspace is None or any(part.startswith(".") for part in path.split("/")):
+        return None
+    try:
+        found = workspace.resolve(path)
+    except WorkspaceError:
+        return None
+    return found if os.path.isfile(found) else None  # unlike `Path.is_file`, never an error
+
+
+def create_app(
+    live: LiveConversation, port: int, files: Files | None = None, workspace: Workspace | None = None
+) -> FastAPI:
     """The application that serves the page of `live` at `port` of this computer.
 
-    `files` keeps what the page attaches, and must be the one `live` was given.
+    `files` keeps what the page attaches, `workspace` holds the documents created: both must be
+    those `live` was given.
     """
     app = _ProtectedApp(port)
     app.mount("/static", StaticFiles(directory=_STATIC))
@@ -194,7 +219,14 @@ def create_app(live: LiveConversation, port: int, files: Files | None = None) ->
     @app.get("/api/conversation")
     def state() -> JSONResponse:
         shown = report_list(reports.latest(reports.REPORTS, _REPORTS))
-        return JSONResponse({**page(live.state(), live.known()), "reports": shown})
+        now = page(
+            live.state(),
+            live.known(),
+            folder=None if workspace is None else workspace.folder,
+            listing=None if workspace is None else _listing(workspace),
+            there=lambda path: _file_at(workspace, path) is not None,
+        )
+        return JSONResponse({**now, "reports": shown})
 
     @app.get("/api/runs/{run_id}")
     def one_run(run_id: str) -> JSONResponse:
@@ -203,6 +235,14 @@ def create_app(live: LiveConversation, port: int, files: Files | None = None) ->
     @app.get("/api/reports/{name}")
     def one_report(name: str) -> JSONResponse:
         return JSONResponse(report_cases(reports.named(reports.REPORTS, name)))
+
+    @app.get("/api/files/{path:path}")
+    def download(path: str) -> FileResponse:
+        found = _file_at(workspace, path)
+        if found is None:
+            raise LookupError("no file")
+        # The name asked, not that of where a link leads; no type the browser would open.
+        return FileResponse(found, media_type="application/octet-stream", filename=PurePosixPath(path).name)
 
     @app.post("/api/attachments")
     async def attach(request: Request, name: str) -> Response:
@@ -282,7 +322,13 @@ def _faults_only(server: uvicorn.Server) -> Iterator[None]:
         logger.removeFilter(wanted)
 
 
-def serve(live: LiveConversation, listener: socket.socket, port: int, files: Files | None = None) -> None:
+def serve(
+    live: LiveConversation,
+    listener: socket.socket,
+    port: int,
+    files: Files | None = None,
+    workspace: Workspace | None = None,
+) -> None:
     """Print the address of the page and serve it on `listener` until interrupted.
 
     From the main thread it takes over SIGINT, and does not give it back: an interruption ends the
@@ -291,7 +337,7 @@ def serve(live: LiveConversation, listener: socket.socket, port: int, files: Fil
     """
     server = uvicorn.Server(
         uvicorn.Config(
-            create_app(live, port, files),
+            create_app(live, port, files, workspace),
             access_log=False,
             log_config=None,
             lifespan="off",

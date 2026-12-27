@@ -93,11 +93,11 @@ def started(monkeypatch):
     def run(*steps, args=(), visit=lambda client: None, end=None, provider=None):
         served = []
 
-        def serve(live, listener, port, files):
+        def serve(live, listener, port, files, workspace):
             served.append(port)
             with listener:
                 here = f"http://localhost:{port}"
-                visit(TestClient(create_app(live, port), base_url=here, headers={"origin": here}))
+                visit(TestClient(create_app(live, port, files, workspace), base_url=here, headers={"origin": here}))
             if end is not None:
                 raise end
 
@@ -355,7 +355,7 @@ CHILD = textwrap.dedent(
         signal.signal = restored
     if "--broken" in sys.argv:
         sys.argv.remove("--broken")
-        def broken(*args):
+        def broken(*args, **options):
             raise ValueError("".join(["SEC", "RET"]))
         server.page = broken
     gateway.create_provider = lambda settings: Model()

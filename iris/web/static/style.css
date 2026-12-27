@@ -68,6 +68,10 @@ main { flex:1; min-height:0; }
 button.thing:hover { border-color:var(--iris); }
 .thing b { display:block; font-weight:600; overflow-wrap:anywhere; }
 .thing span { display:block; color:var(--soft); white-space:pre-line; }
+.file { display:flex; align-items:center; gap:14px; }
+.file div { flex:1; min-width:0; }
+.download { position:relative; display:inline-flex; flex:none; align-items:center; min-height:40px; padding:8px 14px; border:1px solid var(--edge); border-radius:8px; color:var(--iris); font-weight:600; text-decoration:none; }
+.download:hover { border-color:var(--iris); }
 .numbers { padding:12px 14px; white-space:pre-line; background:var(--sheet); border:1px solid var(--line); border-radius:10px; }
 #runs summary,#reports summary { width:auto; margin:0; padding:0; color:inherit; font-size:inherit; }
 #runs summary .title,#reports summary .title { display:inline; }
@@ -101,6 +105,11 @@ button.thing:hover { border-color:var(--iris); }
 .working { color:var(--soft); }
 summary { cursor:pointer; width:fit-content; margin:-4px 0; padding:10px 0; font-size:14px; color:var(--soft); }
 .details { font-size:14px; color:var(--soft); }
+/* the documents a request created */
+.documents { display:grid; gap:8px; margin:10px 0; }
+.documents li { display:flex; align-items:center; gap:14px; width:fit-content; max-width:100%; min-height:54px; padding:6px 6px 6px 14px; background:var(--sheet); border:1px solid var(--line); border-radius:10px; }
+.documents .title { min-width:0; font-weight:600; }
+.documents .gone { flex:none; padding-right:8px; color:var(--soft); }
 .sources { margin:10px 0 4px; padding-left:12px; border-left:2px solid var(--line); font-size:14px; }
 .sources h2 { font-size:14px; font-weight:600; color:var(--soft); }
 .sources li { margin-top:6px; overflow-wrap:anywhere; }
