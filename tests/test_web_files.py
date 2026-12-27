@@ -141,6 +141,26 @@ def test_whatever_the_listing_meets_leaves_the_conversation(client, monkeypatch)
     assert state["files"]["problem"] == NOT_READ and state["exchanges"][0]["answer"] == "Fatto"
 
 
+def test_a_fault_of_the_listing_is_logged_once_and_without_its_text(client, monkeypatch, caplog):
+    """The page asks for its state again and again."""
+
+    def broken(self, most):
+        raise OverflowError("secret text")
+
+    monkeypatch.setattr(Workspace, "files", broken)
+    listed(client)
+    listed(client)
+    assert caplog.messages == ["the files of the workspace could not be listed: OverflowError"]
+
+
+def test_a_workspace_that_cannot_be_read_is_no_fault(client, ws, caplog):
+    """The page says it."""
+    ws.folder.parent.mkdir(parents=True)
+    ws.folder.write_bytes(b"a file, not a folder")
+    assert listed(client)["problem"] == NOT_READ
+    assert caplog.messages == []
+
+
 # The download
 
 

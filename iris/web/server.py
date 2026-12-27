@@ -38,6 +38,8 @@ from iris.runtime import reports
 from iris.web.view import page, report_cases, report_list, trace
 from iris.workspace.workspace import Listing, Workspace, WorkspaceError
 
+_log = logging.getLogger(__name__)
+
 _ADDRESS = "127.0.0.1"  # never another: only this computer may reach the page
 _DEFAULT_PORT = 8700
 _LOWEST_PORT, _HIGHEST_PORT = 1024, 65535
@@ -148,11 +150,20 @@ async def _body_within(request: Request, most: int) -> bytes | None:
     return bytes(body)
 
 
-def _listing(workspace: Workspace) -> Listing | None:
-    """The newest files, or None: whatever keeps them from being read must not hide the Conversation."""
+def _listing(workspace: Workspace, logged: set[str]) -> Listing | None:
+    """The newest files, or None: whatever keeps them from being read must not hide the Conversation.
+
+    `logged` holds the faults already logged: the page asks again and again.
+    """
     try:
         return workspace.files(_FILES)
-    except Exception:
+    except WorkspaceError:  # no fault of the program: the page says it
+        return None
+    except Exception as error:
+        fault = type(error).__name__
+        if fault not in logged:
+            logged.add(fault)
+            _log.warning("the files of the workspace could not be listed: %s", fault)
         return None
 
 
@@ -212,6 +223,7 @@ def create_app(
     """
     app = _ProtectedApp(port)
     app.mount("/static", StaticFiles(directory=_STATIC))
+    logged: set[str] = set()  # the faults of the listing
 
     @app.exception_handler(Busy)
     def busy(request: Request, error: Exception) -> JSONResponse:
@@ -259,7 +271,7 @@ def create_app(
             live.state(),
             live.known(),
             folder=None if workspace is None else workspace.folder,
-            listing=None if workspace is None else _listing(workspace),
+            listing=None if workspace is None else _listing(workspace, logged),
             there=lambda path: _file_at(workspace, path) is not None,
         )
         return JSONResponse({**now, "reports": shown})
