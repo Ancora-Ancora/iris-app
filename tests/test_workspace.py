@@ -280,6 +280,21 @@ def test_a_workspace_that_cannot_be_read(ws, tmp_path):
     assert str(tmp_path) not in str(failed.value)
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every folder")
+@pytest.mark.parametrize("allowed", [0o000, 0o400])  # not opened; opened, but nothing is told of its files
+def test_a_folder_that_cannot_be_read_hides_no_other(ws, allowed):
+    for path in ("a.pdf", "closed/b.pdf", "sub/c.pdf"):
+        ws.create(path, b"x")
+    closed = ws.folder / "closed"
+    closed.chmod(allowed)
+    try:
+        listing = ws.files(10)
+    finally:
+        closed.chmod(0o700)
+
+    assert sorted(file.path for file in listing.files) == ["a.pdf", "sub/c.pdf"]
+
+
 @pytest.mark.parametrize("seconds", [1e15, 1e18, -1e12])
 def test_a_date_no_calendar_holds_hides_no_file(ws, monkeypatch, seconds):
     """Not every disk can keep such a date, so the one of the calendar refuses it here."""
