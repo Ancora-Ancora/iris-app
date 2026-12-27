@@ -39,7 +39,7 @@ from iris.workspace.workspace import Workspace
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="iris.agent_hello",
-        description="Ask IRIS to pursue a request over several Turns (simulated, kept on this computer).",
+        description="Ask IRIS to pursue a request over several Turns (actions are simulated, but the documents created are real files; all is kept on this computer).",
     )
     parser.add_argument(
         "--verbose",

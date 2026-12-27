@@ -2,6 +2,10 @@ from pathlib import Path
 
 import pytest
 
+import iris.agent_hello
+import iris.chat
+import iris.web.__main__
+from iris.config import PROJECT_ROOT
 from iris.effects import print_documents, print_effects, turn_line
 from iris.harness.tool_turn import DENIED
 from iris.schemas.llm import ToolCall, Usage
@@ -66,6 +70,21 @@ def test_the_path_of_a_document_is_the_one_it_has(capsys, tmp_path, name):
 def test_the_path_of_a_document_does_not_harm_the_terminal(capsys):
     print_documents([Path("/a\x1b[2J\nb\tc\r\u202ed\u2028e\udce8/x.pdf")])
     assert capsys.readouterr().err == HEADER + "  /a [2J b c  d e /x.pdf\n"
+
+
+@pytest.mark.parametrize("command", [iris.agent_hello, iris.chat, iris.web.__main__])
+def test_the_help_says_that_the_documents_are_real(capsys, command):
+    with pytest.raises(SystemExit):
+        command.main(["--help"])
+    told = " ".join(capsys.readouterr().out.split())
+    assert "actions are simulated, but the documents created are real files" in told
+
+
+def test_the_readme_says_that_the_documents_are_real():
+    readme = " ".join((PROJECT_ROOT / "README.md").read_text(encoding="utf-8").split())
+    assert "The actions are simulated, but the documents created are real files" in readme
+    assert "The actions are simulated." not in readme
+    assert "what was written in the memory, and the paths of the documents created" in readme
 
 
 def test_no_documents_say_nothing(capsys):

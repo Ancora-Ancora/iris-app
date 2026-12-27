@@ -66,7 +66,7 @@ _CONTEXT_FULL = "[the context is full: write a shorter message or open a new cha
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="iris.chat",
-        description="Talk with IRIS, one message per line (actions are simulated; saved conversations, notes, reminders and memory are kept on this computer).",
+        description="Talk with IRIS, one message per line (actions are simulated, but the documents created are real files; saved conversations, notes, reminders and memory are kept on this computer).",
         epilog=f"{_PROTECT}text keeps a message in the context for the whole chat; "
         f"{_ATTACH} file sends an image or a PDF with the next message; "
         f"{_MEASURES} shows the measures of the context, {_MEMORY} what IRIS remembers; "

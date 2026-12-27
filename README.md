@@ -478,7 +478,7 @@ provider and its key, as the chat does.
   opening a second one changes nothing.
 - The conversation is saved in `IRIS_DB` each time IRIS finishes, and can be chosen again in the menu,
   also after the command is started again; notes, reminders, sent messages and the memory stay there too.
-  The actions are simulated.
+  The actions are simulated, but the documents created are real files.
 - The menu shows every feature IRIS will have; those not built yet are dimmed and do nothing. `In
   attesa` holds the message waiting for your answer, `Archivio` the reminders and notes of the
   conversation, `Posta in uscita` its messages, sent and not sent; both list also
@@ -505,7 +505,8 @@ provider and its key, as the chat does.
 - Standard output holds only the address. Without `--verbose` standard error shows the warnings on
   the Context, as in the chat, and unexpected faults. Requests, answers and the text of a provider's
   error are never printed; the one exception is the effects at the end, which hold the
-  text of the notes, reminders, messages sent and what was written in the memory.
+  text of the notes, reminders, messages sent and what was written in the memory, and the paths of the
+  documents created.
 - Ctrl-C ends the command within a few seconds, also while IRIS is working, with the effects of all
   its conversations and exit status 0; so does a standard output closed before the address is
   printed (e.g. `| true`). A configuration or identity error, an invalid port or one
