@@ -607,3 +607,17 @@ def test_a_heading_before_a_row_that_no_page_can_hold_under_it(before, heading):
         assert all(len(page.split("\n")) > 1 for page in found), "a page with nothing but its number"
         [at] = {at for at, page in enumerate(found) if "Capitolo" in page}
         assert re.search(r"\bp0\b", found[at]), (size, at)
+
+
+@pytest.mark.parametrize(
+    "last",
+    ["fine", "# fine", "- fine", "```\nfine\n```", "> fine", "| a |\n|---|\n| fine |", "# titolo\n\n```\nfine\n```"],
+    ids=["paragraph", "heading", "item", "code", "quote", "table", "heading and code"],
+)
+def test_the_last_page_is_never_empty(last):
+    """The end of the text goes down the page two points at a time, past its foot."""
+    texts = [  # an item takes less room than a paragraph
+        "prima\n\n" * (lines - items) + "- x\n" * items + "\n" + last for lines in range(33, 37) for items in range(10)
+    ]
+    for text, found in zip(texts, drawn_apart(texts)):
+        assert "fine" in found[-1], (text.count("prima"), text.count("- x"))

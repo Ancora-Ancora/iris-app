@@ -359,7 +359,7 @@ def _draw_pdf(blocks: list[_Block], title: str) -> bytes:
     if parts and isinstance(parts[-1], Spacer):  # after a table that fills its page it would take one more
         parts.pop()
     end = CallerMacro()  # with nothing after it, a last heading taller than a page would be tried for ever
-    end._ZEROSIZE = True
+    end.frameAction = lambda frame: None  # what has one asks for no room: at the foot of a page it would take one more
     document.build([*parts, end], number, number)
     return out.getvalue()
 
