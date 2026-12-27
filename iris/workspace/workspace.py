@@ -15,6 +15,8 @@ from iris.config import load_settings
 from iris.harness.folders import owner_folder, private_folder, write_new
 
 FOLDER = "lavoro"
+_MARK = ".iris"  # in a Workspace with files: a folder of the person may have the same name and place
+_MARK_TEXT = b"IRIS writes its documents in this folder, and never searches them. Do not delete this file.\n"
 _LEFT_OUT = (".", "~$")  # hidden files, and those Office keeps beside a document while it is open
 _NOT_A_FOLDER = "a part of the path is a file, or a link that leads nowhere, not a folder: choose another path"
 
@@ -121,6 +123,12 @@ class Workspace:
                 write_new(target, data)
             except FileExistsError:
                 raise NameTaken(path) from None
+            try:
+                with suppress(FileExistsError):
+                    write_new(self._folder / _MARK, _MARK_TEXT)
+            except BaseException:
+                target.unlink(missing_ok=True)
+                raise
         except BaseException as error:
             for folder in reversed(made):
                 with suppress(OSError):  # not empty: someone else is using it
@@ -171,7 +179,10 @@ class Workspace:
 def is_created(path: Path, root: Path) -> bool:
     """Whether the file, every link followed, is in the Workspace of any Owner under the folder of the files `root`."""
     path, root = path.resolve(), root.resolve()
-    return path.is_relative_to(root) and path.relative_to(root).parts[1:2] == (FOLDER,)
+    if not path.is_relative_to(root):
+        return False
+    owner, *inside = path.relative_to(root).parts or ("",)
+    return inside[:1] == [FOLDER] and os.path.lexists(root / owner / FOLDER / _MARK)
 
 
 def _refused(path: str) -> bool:

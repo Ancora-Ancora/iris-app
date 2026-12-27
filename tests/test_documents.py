@@ -220,3 +220,24 @@ def test_never_a_source_when_the_folders_overlap(tmp_path, monkeypatch, capsys, 
 
     with pytest.raises(Outside):
         open_files(settings).resolve(created.relative_to(settings.docs_path).as_posix())
+
+
+@pytest.mark.parametrize("docs", ["data/documenti", "data"])
+def test_a_folder_of_the_person_named_as_the_workspace_is_searched(tmp_path, monkeypatch, docs):
+    """Only where IRIS created something is a folder `lavoro` its own, also when the files contain the documents."""
+    monkeypatch.setenv("IRIS_DOCS", str(tmp_path / docs))
+    monkeypatch.setenv("IRIS_FILES", str(tmp_path / "data"))
+    monkeypatch.setenv("IRIS_INDEX", str(tmp_path / "knowledge"))
+    settings = load_settings()
+    own = tmp_path / "data" / "documenti" / "lavoro" / "contratto.md"
+    own.parent.mkdir(parents=True)
+    own.write_text("Dura un anno.", encoding="utf-8")
+    for owner in (settings.user, "anna"):
+        assert Desk(Workspace.for_user(owner, root=settings.files_path)).create().error is None
+
+    monkeypatch.setattr("iris.rag.ingest.embeddings_from_config", lambda settings: WordEmbeddings())
+    assert main([]) == 0
+    index = DocumentIndex(settings.index_path, embedding_name(WordEmbeddings()))
+    source = own.relative_to(settings.docs_path).as_posix()
+    assert set(index.digests()) == {source}
+    assert open_files(settings).resolve(source) == own.resolve()

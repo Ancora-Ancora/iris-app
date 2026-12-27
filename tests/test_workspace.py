@@ -134,7 +134,7 @@ def test_the_read_only_view(ws, tmp_path):
     assert view.files(10) == ws.files(10)
     with pytest.raises(ReadOnlyWorkspace):
         view.create("b.pdf", b"x")
-    assert disk(ws.folder) == ["a.pdf"]
+    assert disk(ws.folder) == [".iris", "a.pdf"]  # the first marks the Workspace
 
 
 @pytest.mark.parametrize("kind", ["file", "folder", "link to a file", "link that leads nowhere"])
@@ -207,6 +207,21 @@ def test_a_path_the_disk_refuses(ws, tmp_path, path):
     assert not isinstance(failed.value, NameTaken)
     assert str(tmp_path) not in str(failed.value)
     assert disk(tmp_path) == before
+
+
+def test_no_document_without_the_mark_of_the_workspace(ws, tmp_path, monkeypatch):
+    """Unmarked, it could be taken for a document of the person."""
+
+    def full_for_the_mark(path, data):
+        if path.name == ".iris":
+            raise OSError(errno.ENOSPC, "No space left on device", str(path))
+        write_new(path, data)
+
+    write_new = workspace.write_new
+    monkeypatch.setattr(workspace, "write_new", full_for_the_mark)
+    with pytest.raises(WorkspaceError, match="No space left on device"):
+        ws.create("a.pdf", b"x")
+    assert not (tmp_path / "files").exists()
 
 
 @pytest.mark.parametrize("path", ["a.pdf/b.pdf", "a.pdf/nuova/b.pdf", "sub/a.pdf/b.pdf", "nowhere/b.pdf"])
