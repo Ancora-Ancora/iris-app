@@ -7,6 +7,7 @@ from pathlib import Path
 from iris.harness.problems import one_line
 from iris.harness.tool_turn import Outcome
 from iris.schemas.run import Turn
+from iris.schemas.text import visible_only
 
 
 def effect_lines(before: dict, after: dict) -> list[str]:
@@ -37,12 +38,17 @@ def print_effects(before: dict, after: dict, *, kept: bool = False, documents: S
     print_documents(documents)
 
 
+def path_shown(path: Path) -> str:
+    """On one line and harmless, but otherwise as it is: the person copies it to open the file."""
+    return visible_only(str(path)).replace("\n", " ").replace("\t", " ")
+
+
 def print_documents(documents: Sequence[Path]) -> None:
     if not documents:
         return
     print("[documents created, real files on this computer]", file=sys.stderr)
     for path in documents:
-        print(f"  {one_line(str(path))}", file=sys.stderr)
+        print(f"  {path_shown(path)}", file=sys.stderr)
 
 
 def turn_line(turn: Turn) -> str:

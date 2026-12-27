@@ -55,6 +55,19 @@ def test_effects_and_documents(capsys, after, documents, said):
     assert capsys.readouterr().err == said
 
 
+@pytest.mark.parametrize("name", ["riepilogo  di  marzo.pdf", "spesa\u00a0marzo.pdf", "famiglia 👩\u200d💻.pdf"])
+def test_the_path_of_a_document_is_the_one_it_has(capsys, tmp_path, name):
+    (tmp_path / name).write_bytes(b"x")
+    print_documents([tmp_path / name])
+    [shown] = capsys.readouterr().err.removeprefix(HEADER).splitlines()
+    assert Path(shown.removeprefix("  ")).is_file()
+
+
+def test_the_path_of_a_document_does_not_harm_the_terminal(capsys):
+    print_documents([Path("/a\x1b[2J\nb\tc\r\u202ed\u2028e\udce8/x.pdf")])
+    assert capsys.readouterr().err == HEADER + "  /a [2J b c  d e /x.pdf\n"
+
+
 def test_no_documents_say_nothing(capsys):
     print_documents([])
     assert capsys.readouterr() == ("", "")

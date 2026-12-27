@@ -19,6 +19,7 @@ except ImportError:  # e.g. Windows, whose terminal edits the line itself
 
 from iris.accounts import open_accounts
 from iris.config import ConfigError, Settings, context_policy, load_settings
+from iris.effects import path_shown
 from iris.exchange import Exchange, Limits, read_exchanges
 from iris.files import Files, NotAttachable, check_count, open_files
 from iris.gates.approval import ApprovalGate, ask_on_terminal, deny_all
@@ -194,7 +195,7 @@ def _open(
 
     def said(path: Path) -> None:
         created.append(path)
-        print(f"[document created: {one_line(str(path))}]", file=sys.stderr)
+        print(f"[document created: {path_shown(path)}]", file=sys.stderr)
 
     writer = documents.make(Workspace.for_user(settings.user, root=settings.files_path), said)
     registry = build_registry(

@@ -9,6 +9,7 @@ import textwrap
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -313,6 +314,23 @@ def test_a_document_is_said_at_once_and_at_the_end(script, pipe, monkeypatch):
     assert lines.index(f"[document created: {path}]") < lines.index("È in riepilogo.pdf.")
     assert lines[-2:] == ["[documents created, real files on this computer]", f"  {path}"]
     assert "[no effects]" not in lines
+
+
+@pytest.mark.parametrize("name", ["riepilogo  di  marzo.pdf", "spesa\u00a0marzo.pdf", "famiglia 👩\u200d💻.pdf"])
+def test_the_path_said_is_the_one_of_the_document(script, pipe, capsys, name):
+    script(calls(("crea_documento", {"markdown": "# Riepilogo", "formato": "pdf", "nome": name})), answer("Fatto."))
+    pipe("Prepara il riepilogo\n")
+    assert main([]) == 0
+    [said] = re.findall(r"^\[document created: (.*)\]$", capsys.readouterr().err, re.MULTILINE)
+    assert Path(said).name == name and Path(said).is_file()
+
+
+def test_the_path_said_does_not_harm_the_terminal(script, pipe, capsys, monkeypatch, tmp_path):
+    monkeypatch.setenv("IRIS_FILES", str(tmp_path / "a\x1b[2J\nb"))
+    script(calls(("crea_documento", {"markdown": "# Riepilogo", "formato": "pdf", "nome": "x"})), answer("Fatto."))
+    pipe("Prepara il riepilogo\n")
+    assert main([]) == 0
+    assert f"[document created: {tmp_path}/a [2J b/local/lavoro/x.pdf]" in capsys.readouterr().err.splitlines()
 
 
 # End of the chat
