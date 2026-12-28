@@ -27,7 +27,7 @@ python3 -m venv .venv                  # where ensurepip is missing or python3 i
 .venv/bin/python -m iris.demo_memoria  # memory demo, no key, no network, on a new temporary file; also: selettiva, utenti, ripresa
 .venv/bin/python -m iris.rag.ingest     # index the documents of documenti/ (needs OPENAI_API_KEY, sends the texts to OpenAI: only on request); FILE ... for these only, --anew for everything again; pages of PDFs and images go to the model, at most --max-pages (50)
 .venv/bin/python -m iris.demo_conoscenza  # documents demo, no key, no network; also: citazione, assente, versioni
-.venv/bin/python -m iris.demo_multimodale  # the two Readings of a document, no key, no network; also: cartella, documenti
+.venv/bin/python -m iris.demo_multimodale  # the two Readings of a document, no key, no network; also: cartella, documenti, citazioni
 .venv/bin/python -m iris.runtime.telemetry  # what the recorded runs did and cost, no key; --days N, or the start of a run id for its trace
 .venv/bin/python -m iris.demo_verifica budget  # run budget demo, no key, no network; also: percorso, completamento
 .venv/bin/python -m iris.runtime.verification  # the evaluation suite, simulated model, no key; --dir, --trace RUN; --live asks the real model: only on request
@@ -148,7 +148,8 @@ an empty value counts as unset. See `README.md`.
   `find_recipient` and `effect` (`iris/tools/send_message.py`); `page` and its `pending` key
   (`iris/web/view.py`); `Telemetry.latest`, `.trace` and `Accounts`, on which the checks of the next step build;
   `contains`, `Checked.extract` and `Checked.headings` (`iris/rag/citations.py`), `missing` (`iris/rag/support.py`),
-  `Table` and `tables` (`iris/rag/tables.py`), the only place that says what a table is.
+  `Table` and `tables` (`iris/rag/tables.py`), the only place that says what a table is; the strategy `table` of
+  `ChunkPolicy` and `CHUNKING` (`iris/rag/ingest.py`), the one chunking of every indexing, read when `ingest` is called.
 - What is kept (ADR-0010): only `iris/harness/database.py` opens the file, and every statement runs in
   its `transaction()`, or `reading()` when it only reads; every table has `user_id`, and a query filters by it before ordering and
   limiting. Only the commands open the kept file, with `open_kept` (`iris/kept.py`); demos and tests

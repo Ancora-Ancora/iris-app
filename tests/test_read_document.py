@@ -265,6 +265,22 @@ def test_the_origin_says_page_and_image():
     assert source_lines("«115 km» [foto.png]", [photo]) == ["[source: foto.png, no date, read from an image: «115 km»]"]
 
 
+def test_the_origin_of_a_row_says_the_headings_of_its_columns():
+    table = "Autonomia:\n\n| Modalità | VB-10 | VB-10 X |\n|---|---|---|\n| Tour | 95 km | 115 km |"
+    assert source_lines("«| Tour | 95 km | 115 km |» [scheda.pdf#p2]", [given_page(pages=((2, table),))]) == [
+        "[source: scheda.pdf, page 2, no date, read from an image: «| Tour | 95 km | 115 km |», "
+        "columns: Modalità, VB-10, VB-10 X]"
+    ]
+    assert source_lines("«Autonomia» [scheda.pdf#p2]", [given_page(pages=((2, table),))]) == [
+        "[source: scheda.pdf, page 2, no date, read from an image: «Autonomia»]"
+    ]
+
+
+def test_it_asks_for_the_whole_row_of_a_table(desk):
+    said = {s.name: s.description for s in desk.registry().specs()}
+    assert "For a value of a table copy its whole row as it is written, bars included." in said["read_document"]
+
+
 def test_an_archived_reading_can_still_be_cited(desk):
     long = "\n".join(f"riga {n} della pagina con molte parole" for n in range(900)) + "\nDistanza: 115 km"
     (desk.docs / "lungo.txt").write_text(long)

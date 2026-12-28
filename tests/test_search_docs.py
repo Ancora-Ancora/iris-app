@@ -430,6 +430,12 @@ def test_documents_indexed_again_with_another_model(tmp_path, versions):
     assert "index them again" in registry.execute(ToolCall("1", "search_docs", '{"query": "x"}')).error
 
 
+def test_it_asks_for_the_whole_row_of_a_table(versions):
+    registry = build_registry(Store(), retriever=Documents(load_settings()).now().retriever)
+    said = {s.name: s.description for s in registry.specs()}
+    assert "For a value of a table copy its whole row as it is written, bars included." in said["search_docs"]
+
+
 def test_source_lines_without_a_date():
     content = '{"segments": [{"id": "a.md#0", "source": "a.md", "date": "data non indicata", "text": "tre"}]}'
     assert source_lines("«tre» [a.md#0]", [run_with(content)]) == ["[source: a.md, no date: «tre»]"]

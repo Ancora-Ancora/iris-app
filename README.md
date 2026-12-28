@@ -304,6 +304,7 @@ Images and PDFs (`08-multimodal-a`): attach them to a request, and IRIS reads th
 .venv/bin/python -m iris.agent_hello --allegato appunti.png "Salva le attività come promemoria"
 .venv/bin/python -m iris.agent_hello --allegato scheda.pdf "Quanti chilometri sono?"   # up to 4, one --allegato each
 .venv/bin/python -m iris.demo_multimodale        # no key, no network: the two ways to read a document
+.venv/bin/python -m iris.demo_multimodale citazioni   # no key, no network: which citation of a table supports a value
 ```
 
 - In `iris.chat`, `/attach FILE` sends the file with the next message.

@@ -84,6 +84,25 @@ def test_two_documents_and_a_refusal(run, tmp_path, monkeypatch):
     assert str(tmp_path) not in out
 
 
+def test_four_citations_of_one_cell_and_one_supports_it(run):
+    out = run("citazioni")
+    cases = out.split("\n\n")[1:]
+    assert [case.splitlines()[0] for case in cases] == [
+        "the row of the value, quoted whole",
+        "the row of another mode",
+        "the value alone",
+        "the same row in another document",
+    ]
+    assert [case.strip().splitlines()[-1].strip() for case in cases] == [
+        "supports the value",
+        "does not support it: the value is missing",
+        "does not support it: the heading of the row is not on the line of the value",
+        "does not support it: it is of another document",
+    ]
+    assert "| Modalità | VB-10 | VB-10 X |" in cases[0]
+    assert "| Modalità | VB-10 | VB-10 X |" in cases[2] and "Tour" not in cases[2]  # the columns, not the row
+
+
 def test_without_an_argument_it_does_what_it_did(out):
     assert "reading: text" in out and "a page is paid once" in out
     assert "allowed" not in out and "riepilogo" not in out

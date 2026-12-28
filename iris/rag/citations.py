@@ -420,5 +420,6 @@ def source_lines(answer: str, runs: Iterable[AgentRun]) -> list[str]:
             origin.append(one.date.isoformat() if one.date else "no date")
             if one.seen:
                 origin.append("read from an image")
-            lines.append(one_line(f"[source: {', '.join(origin)}: «{one.quoted}»]"))
+            columns = f", columns: {', '.join(one.headings)}" if one.headings else ""
+            lines.append(one_line(f"[source: {', '.join(origin)}: «{one.quoted}»{columns}]"))
     return lines
