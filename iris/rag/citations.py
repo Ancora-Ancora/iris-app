@@ -180,15 +180,23 @@ def check(answer: str, found: Found) -> list[Checked]:
 def _checked(words: re.Match[str], names: list[str], found: Found) -> Checked:
     quoted = " ".join((words[1] or words[2] or words[3]).split())
     for name in names:
-        for segment in found.get(name, ()):
-            if place := _find(quoted, segment.text):
-                words, line = place
-                added = _headings(segment.text, line)
-                extract = "\n".join([*map(_plain, added), words])
-                columns = headings(_EMPHASIS.sub("", added[0])) if added else ()
-                citation = Citation(name, segment.source_ref, quoted)
-                return Checked(quoted, citation, segment.date, segment.page, segment.seen, extract, columns)
+        if holding := [one for segment in found.get(name, ()) if (one := _held(quoted, name, segment))]:
+            # Of more texts the one that gives the headings, then the newest: never by the order of the set.
+            return max(holding, key=lambda one: (bool(one.headings), one.date or date.min, repr(one)))
     return Checked(quoted)
+
+
+def _held(quoted: str, name: str, segment: Segment) -> Checked | None:
+    """The Citation of these words when they are in the Segment."""
+    place = _find(quoted, segment.text)
+    if place is None:
+        return None
+    words, line = place
+    added = _headings(segment.text, line)
+    extract = "\n".join([*map(_plain, added), words])
+    columns = headings(_EMPHASIS.sub("", added[0])) if added else ()
+    citation = Citation(name, segment.source_ref, quoted)
+    return Checked(quoted, citation, segment.date, segment.page, segment.seen, extract, columns)
 
 
 def _whole(answer: str, match: re.Match[str], found: Found) -> str:

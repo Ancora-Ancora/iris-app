@@ -1,6 +1,7 @@
 """The tables of a text, the extract of a Citation and whether it supports a value."""
 
 from dataclasses import replace
+from datetime import date
 
 import pytest
 
@@ -246,6 +247,19 @@ def test_the_mark_of_a_list_or_a_block_quoted_is_no_heading(mark):
 )
 def test_only_what_is_before_the_table_is_its_mark(line, headings):
     assert quoting("Gru | 5 €", f"{line}\n---|---\nGru | 5 €").headings == headings
+
+
+def test_of_two_texts_the_one_that_gives_the_headings_is_cited():
+    for n in range(30):  # the order of a set is by chance
+        row = f"| Tour | {n} km |"
+        alone, whole = (Segment("scheda.pdf", None, text) for text in (row, f"| Modalità | VB-10 |\n|---|---|\n{row}"))
+        [one] = check(f"«{row}» [scheda.pdf#0]", {"scheda.pdf#0": {alone, whole}})
+        assert one.headings == ("Modalità", "VB-10")
+
+
+def test_of_two_texts_alike_the_same_is_always_cited():
+    days = {check("«Tour» [a.md#0]", {"a.md#0": {Segment("a.md", date(2025, 1, d), f"Tour {n}") for d in (1, 2)}})[0].date for n in range(30)}
+    assert days == {date(2025, 1, 2)}
 
 
 def test_citation_not_verified_has_no_extract():
