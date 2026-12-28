@@ -210,6 +210,26 @@ def test_a_table_of_the_model_gives_the_value(own):
     assert counted(f"{own}\n\n{CITED}") == (True, 1, 0, 0)
 
 
+@pytest.mark.parametrize(
+    "row, copied",
+    [
+        ("1. Gru | 5 € | 9 €", "1. Gru | 5 € | 9 €"),
+        ("1. Gru | 5 € | 9 €", "- 1. Gru | 5 € | 9 €"),
+        ("1. Gru | 5 € | 9 €", "2) **1. Gru** | 5 € | 9 € [listino.pdf#0]"),
+        ("1. Gru | 5 € | 9 €", "(1. Gru | 5 € | 9 €)"),
+        ("- Gru | 5 € | 9 €", "> - Gru | 5 € | 9 €"),
+        ("> 100 kg | 5 € | 9 €", "> 100 kg | 5 € | 9 €"),
+        ("(a) Gru | 5 € | 9 € (IVA)", "(a) Gru | 5 € | 9 € (IVA)"),
+        ("(a) Gru | 5 € | 9 € (IVA)", "1. (a) Gru | 5 € | 9 € (IVA)"),
+        ("(a) Gru | 5 € | 9 € (IVA)", "((a) Gru | 5 € | 9 € (IVA))"),
+    ],
+)
+def test_a_row_copied_keeps_the_number_and_the_brackets_of_its_own_cells(row, copied):
+    found = {"listino.pdf#0": {Segment("listino.pdf", None, f"| Voce | Oggi | Domani |\n|---|---|---|\n| {row} |")}}
+    assert not right(f"5 €\n\n{copied}", [["9 €"]], found)
+    assert right(f"9 €\n\n{copied}", [["9 €"]], found)
+
+
 def test_a_piece_of_a_row_found_takes_nothing_off_a_table_of_the_model():
     found = {"scheda.pdf#0": {Segment("scheda.pdf", None, "115 km |\n| Turbo | 60 km | 75 km |")}}
     assert right("Tour | 115 km", TOUR.accept, found) and right("| Tour | 115 km |", TOUR.accept, found)

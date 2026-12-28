@@ -18,7 +18,7 @@ from iris.schemas.run import AgentRun, StopReason
 from iris.verification.goal import without_marker
 
 _QUOTED = re.compile(r'«(?:[^«»]|«[^«»]*»)*»|“[^“”]*”|"[^"\n]*"|`[^`\n]*`')
-_LEAD = re.compile(r"(?:\s*(?:>|[-+*]\s|\d{1,9}[.)]\s))+")  # of a line in a block quoted or in a list
+_LEAD = re.compile(r"(?:\s*(>|[-+*]\s|\d{1,9}[.)]\s))+")  # of a line quoted or in a list; group 1: the last mark
 _EMPHASIS = re.compile(r"[*_`]")
 _AFTER_ROW = " .,;:—–-"  # what may be left between a row and the name of its source, or after it
 _BEFORE_UNIT = re.compile(r"(?<=\d)([*_]*)\s*([*_]*)(?=[^\W\d_]|[%‰°€$£¥])")
@@ -101,24 +101,37 @@ def right(answer: str, accept: Sequence[Sequence[str]], found: Found | None = No
 
 def _without_copies(answer: str, found: Found) -> str:
     """The answer without the rows that are lines of a Segment found; one of a single cell holds no other value."""
-    rows = {_row(line) for segments in found.values() for one in segments for line in one.text.split("\n")}
+    lines = (line for segments in found.values() for one in segments for line in one.text.split("\n"))
+    rows = {row for line in lines for row in _readings(line)}
     rows = {row for row in rows if len(row) > 1}
     kept = []
     for line in answer.split("\n"):
-        if _row(line) in rows or _row(without_sources(line, found).rstrip(_AFTER_ROW)) in rows:
+        if _readings(line) & rows or _readings(without_sources(line, found).rstrip(_AFTER_ROW)) & rows:
             continue
         start, end = line.find("|"), line.rfind("|") + 1
-        if _row(line[start:end]) in rows:  # with words, or a quotation mark, beside it
+        if _readings(line[start:end]) & rows:  # with words, or a quotation mark, beside it
             line = f"{line[:start]} {line[end:]}"
         kept.append(line)
     return "\n".join(kept)
 
 
-def _row(line: str) -> tuple[str, ...]:
-    """The cells of a line, whatever the spaces, the emphasis, the bars at its ends and the brackets around it."""
-    plain = _EMPHASIS.sub("", _LEAD.sub("", line, count=1) if _LEAD.match(line) else line).strip()
-    if plain.startswith("(") and plain.endswith(")"):
-        plain = plain[1:-1].rstrip(" ,;")  # what may be left there of the name of a source
+def _readings(line: str) -> set[tuple[str, ...]]:
+    """The cells of a line, whatever the spaces, the emphasis and the bars at its ends.
+
+    The marks before it and the brackets around it may be of the line or of its own cells: it is read
+    with them, without them, and without all the marks but the last ("- 1. Gru | 5 €").
+    """
+    lead = _LEAD.match(line)
+    found = set()
+    for start in {0, lead.start(1), lead.end()} if lead else {0}:
+        plain = _EMPHASIS.sub("", line[start:]).strip()
+        found.add(_cells(plain))
+        if plain.startswith("(") and plain.endswith(")"):
+            found.add(_cells(plain[1:-1].rstrip(" ,;")))  # what may be left there of the name of a source
+    return found
+
+
+def _cells(plain: str) -> tuple[str, ...]:
     return cells(" ".join(plain.split()).casefold())
 
 
