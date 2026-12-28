@@ -160,8 +160,9 @@ an empty value counts as unset. See `README.md`.
   use `Database()` or a temporary one: `tests/conftest.py` points `IRIS_DB` away from the real file.
 - Whoever asks the model for a Run charges its `RunBudget`: the loop its own requests, `Meter` those of the
   summaries. A budget used up never opens again, so each Run gets a new one: from `Accounts`
-  (`iris/accounts.py`), which also records the Run, or in the suite from `new_budget`; the judge of a Run
-  spends that of the Run. Prices are never written in the code.
+  (`iris/accounts.py`), which also records the Run, or from `new_budget` in the suite and in the comparison of
+  chunkings (`iris/rag/compare_chunking.py`), whose Runs are not those of the Owner; with a simulated model both
+  use a plain `RunBudget()`. The judge of a Run spends that of the Run. Prices are never written in the code.
 - An answer is shown only through `without_marker`; `final_message` keeps the marker,
   and so does a Trace, which is the record. `Verifier` judges and
   nothing else, and `RubricJudge` is the only judge. `EvalSuite` knows only a function from a case to its
