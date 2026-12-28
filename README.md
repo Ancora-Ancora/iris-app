@@ -286,6 +286,11 @@ mkdir -p documenti                               # put the files here, in subfol
   one whose embeddings failed stays as it was. A file outside the folder is refused.
 - With another `IRIS_EMBEDDING_MODEL`, or a damaged index, the whole-folder command makes a new index, which takes
   the place of the old one only when it is finished. One command at a time indexes.
+- An index made before the passages became longer (`08-multimodal-c`) goes on working with its old ones until the next
+  `python -m iris.rag.ingest`, which cuts and embeds every document again; the pages already read are not sent again.
+- A passage has up to 1200 characters. A search that finds several long ones may give a result over
+  `IRIS_MAX_TOOL_RESULT_TOKENS`: it goes to the Archive, and the model sees its first lines and reads the rest from there,
+  with more tokens; raising that value avoids it.
 - An answer cites as `«words» [name.md#3]`. The program looks for those words in that passage, among those the
   conversation found (bold, italics, the shape of quotation marks and of spaces do not count), and prints `[source: ...]` or `[citation not verified: ...]` on standard error; the page
   shows them under the answer. A citation that holds proves the words, not the sentence built on them.
