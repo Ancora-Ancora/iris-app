@@ -86,4 +86,102 @@ The best has 18, and 17 is within one of it, so both stay. The second has more c
 
 ## Results
 
-**Not measured yet.** To be written here after the live comparison: date and model; the numbers of each corpus and their sums; the rule applied step by step; the choice; the cells lost by the search and by the page without headings.
+Measured live on 2026-12-28, once on each corpus, at commit 4a8762e, with `gpt-6-luna` and the embeddings `text-embedding-3-small`. Both comparisons are complete, and no request had to be asked again. **The choice is `table` 1200/100**, by a margin of one cell found. It is the chunking in use from now on: where the text above says `recursive` 800/100, it speaks of the time before the numbers.
+
+### The numbers
+
+Our corpus:
+
+| | `fixed` 800/100 | `recursive` 800/100 | `table` 800/100 | `table` 1200/100 |
+|---|---|---|---|---|
+| answers with the expected value | 7 | 8 | 9 | 8 |
+| citations that support it | 4 | 4 | 6 | 6 |
+| citations of the right document that do not | 3 | 3 | 2 | 1 |
+| segments indexed | 10 | 11 | 11 | 9 |
+| **answers right and supported** | 4 | 4 | 6 | 6 |
+| citations not verified or of another document | 0 | 1 | 2 | 0 |
+| cells whole in a segment | 8 | 8 | 10 | 10 |
+| **cells found** | 8 | 8 | 10 | 10 |
+| runs with a result over the size | 0 | 0 | 0 | 0 |
+| **tokens** | 56,720 | 50,279 | 69,073 | 50,756 |
+
+The course's corpus:
+
+| | `fixed` 800/100 | `recursive` 800/100 | `table` 800/100 | `table` 1200/100 |
+|---|---|---|---|---|
+| answers with the expected value | 12 | 12 | 12 | 11 |
+| citations that support it | 9 | 9 | 10 | 9 |
+| citations of the right document that do not | 2 | 2 | 1 | 2 |
+| segments indexed | 53 | 60 | 60 | 40 |
+| **answers right and supported** | 9 | 9 | 10 | 9 |
+| citations not verified or of another document | 1 | 1 | 2 | 2 |
+| cells whole in a segment | 11 | 11 | 12 | 12 |
+| **cells found** | 10 | 9 | 10 | 11 |
+| runs with a result over the size | 0 | 0 | 0 | 7 |
+| **tokens** | 65,112 | 59,170 | 58,847 | 84,348 |
+
+The two together, 24 questions:
+
+| | `fixed` 800/100 | `recursive` 800/100 | `table` 800/100 | `table` 1200/100 |
+|---|---|---|---|---|
+| answers with the expected value | 19 | 20 | 21 | 19 |
+| citations that support it | 13 | 13 | 16 | 15 |
+| citations of the right document that do not | 5 | 5 | 3 | 3 |
+| segments indexed | 63 | 71 | 71 | 49 |
+| **answers right and supported** | 13 | 13 | 16 | 15 |
+| citations not verified or of another document | 1 | 2 | 4 | 2 |
+| cells whole in a segment | 19 | 19 | 22 | 22 |
+| **cells found** | 18 | 17 | 20 | 21 |
+| runs with a result over the size | 0 | 0 | 0 | 7 |
+| **tokens** | 121,832 | 109,449 | 127,920 | 135,104 |
+
+Reading the pages took 17,413 tokens for our corpus and 64,669 for the course's, once for all the chunkings.
+
+### The rule, step by step
+
+1. The most answers right and supported are 16, of `table` 800/100. `table` 1200/100 has 15, within one, and stays. The other two have 13 and are out.
+2. Of the two that stay, `table` 1200/100 has 21 cells found and `table` 800/100 has 20: **`table` 1200/100 is chosen**.
+3. The tokens are not looked at.
+
+### How solid it is
+
+- **Both `table` chunkings are ahead of the other two**, in answers right and supported (16 and 15 against 13 and 13) and in cells found (20 and 21 against 18 and 17). This is the solid part.
+- **Between the two sizes it is almost even.** The choice rests on one cell, t03, that the search finds only with 1200, while 800 is one answer ahead. Another day could turn it over.
+- **`table` 1200/100 has a price.** It spent the most tokens, and 7 of its 24 Runs had a search result over the size of IRIS, all on the course's corpus; no other chunking had one. In t01 the right row was in the results of both its searches, but beyond the parts shown and those it read from the Archive: the model never saw it, and answered with another value.
+
+### Where the cells were lost
+
+| | `fixed` 800/100 | `recursive` 800/100 | `table` 800/100 | `table` 1200/100 |
+|---|---|---|---|---|
+| whole in no passage, for the page without headings | n06, n07 | n06, n07 | n06, n07 | n06, n07 |
+| whole in no passage, for the cut | n02, n05, t02 | n02, n05, t11 | none | none |
+| whole in a passage that the search does not find | t10 | t02, t03 | t02, t03 | t02 |
+
+n06 and n07 were foreseen: they are on the third page of the price list, which goes on with the table without its headings. In the live Reading that page has a row of empty headings, not false ones, so nothing wrong was added to the words quoted. n07 was answered rightly with every chunking, but no citation could prove which column the value is in; n06 was never answered.
+
+### Noise
+
+**14 of the 48 Runs on our corpus made no search**: the model asked the person for more details instead, or said that it depends. It did so for n03 and n04 with every chunking, for n02 with all but `table` 800/100, for n06 with `recursive` 800/100 and `table` 1200/100, for n10 with `fixed` 800/100. That is 4, 4, 2 and 4 Runs, in the order of the tables. It has nothing to do with the cut, since the model had not seen any passage, but it does not touch the chunkings equally: `table` 800/100 is the one it cost least. No Run on the course's corpus did so.
+
+### Answers read by eye
+
+All 96 were read. The rule uses the numbers above, so none of this changes the choice.
+
+Answers with a proof that the program did not count:
+
+| Answer | What happened |
+|---|---|
+| n11, `fixed` 800/100 | two rows quoted before one source: only the second, which is not the one asked, was taken as the citation |
+| n11, `recursive` 800/100 | the right row, with `…` in place of a cell: those words are not in the passage as quoted |
+| n09, `table` 800/100 | two quotations, then their two sources: the pairs were not recognised, and the row quoted was right |
+| t04, `table` 1200/100 | the right row, written as a small table outside quotation marks |
+| t02, all but `recursive` 800/100 | the documents give the value also in prose, in another document: the citation is true, but not of the cell asked |
+
+- With the first four counted, the answers right and supported would be 14, 14, 17 and 16. With t02 too, 15, 14, 18 and 17. The rule would choose `table` 1200/100 both times.
+- In t03, `recursive` 800/100 and `table` 800/100 cite the same value from another document. The question names the document it wants, so not counting them is right. Who counted these too, beside all the others, would have 15, 15, 19 and 17, and the rule would choose `table` 800/100: one more sign of how close the two sizes are.
+- n05 with `fixed` and `recursive` 800/100 is no mistake of the program: the answer is right and the row is quoted, but the passage had lost its headings, which is what is being measured.
+- No answer counted as right was found wrong.
+
+### What these numbers do not say
+
+The limits written above hold: one Run for each question, small corpora, only cells of tables. Another model, or another size of the results shown whole, could move the choice between 800 and 1200.

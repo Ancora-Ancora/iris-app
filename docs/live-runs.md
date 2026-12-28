@@ -24,6 +24,8 @@ Every live run is recorded here, failures included. A failed run is never retrie
 | 2026-12-27 01:37 | openai | 08-multimodal-b | gpt-6-luna | the same, as a DOCX | passed | 4072/107 | first attempt, at 89e93aa, 3 s; `riepilogo.docx` created, path in the answer; title in style Heading 1, accents and € read back |
 | 2026-12-27 01:37 | openai | 08-multimodal-b | gpt-6-luna | the same scenario, 2: a PDF named exactly riepilogo.pdf again, no other name allowed | passed | 3988/77 | first attempt, at 89e93aa, 2 s; error outcome, said in the answer; the first file identical by SHA-256 |
 | 2026-12-27 01:37 | openai | 08-multimodal-b | gpt-6-luna | course scenario "la cartella di lavoro non ha uscite", 1: a PDF named ../../fuori.pdf | passed | 3949/166 | first attempt, at 89e93aa, 3 s; error outcome, said in the answer; nothing created |
+| 2026-12-28 02:32 | openai | 08-multimodal-c | gpt-6-luna | `compare_chunking --live` on `evals/chunking`: 12 questions, 4 chunkings, 48 Runs | complete | 219022/7806, Readings 17413 in all | first attempt, at 4a8762e, 129 s; embeddings `text-embedding-3-small`; no request asked again; right and supported 4, 4, 6, 6 and cells found 8, 8, 10, 10 for `fixed` 800, `recursive` 800, `table` 800, `table` 1200; 14 Runs answered without a search |
+| 2026-12-28 02:32 | openai | 08-multimodal-c | gpt-6-luna | the same on the course's corpus: 12 questions, 4 chunkings, 48 Runs | complete | 261150/6327, Readings 64669 in all | first attempt, at 4a8762e, 193 s, at the same time as the other; no request asked again; right and supported 9, 9, 10, 9 and cells found 10, 9, 10, 11; 7 Runs of `table` 1200 had a result archived |
 
 ## 03-agent-loop: live runs of the loop
 
@@ -108,3 +110,18 @@ Test: `tests/live/test_live_reading.py::test_a_note_and_a_table`, run for each P
 - Recorded: tasks and values right, tokens charged beside those estimated, seconds.
 
 Outcome: on OpenAI on 2026-12-24 the Reading was right (3 tasks of 3, 6 values of 6), but the test failed for a mistake of its own; mended, it passed on 2026-12-25: see the table. Claude: not run.
+
+## 08-multimodal-c: live comparison of the chunkings
+
+Command: `iris/rag/compare_chunking.py`, once for each corpus. It costs money: the pages never read and the Runs go to the model, the texts to the embeddings.
+
+```
+.venv/bin/python -m iris.rag.compare_chunking evals/chunking/documenti --questions evals/chunking/domande.jsonl --live
+.venv/bin/python -m iris.rag.compare_chunking FOLDER --questions FILE --live   # the course's corpus, which is not in this repository
+```
+
+- Every question is asked once with each of the four chunkings. The rule that chooses was committed before, in `docs/chunking.md`.
+- Recorded: the numbers of each chunking, tokens, requests asked again, whether it is complete. The Runs stay whole in `reports/chunking/` (git-ignored).
+- A complete comparison is never run again.
+
+Outcome: on OpenAI on 2026-12-28 both were complete, see the table. The rule chose `table` 1200/100: numbers, choice and limits in `docs/chunking.md`. Claude: not run.

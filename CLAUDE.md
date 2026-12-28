@@ -150,7 +150,8 @@ an empty value counts as unset. See `README.md`.
   (`iris/web/view.py`); `Telemetry.latest`, `.trace` and `Accounts`, on which the checks of the next step build;
   `contains`, `Checked.extract`, `Checked.headings` and `without_sources` (`iris/rag/citations.py`), `missing` (`iris/rag/support.py`),
   `Table` and `tables` (`iris/rag/tables.py`), the only place that says what a table is; the strategy `table` of
-  `ChunkPolicy` and `CHUNKING` (`iris/rag/ingest.py`), the one chunking of every indexing, read when `ingest` is called;
+  `ChunkPolicy` and `CHUNKING` (`iris/rag/ingest.py`), the one chunking of every indexing, read when `ingest` is called:
+  `table` 1200/100, chosen in `docs/chunking.md` and changed only by another measure;
   `reading_keys` (`iris/harness/multimodal.py`), and `Question`, `read_questions`, `right`, `Answered`, `judged` and `Numbers` (`iris/rag/cell_answers.py`), which say what counts
   in a comparison of chunkings. Its corpus, `evals/chunking/`, is drawn by `python -m tests.draw_chunking` and is no case of the suite.
 - What is kept (ADR-0010): only `iris/harness/database.py` opens the file, and every statement runs in

@@ -12,6 +12,7 @@ from iris.rag.documents import Documents
 from iris.rag.index import DocumentIndex, EmbeddingMismatch, IndexUnusable
 from iris.rag.ingest import ingest, main
 from iris.rag.scripted import WordEmbeddings
+from iris.schemas.knowledge import ChunkPolicy
 
 ANOTHER_PROGRAM = """
 import sys
@@ -132,6 +133,7 @@ def test_a_damaged_index_is_made_again_by_the_command(docs, words, damage, capsy
 
 def test_a_document_of_many_segments(docs, words, monkeypatch, capsys):
     monkeypatch.setattr(index_module, "_largest_batch", lambda client: 7)
+    monkeypatch.setattr(module, "CHUNKING", ChunkPolicy(800, 100))
     (docs / "a.md").write_text("gatto " * 5000)
     (docs / "b.md").write_text("cane")
     assert main([]) == 0

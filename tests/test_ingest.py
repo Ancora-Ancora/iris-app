@@ -168,6 +168,10 @@ def test_a_table_of_a_markdown_document_is_found_with_its_headings(index, docs):
         assert HEAD in found.content and rows[n] in found.content
 
 
+def test_the_chunking_in_use_is_the_one_chosen_by_measure():  # docs/chunking.md
+    assert module.CHUNKING == ChunkPolicy(1200, 100, "table")
+
+
 def test_an_index_made_with_another_chunking_goes_on_working(index, docs):
     assert module.CHUNKING != ChunkPolicy(300, 50, "fixed")
     path = write(docs, "a.md", LONG + "\n\nLa mensa apre alle 12.")
@@ -201,7 +205,7 @@ def test_no_paths():
 
 
 def test_a_file_indexed_again_leaves_no_earlier_segment(index, docs):
-    run(index, docs, write(docs, "a.md", LONG))
+    run(index, docs, write(docs, "a.md", LONG), policy=ChunkPolicy(300, 50))
     assert len(index) > 3
     assert run(index, docs, write(docs, "a.md", "Corto.")).indexed_chunks == 1
     assert len(index) == 1

@@ -477,7 +477,9 @@ Which way of cutting the documents serves the tables (`08-multimodal-c`):
   that the service failed is sent again at most twice, after 5 and 20 seconds. A comparison
   with a failed run, or interrupted, is not complete and decides nothing.
 - `evals/chunking/` is its corpus, drawn by `python -m tests.draw_chunking`; the suite does not read it.
-- What each number means and the rule that chooses, written before the live comparison: `docs/chunking.md`.
+- What each number means, the rule that chooses, written before the live comparison, and its results: `docs/chunking.md`. The one
+  in use is `table` 1200/100 (`CHUNKING` in `iris/rag/ingest.py`). An index made with another goes on working, and the next
+  `python -m iris.rag.ingest` cuts and embeds every document again; the pages already read are not sent again.
 
 Demo of the page: the same page with a simulated model, so it needs no key and no network.
 
