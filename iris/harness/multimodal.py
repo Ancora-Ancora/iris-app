@@ -213,6 +213,12 @@ def choose(
     return _chosen(_Document(ref), ExtractMode(mode), readings, model)
 
 
+def reading_keys(ref: MediaRef, model: str) -> dict[int, str]:
+    """The key in `Readings` of each page of the document, by its number."""
+    document = _Document(ref)
+    return {number: document.key(number, model) for number in document.numbers}
+
+
 def _chosen(document: _Document, mode: ExtractMode, readings: Readings | None, model: str | None) -> Choice:
     if mode is ExtractMode.TEXT and document.is_image:
         raise UnreadableDocument("an image has no text to take: ask the visual reading")

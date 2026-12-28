@@ -26,6 +26,7 @@ python3 -m venv .venv                  # where ensurepip is missing or python3 i
 .venv/bin/python -m iris.demo_contesto  # context demo, no key, no network: compaction off and on, one table (also written in docs/context.md); also: archivio, ripartenza, budget
 .venv/bin/python -m iris.demo_memoria  # memory demo, no key, no network, on a new temporary file; also: selettiva, utenti, ripresa
 .venv/bin/python -m iris.rag.ingest     # index the documents of documenti/ (needs OPENAI_API_KEY, sends the texts to OpenAI: only on request); FILE ... for these only, --anew for everything again; pages of PDFs and images go to the model, at most --max-pages (50)
+.venv/bin/python -m iris.rag.compare_chunking evals/chunking/documenti --questions evals/chunking/domande.jsonl --transcriptions evals/chunking/letture.json  # chunkings compared on tables, simulated, no key; --policy strategy:size:overlap, at least two; --live, without --transcriptions, asks the real model and embeddings: only on request
 .venv/bin/python -m iris.demo_conoscenza  # documents demo, no key, no network; also: citazione, assente, versioni
 .venv/bin/python -m iris.demo_multimodale  # the two Readings of a document, no key, no network; also: cartella, documenti, citazioni
 .venv/bin/python -m iris.runtime.telemetry  # what the recorded runs did and cost, no key; --days N, or the start of a run id for its trace
@@ -149,7 +150,9 @@ an empty value counts as unset. See `README.md`.
   (`iris/web/view.py`); `Telemetry.latest`, `.trace` and `Accounts`, on which the checks of the next step build;
   `contains`, `Checked.extract` and `Checked.headings` (`iris/rag/citations.py`), `missing` (`iris/rag/support.py`),
   `Table` and `tables` (`iris/rag/tables.py`), the only place that says what a table is; the strategy `table` of
-  `ChunkPolicy` and `CHUNKING` (`iris/rag/ingest.py`), the one chunking of every indexing, read when `ingest` is called.
+  `ChunkPolicy` and `CHUNKING` (`iris/rag/ingest.py`), the one chunking of every indexing, read when `ingest` is called;
+  `reading_keys` (`iris/harness/multimodal.py`), and `read_questions`, `right` and `judged` (`iris/rag/compare_chunking.py`), which say what counts
+  in a comparison of chunkings. Its corpus, `evals/chunking/`, is drawn by `python -m tests.draw_chunking` and is no case of the suite.
 - What is kept (ADR-0010): only `iris/harness/database.py` opens the file, and every statement runs in
   its `transaction()`, or `reading()` when it only reads; every table has `user_id`, and a query filters by it before ordering and
   limiting. Only the commands open the kept file, with `open_kept` (`iris/kept.py`); demos and tests

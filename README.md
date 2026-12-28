@@ -453,6 +453,28 @@ Is it done, and is it right (`06-verification-b`):
 - Every time the suite writes a new report in `reports/` (git-ignored), with the runs whole. They are not among the
   runs of `iris.runtime.telemetry`, nor is what they cost.
 
+Which way of cutting the documents serves the tables (`08-multimodal-c`):
+
+```bash
+.venv/bin/python -m iris.rag.compare_chunking evals/chunking/documenti \
+    --questions evals/chunking/domande.jsonl --transcriptions evals/chunking/letture.json   # simulated, no key
+.venv/bin/python -m iris.rag.compare_chunking FOLDER --questions FILE --live                # it costs money
+```
+
+- It compares `fixed`, `recursive` and `table` at 800 characters with an overlap of 100, and `table` at 1200; or those of
+  `--policy strategy:size:overlap`, given at least twice. Each has an index of its own and each question a new
+  conversation, all thrown away: your index, memory and conversations are not touched.
+- A question is a line `{"id", "question", "cell": {"source_ref", "row", "column", "value"}, "accept"}`; `accept` lists
+  alternatives, each made of texts that must all be in the answer. A row quoted whole is not the value given.
+- For each chunking it prints the answers with the expected value, the citations that support it, those of the right document that
+  do not, the segments; then where a value was lost, and a line for each question. It exits 1 when a document, the questions or a run failed.
+- Without `--live` the model and the embeddings are simulated and `--transcriptions` says what each page holds: it proves
+  the command and decides nothing.
+- **With `--live` the pages never read before go to the model, and the texts of the documents and the questions to OpenAI**: it says how
+  many first. The runs are kept whole in a new file of `reports/chunking/` (git-ignored), written again after each one. A comparison
+  with a failed run, or interrupted, is not complete and decides nothing.
+- `evals/chunking/` is its corpus, drawn by `python -m tests.draw_chunking`; the suite does not read it.
+
 Demo of the page: the same page with a simulated model, so it needs no key and no network.
 
 ```bash
@@ -463,8 +485,8 @@ Demo of the page: the same page with a simulated model, so it needs no key and n
 - On standard error it says that the model is simulated and lists the requests to try: a search and
   a note, a reminder first refused and then set, a message that you are asked to send (the answer
   follows your choice), searches until the limit, a model that does not answer, a long story, a note
-  and a message in the same Turn; then something to remember, a question on the documents, a summary in PDF
-  (asked again, its name is taken), and any text with an image or a PDF attached: a PDF is read and
+  and a message in the same Turn; then something to remember, a question on the documents, one on a
+  table, a summary in PDF (asked again, its name is taken), and any text with an image or a PDF attached: a PDF is read and
   cited, of an image only the name is told. The documents created are in a folder thrown away at the
   end. Any other text gets an answer that says it is simulated. Each step takes a second, so that it
   can be followed.
@@ -716,6 +738,7 @@ yet run.
 | 08-multimodal R8 / AC7, AC8 | a folder of each Owner for what IRIS produces, made when first needed; no path leaves it | `iris/workspace/workspace.py` | `tests/test_workspace.py` |
 | 08-multimodal R9 / AC7, AC9 | the boundary is in the Tool: a refused path is an error outcome, the Owner is not an argument, the read-only view writes nothing | `iris/workspace/workspace.py`, `iris/tools/documents.py` | `tests/test_workspace.py`, `tests/test_documents.py` (`test_names_refused`, `test_the_owner_is_not_an_argument`, `test_on_the_read_only_view`) |
 | 08-multimodal R10 / AC10, AC11 | a PDF or DOCX from Markdown, its accents and `€` intact; a name already there is refused | `iris/tools/documents.py`, `iris/harness/typeset.py` | `tests/test_documents.py` (`test_both_formats`, `test_the_same_name`), `tests/test_typeset.py` |
+| 08-multimodal R11 / AC12, AC13 | chunkings compared on tables by answers and supporting citations, without a key or live | `iris/rag/compare_chunking.py`, `iris/rag/support.py`, `evals/chunking/` | `tests/test_compare_chunking.py`, `tests/test_support.py`, `tests/test_chunking_corpus.py` |
 | 08-multimodal-a, page | `Allega`, names in the request, sources with their page | `iris/web/server.py`, `iris/web/view.py`, `iris/web/static/` | `tests/test_web_attachments.py` |
 | 08-multimodal-b, page | view `File`, documents created under an answer, their download | `iris/web/server.py`, `iris/web/view.py`, `iris/web/static/` | `tests/test_web_files.py` |
 | 07-framework-rag-b, page | view `Conoscenza`, sources under an answer | `iris/web/view.py`, `iris/web/static/` | `tests/test_web_knowledge.py` |
