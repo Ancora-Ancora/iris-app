@@ -4,7 +4,7 @@ IRIS answers from passages of the documents, not from whole documents: each page
 
 **The question:** which way of cutting gives the most right answers, with a citation that proves them, when what is asked is one cell of a table?
 
-The question, the method and the rule below were written before the live comparison, which costs money and is run once. The results go in the last section, whatever they are.
+The question, the method and the rule below were written before the live comparison, which costs money and is run once on each corpus. The results go in the last section, whatever they are.
 
 ## What is compared
 
@@ -58,9 +58,13 @@ It is applied to the sums of the two corpora.
 1. The best is the chunking with most **answers right and supported**. Those within one answer of it are equal to it and stay; the others are out.
 2. Among those that stay, the one with most **cells found**.
 3. If they are still equal, the one with fewest **tokens**.
-4. If they are still equal, the one in use, `recursive` 800/100.
+4. If they are still equal, the one in use, `recursive` 800/100; when it is not among them, the first of them in the order in which the command prints them, `fixed` 800/100, `recursive` 800/100, `table` 800/100, `table` 1200/100.
 
-A comparison that is not complete chooses nothing. The result stands whatever it is, and the comparison is not repeated to get a better one. If the live comparison is not made, `recursive` 800/100 stays, and this document says that it was not measured live. A comparison with the simulated model decides nothing.
+The rule uses the numbers the command counts: an answer read by eye that the command judged wrongly is told beside them and does not change the choice, even when it would have.
+
+The rule needs both corpora complete: if one is not, nothing is chosen, only that one may be run again, if the user agrees, and the numbers of the complete one stay as they are. No complete comparison is ever run again: the result stands whatever it is.
+
+If the live comparison is not made, `recursive` 800/100 stays, and this document says that it was not measured live. A comparison with the simulated model decides nothing.
 
 An example, with invented numbers:
 
