@@ -176,7 +176,10 @@ def test_the_source_says_the_page_and_that_it_was_seen(tmp_path):
     page = Page(tmp_path / "files", read("allegati/scansione.pdf"), *transcribed, said)
     [exchange] = page.ask(attachments=[page.upload("scansione.pdf", SCAN).json()["name"]]).json()["exchanges"]
     assert exchange["sources"] == [
-        {"title": "scansione.pdf, pagina 2, data non indicata, letta da un'immagine", "quoted": "115 km", "holds": True}
+        {
+            "title": "scansione.pdf, pagina 2, data non indicata, letta da un'immagine",
+            "quoted": "115 km", "holds": True, "columns": None,
+        }  # fmt: skip
     ]
     [step] = exchange["steps"]
     assert (step["text"], step["detail"]) == ("Ha letto scansione.pdf", "3 pagine, guardate come immagini")
