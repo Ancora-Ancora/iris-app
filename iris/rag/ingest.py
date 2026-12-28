@@ -43,7 +43,8 @@ from iris.schemas.media import PDF_TYPE, ExtractMode
 from iris.schemas.text import invisible, is_blank, visible_only
 from iris.workspace.workspace import in_a_workspace
 
-CHUNKING = ChunkPolicy(1200, 100, "table")  # of every indexing of IRIS, chosen in docs/chunking.md; another makes the next one cut all again
+# Of every indexing of IRIS, chosen in docs/chunking.md; another makes the next one cut all again.
+CHUNKING = ChunkPolicy(1200, 100, "table")
 SUFFIXES = (".md", ".txt")
 MEDIA_SUFFIXES = (".pdf", ".png", ".jpg", ".jpeg", ".webp")
 MOST_PAGES = 50  # shown to the model by one command, unless told otherwise

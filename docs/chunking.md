@@ -145,7 +145,9 @@ Reading the pages took 17,413 tokens for our corpus and 64,669 for the course's,
 
 ### How solid it is
 
-- **Both `table` chunkings are ahead of the other two**, in answers right and supported (16 and 15 against 13 and 13) and in cells found (20 and 21 against 18 and 17). This is the solid part.
+- **What is solid is what the program counts without the model**: with both `table` chunkings more cells are whole in a passage (22 and 22, against 19 and 19) and more are found by the search (20 and 21, against 18 and 17).
+- **The lead in answers right and supported is weaker** (16 and 15, against 13 and 13): part of it comes from questions where the cut made no difference. In n10 and n11 all four chunkings had the cell whole and found, but `fixed` and `recursive` 800/100 have no answer that counts: in n10 one made no search and the other quoted nothing, in n11 the right row was quoted in a form the program does not count. Without these two questions the numbers are 13, 13, 14 and 13, in the order of the tables: `table` 800/100 is one answer ahead, `table` 1200/100 none.
+- **The same noise also goes against `table`**, as in n09 and t04. On the 16 questions whose cell all four chunkings found, the answers right and supported are 11, 12, 13 and 12; on the other 8, where the cut or the search made a difference, they are 2, 1, 3 and 3. These are differences of one or two answers, with one Run for each question: they agree with the cells, but prove little by themselves.
 - **Between the two sizes it is almost even.** The choice rests on one cell, t03, that the search finds only with 1200, while 800 is one answer ahead. Another day could turn it over.
 - **`table` 1200/100 has a price.** It spent the most tokens, and 7 of its 24 Runs had a search result over the size of IRIS, all on the course's corpus; no other chunking had one. In t01 the right row was in the results of both its searches, but beyond the parts shown and those it read from the Archive: the model never saw it, and answered with another value.
 
