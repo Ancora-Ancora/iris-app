@@ -52,6 +52,13 @@ _PAGE = r"(?!\d{4}-\d)\d{1,9}(?!\w|\.\w)"  # not the year of a date
 _IN_WORDS = re.compile(  # `, pagina 2`, `, pp. 1-3`, `, pagine 1 e 2`; the day of a date that follows is not a page
     rf"(?: ?[,;] ?| )(?:a\s+)?(?:pagin[ae]|pages?|pagg?\.?|pp?\.?)\s*({_PAGE}(?:(?:\s*[-–,]\s*|\s+e\s+){_PAGE}(?!\s+[^\W\d_]{{2}}))*)", re.I
 )
+_LISTED = r"#?p?\d+(?:\s*[-–]\s*#?p?\d+)?"
+# What follows the name of a source: `#p3`, `#1, 2` in brackets, `, pagina 2`, and the date that the page of IRIS shows.
+_PLACES = (
+    rf"(?:(?=#){_LISTED}(?:(?:(?:\s*[,;]\s*|\s+e\s+){_LISTED})+(?=\s*`?[\])】]))?)?"
+    rf"(?:{_IN_WORDS.pattern})?(?:\s*[,;]\s*\d{{4}}-\d{{2}}-\d{{2}}(?!\d))?"
+)
+_ANY_NAME = rf"""(?:(?<=[\[(【])[^\[\]()【】\n,;]{{1,300}}?|[^\s«»“”"()\[\]【】`*,;]{{1,200}})\.(?:{_SUFFIX})(?!\w)"""
 _FIRST_LAST = re.compile(r"(\d+)(?:\s*[-–]\s*(\d+))?")
 _LINK = re.compile(r"\([^()\s]*://")  # after a bracket: it was the text of a link
 _NAMED = re.compile(r"(.*)#(p?)(\d+)(?:\s*[-–]\s*#?p?(\d+))?")  # `#3` is a Segment, `#p3` a page
@@ -315,6 +322,12 @@ def _listed(inside: str) -> Iterator[str]:
                 yield f"{source}#{page}{position}"
         elif source and _NUMBER.fullmatch(part):
             yield f"{source}#{page}{part.removeprefix('p')}"
+
+
+def without_sources(answer: str, found: Found) -> str:
+    """The answer without what names a source, in brackets or not: a year or a number in it is not said by the answer."""
+    names = "|".join([*map(re.escape, _documents(found)), _ANY_NAME])  # one found may hold any character
+    return re.sub(rf"(?:{names}){_PLACES}", " ", answer, flags=re.I)
 
 
 def contains(words: str, text: str) -> bool:

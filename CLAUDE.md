@@ -148,10 +148,10 @@ an empty value counts as unset. See `README.md`.
   (`iris/live_conversation.py`, `iris/exchange.py`), on which any channel that approves a Pending call builds;
   `find_recipient` and `effect` (`iris/tools/send_message.py`); `page` and its `pending` key
   (`iris/web/view.py`); `Telemetry.latest`, `.trace` and `Accounts`, on which the checks of the next step build;
-  `contains`, `Checked.extract` and `Checked.headings` (`iris/rag/citations.py`), `missing` (`iris/rag/support.py`),
+  `contains`, `Checked.extract`, `Checked.headings` and `without_sources` (`iris/rag/citations.py`), `missing` (`iris/rag/support.py`),
   `Table` and `tables` (`iris/rag/tables.py`), the only place that says what a table is; the strategy `table` of
   `ChunkPolicy` and `CHUNKING` (`iris/rag/ingest.py`), the one chunking of every indexing, read when `ingest` is called;
-  `reading_keys` (`iris/harness/multimodal.py`), and `read_questions`, `right` and `judged` (`iris/rag/compare_chunking.py`), which say what counts
+  `reading_keys` (`iris/harness/multimodal.py`), and `Question`, `read_questions`, `right`, `Answered`, `judged` and `Numbers` (`iris/rag/cell_answers.py`), which say what counts
   in a comparison of chunkings. Its corpus, `evals/chunking/`, is drawn by `python -m tests.draw_chunking` and is no case of the suite.
 - What is kept (ADR-0010): only `iris/harness/database.py` opens the file, and every statement runs in
   its `transaction()`, or `reading()` when it only reads; every table has `user_id`, and a query filters by it before ordering and

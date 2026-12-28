@@ -465,13 +465,16 @@ Which way of cutting the documents serves the tables (`08-multimodal-c`):
   `--policy strategy:size:overlap`, given at least twice. Each has an index of its own and each question a new
   conversation, all thrown away: your index, memory and conversations are not touched.
 - A question is a line `{"id", "question", "cell": {"source_ref", "row", "column", "value"}, "accept"}`; `accept` lists
-  alternatives, each made of texts that must all be in the answer. A row quoted whole is not the value given.
+  alternatives, each made of texts that must all be in the answer. A row quoted or copied whole is not the value given, nor is
+  what stands in the name of a source.
 - For each chunking it prints the answers with the expected value, the citations that support it, those of the right document that
-  do not, the segments; then where a value was lost, and a line for each question. It exits 1 when a document, the questions or a run failed.
+  do not, the segments; then where a value was lost, how many runs had a search result over `IRIS_MAX_TOOL_RESULT_TOKENS`, and a
+  line for each question. It exits 1 when a document, the questions or a run failed; a run stopped by a limit is only an answer missing.
 - Without `--live` the model and the embeddings are simulated and `--transcriptions` says what each page holds: it proves
   the command and decides nothing.
 - **With `--live` the pages never read before go to the model, and the texts of the documents and the questions to OpenAI**: it says how
-  many first. The runs are kept whole in a new file of `reports/chunking/` (git-ignored), written again after each one. A comparison
+  many first. The runs are kept whole in a new file of `reports/chunking/` (git-ignored), written again after each one. A request
+  that the service failed is sent again at most twice, after 5 and 20 seconds. A comparison
   with a failed run, or interrupted, is not complete and decides nothing.
 - `evals/chunking/` is its corpus, drawn by `python -m tests.draw_chunking`; the suite does not read it.
 
@@ -738,7 +741,7 @@ yet run.
 | 08-multimodal R8 / AC7, AC8 | a folder of each Owner for what IRIS produces, made when first needed; no path leaves it | `iris/workspace/workspace.py` | `tests/test_workspace.py` |
 | 08-multimodal R9 / AC7, AC9 | the boundary is in the Tool: a refused path is an error outcome, the Owner is not an argument, the read-only view writes nothing | `iris/workspace/workspace.py`, `iris/tools/documents.py` | `tests/test_workspace.py`, `tests/test_documents.py` (`test_names_refused`, `test_the_owner_is_not_an_argument`, `test_on_the_read_only_view`) |
 | 08-multimodal R10 / AC10, AC11 | a PDF or DOCX from Markdown, its accents and `€` intact; a name already there is refused | `iris/tools/documents.py`, `iris/harness/typeset.py` | `tests/test_documents.py` (`test_both_formats`, `test_the_same_name`), `tests/test_typeset.py` |
-| 08-multimodal R11 / AC12, AC13 | chunkings compared on tables by answers and supporting citations, without a key or live | `iris/rag/compare_chunking.py`, `iris/rag/support.py`, `evals/chunking/` | `tests/test_compare_chunking.py`, `tests/test_support.py`, `tests/test_chunking_corpus.py` |
+| 08-multimodal R11 / AC12, AC13 | chunkings compared on tables by answers and supporting citations, without a key or live | `iris/rag/compare_chunking.py`, `iris/rag/cell_answers.py`, `iris/rag/support.py`, `evals/chunking/` | `tests/test_compare_chunking.py`, `tests/test_cell_answers.py`, `tests/test_support.py`, `tests/test_chunking_corpus.py` |
 | 08-multimodal-a, page | `Allega`, names in the request, sources with their page | `iris/web/server.py`, `iris/web/view.py`, `iris/web/static/` | `tests/test_web_attachments.py` |
 | 08-multimodal-b, page | view `File`, documents created under an answer, their download | `iris/web/server.py`, `iris/web/view.py`, `iris/web/static/` | `tests/test_web_files.py` |
 | 07-framework-rag-b, page | view `Conoscenza`, sources under an answer | `iris/web/view.py`, `iris/web/static/` | `tests/test_web_knowledge.py` |

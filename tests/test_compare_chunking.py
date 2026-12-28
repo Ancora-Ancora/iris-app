@@ -2,8 +2,6 @@
 
 import json
 import shutil
-from datetime import datetime, timezone
-from pathlib import Path
 
 import pytest
 
@@ -13,31 +11,17 @@ from iris.harness.gateway import LLMProvider, ProviderError
 from iris.harness.multimodal import Readings, choose, media_ref, reading_keys
 from iris.harness.scripted import answer, calls
 from iris.rag import compare_chunking as module
-from iris.rag.compare_chunking import CompareError, Question, judged, main, read_questions, right
+from iris.rag.cell_answers import read_questions
+from iris.rag.compare_chunking import main
 from iris.rag.embeddings import EmbeddingError
 from iris.rag.scripted import WordEmbeddings
-from iris.rag.support import CellRef
 from iris.runtime import reports
-from iris.schemas.llm import LLMResponse, ToolCall, Usage
-from iris.schemas.run import AgentRun, StopReason, Turn
-from iris.schemas.tools import ToolResult
+from iris.schemas.llm import LLMResponse, Usage
 from tests.draw_chunking import CORPUS
+from tests.test_cell_answers import LINE, SHEET, TOUR, lines
 
 FOLDER, QUESTIONS, READ = CORPUS / "documenti", CORPUS / "domande.jsonl", CORPUS / "letture.json"
 SMALL = ("--policy", "fixed:300:0", "--policy", "table:300:0")
-LINE = {
-    "id": "q01",
-    "question": "Quanta autonomia ha la VB-10 X in modalità Tour?",
-    "answer": "115 km",
-    "cell": {"source_ref": "scheda.pdf", "row": "Tour", "column": "VB-10 X", "value": "115 km"},
-    "accept": [["115 km"], ["115.000 metri"]],
-}
-TOUR = Question("q01", LINE["question"], CellRef("scheda.pdf", "Tour", "VB-10 X", "115 km"), (("115 km",), ("115.000 metri",)))
-SHEET = "| Modalità | VB-10 | VB-10 X |\n|---|---|---|\n| Eco | 130 km | 160 km |\n| Tour | 95 km | 115 km |"
-
-
-def lines(*items):
-    return "\n".join(json.dumps(item, ensure_ascii=False) for item in items) + "\n"
 
 
 def simulated(*options, folder=FOLDER, questions=QUESTIONS, transcriptions=READ):
@@ -48,143 +32,6 @@ def row_of(out, name):
     """The numbers of one line of the table, a chunking each."""
     [line] = [line for line in out.splitlines() if line.startswith(name + "  ")]
     return [int(n) for n in line.removeprefix(name).split()]
-
-
-# Questions
-
-
-def test_our_questions_are_read():
-    found = read_questions(QUESTIONS)
-    assert [q.id for q in found] == [f"n{n:02d}" for n in range(1, 13)]
-    assert found[1].cell == CellRef("listino-noleggio.pdf", "Generatore 3 kW", "Peso", "42 kg")
-    assert found[1].accept == (("42 kg",), ("42 chili",), ("42 chilogrammi",))
-    priced = [q for q in found if q.cell.value.endswith(" €")]
-    assert len(priced) == 6 and all(right(f"Sono € {q.cell.value[:-2]},00.", q.accept) for q in priced)
-
-
-def test_questions_in_the_shape_of_the_course(tmp_path):
-    (tmp_path / "q.jsonl").write_text(lines(LINE), encoding="utf-8")
-    assert read_questions(tmp_path / "q.jsonl") == [TOUR]
-
-
-@pytest.mark.parametrize(
-    "third, told",
-    [
-        (json.dumps({k: v for k, v in LINE.items() if k != "cell"}), "cell"),
-        ("{", "JSON"),
-        (json.dumps(LINE | {"id": "q03", "accept": [[]]}), "accept"),
-        (json.dumps(LINE | {"id": "q03", "accept": []}), "accept"),
-        (json.dumps(LINE), "q01"),
-    ],
-)
-def test_a_line_that_is_not_a_question(tmp_path, third, told):
-    (tmp_path / "q.jsonl").write_text(lines(LINE, LINE | {"id": "q02"}) + third + "\n", encoding="utf-8")
-    with pytest.raises(CompareError, match="line 3") as error:
-        read_questions(tmp_path / "q.jsonl")
-    assert told in str(error.value)
-
-
-def test_a_file_without_questions(tmp_path):
-    (tmp_path / "q.jsonl").write_text("\n")
-    for path in (tmp_path / "q.jsonl", tmp_path / "none.jsonl"):
-        with pytest.raises(CompareError, match=path.name):
-            read_questions(path)
-
-
-# The value given in an answer
-
-
-@pytest.mark.parametrize("said, expected", [("Il martello.", False), ("Martello e incudine.", True), ("La pinza", True)])
-def test_alternatives(said, expected):
-    assert right(said, (("martello", "incudine"), ("pinza",))) is expected
-
-
-@pytest.mark.parametrize(
-    "said, expected",
-    [
-        ("L'autonomia è di 115 km.", True),
-        ("L'autonomia è di «115 km» [scheda.pdf#0]", True),
-        ("Sono 95 km: «| Tour | 95 km | 115 km |» [scheda.pdf#0]", False),
-        ("Sono 95 km: “| Tour | 95 km | 115 km |” [scheda.pdf#0]", False),
-        ('Sono 95 km: "| Tour | 95 km | 115 km |" [scheda.pdf#0]', False),
-        ("Sono 95 km: «| Tour «X» | 95 km | 115 km |» [scheda.pdf#0]", False),
-        (f"Sono 95 km: «{SHEET}» [scheda.pdf#0]", False),
-        ("«| Tour | 95 km | 115 km |» [scheda.pdf#0]", False),
-        ("Sono 115 km: «| Tour | 95 km | 115 km |» [scheda.pdf#0]\n\n[GOAL_COMPLETE]", True),
-        ("Sono 1.115 km.", False),
-        ("", False),
-    ],
-)
-def test_a_row_quoted_is_not_the_value_given(said, expected):
-    assert right(said, TOUR.accept) is expected
-
-
-@pytest.mark.parametrize(
-    "said, wanted, expected",
-    [
-        ("Sono 150€.", "150 €", True),
-        ("Sono **150**€.", "150 €", True),
-        ("Sono 150\u00a0€.", "150€", True),
-        ("Pesa 42kg", "42 kg", True),
-        ("Pesa 42 kg", "42kg", True),
-        ("Costa €150", "€ 150", True),
-        ("È larga 76cm", "76 cm", True),
-        ("Il 64 % di tutto", "64%", True),
-        ("Sono 1.150€", "150 €", False),
-        ("Sono 150,50€", "150 €", False),
-        ("Assorbe 150 kWh", "150 kW", False),
-        ("Assorbe 150kWh", "150 kW", False),
-        ("Nel 1987 e poi", "1987", True),
-    ],
-)
-def test_the_space_before_a_unit_does_not_count(said, wanted, expected):
-    assert right(said, ((wanted,),)) is expected
-
-
-# What an answer counts
-
-
-def run_that(said, stop=StopReason.COMPLETED, **more):
-    segments = [
-        {"id": "scheda.pdf#0", "source": "scheda.pdf", "date": "data non indicata", "text": SHEET},
-        {"id": "altra.pdf#0", "source": "altra.pdf", "date": "data non indicata", "text": SHEET},
-    ]
-    now = datetime.now(timezone.utc)
-    turn = Turn(1, [ToolCall("1", "search_docs", "{}")], [ToolResult("1", json.dumps({"segments": segments}), None)], None)
-    return AgentRun("r", [turn], said, stop, Usage(0, 0), now, now, **more)
-
-
-def counted(said, **more):
-    one = judged(TOUR, run_that(said, **more))
-    return one.right, one.supporting, one.not_supporting, one.unverified
-
-
-def test_right_value_with_the_wrong_proof():  # AC13
-    said = "Sono 115 km: «| Eco | 130 km | 160 km |» [scheda.pdf#0]"
-    assert counted(said) == (True, 0, 1, 0)
-    assert not judged(TOUR, run_that(said)).right_and_supported
-
-
-def test_each_citation_is_counted_once_in_its_place():
-    row = "«| Tour | 95 km | 115 km |»"
-    said = f"115 km: {row} [scheda.pdf#0], «115 km» [scheda.pdf#0], {row} [altra.pdf#0], «| Tour | 9 km |» [scheda.pdf#0]. [GOAL_COMPLETE]"
-    assert counted(said) == (True, 1, 1, 2)
-    assert judged(TOUR, run_that(said)).right_and_supported
-
-
-def test_a_wrong_value_with_the_right_proof():
-    said = "Sono 95 km: «| Tour | 95 km | 115 km |» [scheda.pdf#0]"
-    assert counted(said) == (False, 1, 0, 0) and not judged(TOUR, run_that(said)).right_and_supported
-
-
-def test_an_answer_without_citations():
-    assert counted("115 km.") == (True, 0, 0, 0)
-
-
-def test_a_run_that_stopped_counts_nothing():
-    said = "I stopped. 115 km «| Tour | 95 km | 115 km |» [scheda.pdf#0]"
-    assert counted(said, stop=StopReason.ERROR, stop_detail="down") == (False, 0, 0, 0)
-    assert "down" in judged(TOUR, run_that(said, stop=StopReason.ERROR, stop_detail="down")).failed
 
 
 # Options
@@ -224,7 +71,7 @@ def test_the_four_chunkings_without_a_key(capsys):  # AC12
     for policy in ("fixed 800/100", "recursive 800/100", "table 800/100", "table 1200/100"):
         assert policy in out
     names = [*module.LABELS.values()]
-    assert len(names) == 9 and all(len(row_of(out, name)) == 4 for name in names)
+    assert len(names) == 10 and all(len(row_of(out, name)) == 4 for name in names)
     assert all(sum(line.startswith(f"n{n:02d}  ") for line in out.splitlines()) == 1 for n in range(1, 13))
     for path in (person.db_path, person.index_path, person.readings_path):
         assert not path.exists()
@@ -379,6 +226,8 @@ def live(monkeypatch, registry_snapshot, ten):
     monkeypatch.setenv("IRIS_PROVIDER", "fake"), monkeypatch.setenv("IRIS_MODEL", "m")
     monkeypatch.setenv("IRIS_RETRIEVAL_MIN_SCORE", "0.1")
     monkeypatch.setattr(module, "embeddings_from_config", lambda settings: model.words)
+    model.waits = []
+    monkeypatch.setattr(module, "_wait", model.waits.append)
     model.run = lambda *options: main([str(FOLDER), "--questions", str(ten), "--live", *options])
     return model
 
@@ -397,7 +246,7 @@ def test_what_leaves_is_told_before(live, capsys):
     live.first = first
     assert live.run() == 0
     assert "5 pages" in told[0] and "40 Runs" in told[0] and "3 documents" in told[0] and "10 questions" in told[0]
-    assert "OpenAI" in told[0]
+    assert "OpenAI" in told[0] and "searches with" in told[0]
     out = capsys.readouterr().out
     assert len(live.shown) == 5 and "simulated" not in out
     [report] = written()
@@ -448,17 +297,71 @@ def raising(messages, tools=None):
     raise RuntimeError("a fault")
 
 
-@pytest.mark.parametrize("instead, why", [(broken, "the vendor is down"), (endless, "limit of 8 turns"), (raising, "a fault")])
-def test_a_run_that_does_not_end(live, capsys, instead, why):
+def line_of(out, question):
+    [line] = [line for line in out.splitlines() if line.startswith(f"{question}  ")]
+    return line
+
+
+@pytest.mark.parametrize("instead, why", [(broken, "the vendor is down"), (raising, "a fault")])
+def test_a_run_that_fails(live, capsys, instead, why):
     live.instead["n02"] = instead
     assert live.run(*SMALL) == 1
     out = capsys.readouterr().out
-    [line] = [line for line in out.splitlines() if line.startswith("n02  ")]
-    assert line.count("failed") == 2 and why in out and "not complete" in out
+    assert line_of(out, "n02").count("failed") == 2 and why in out and "not complete" in out
     [report] = written()
     assert report["complete"] is False and len(report["runs"]) == 20
     failed = [r for r in report["runs"] if r["failed"]]
     assert {r["question"] for r in failed} == {"n02"} and not any(r["right"] for r in failed)
+
+
+def test_a_run_stopped_by_a_limit_is_an_answer_missing(live, capsys):
+    live.instead["n02"] = endless
+    assert live.run(*SMALL) == 0
+    out = capsys.readouterr().out
+    assert line_of(out, "n02").count("stopped") == 2 and "limit of 8 turns" in out and "not complete" not in out
+    [report] = written()
+    stopped = [r for r in report["runs"] if r["stopped"]]
+    assert report["complete"] is True and [r["question"] for r in stopped] == ["n02"] * 2
+    assert not any(r["right"] or r["failed"] for r in stopped)
+
+
+def failing(times, then):
+    """A model whose first requests the service fails."""
+    left = [times]
+
+    def complete(messages, tools=None):
+        if left[0]:
+            left[0] -= 1
+            raise ProviderError("too many requests")
+        return then(messages, tools)
+
+    return complete
+
+
+def test_a_request_that_failed_is_asked_again(live, capsys):
+    live.instead["n02"] = failing(2, module._Quoting(live.questions[1]).complete)
+    assert live.run(*SMALL) == 0
+    assert len(live.waits) == 2 and 0 < live.waits[0] < live.waits[1]
+    [report] = written()
+    assert [r["asked_again"] for r in report["runs"]] == [0, 2, *[0] * 18] and report["pages_asked_again"] == 0
+    assert "requests asked again: 2" in capsys.readouterr().out
+
+
+def test_a_third_failure_is_that_of_the_run(live):
+    live.instead["n02"] = failing(3, module._Quoting(live.questions[1]).complete)
+    assert live.run(*SMALL) == 1
+    [report] = written()
+    assert [(r["asked_again"], r["failed"] is None) for r in report["runs"][:3]] == [(0, True), (2, False), (0, True)]
+    assert report["runs"][11]["failed"] is None
+
+
+def test_a_page_that_failed_is_asked_again(live, capsys):
+    whole = live.complete
+    live.complete = failing(1, whole)
+    assert live.run(*SMALL) == 0
+    [report] = written()
+    assert report["pages_asked_again"] == 1 and len(live.waits) == 1 and len(live.shown) == 5
+    assert "requests asked again: 1" in capsys.readouterr().out
 
 
 def test_a_search_that_the_embeddings_failed(live, capsys):
@@ -477,6 +380,29 @@ def test_a_search_that_the_embeddings_failed(live, capsys):
     [report] = written()
     [failed] = [r for r in report["runs"] if r["failed"]]
     assert failed["question"] == "n03" and "embeddings" in failed["failed"] and not report["complete"]
+
+
+def test_a_search_that_failed_before_a_good_one(live):
+    embed = live.words.embed_query
+    asked = []
+
+    def once(text):
+        asked.append(text)
+        if text == "prima":
+            raise EmbeddingError("the embeddings could not be had")
+        return embed(text)
+
+    def searching(messages, tools=None):
+        if not any(m["role"] == "tool" for m in messages):
+            return calls(("search_docs", {"query": "prima"}))
+        if messages[-1]["content"].startswith("ERROR"):
+            return calls(("search_docs", {"query": live.questions[1].question}))
+        return module._Quoting(live.questions[1]).complete(messages, tools)
+
+    live.words.embed_query = once
+    live.instead["n02"] = searching
+    assert live.run(*SMALL) == 0
+    assert asked.count("prima") == 2 and written()[0]["complete"] is True
 
 
 def test_interrupted(live, capsys):
@@ -498,18 +424,45 @@ def test_interrupted_while_the_pages_are_read(live, capsys):
     live.first = stop
     assert live.run(*SMALL) == 1
     assert "interrupted" in capsys.readouterr().err
+    [report] = written()
+    assert report["complete"] is False and report["runs"] == []
+
+
+def test_the_file_is_there_before_the_first_request(live):
+    born = []
+    live.first = lambda: born.extend(written())
+    assert live.run(*SMALL) == 0
+    [report] = born
+    assert (report["complete"], report["runs"], report["model"]) == (False, [], "m") and len(report["questions"]) == 10
+
+
+def test_an_indexing_that_fails_leaves_what_the_pages_cost(live):
+    def down(texts):
+        raise EmbeddingError("the embeddings could not be had")
+
+    live.words.embed_documents = down
+    assert live.run(*SMALL) == 1
+    [report] = written()
+    assert report["complete"] is False and report["page_tokens"] > 0 and live.asked == []
+
+
+def test_pages_that_cannot_be_kept_are_not_paid_again(live, monkeypatch, capsys):
+    monkeypatch.setattr(Readings, "put", lambda *given: None)
+    assert live.run(*SMALL) == 1
+    assert len(live.shown) == 5 and live.asked == []
+    assert "could not be kept" in capsys.readouterr().err and written()[0]["page_tokens"] == 5500
 
 
 def test_the_runs_are_those_of_iris(live, monkeypatch):
     monkeypatch.setenv("IRIS_BUDGET_MAX_TOKENS", "5")  # reached by the first request
-    assert live.run(*SMALL) == 1
+    assert live.run(*SMALL) == 0
     system = live.asked[0][0]
     assert system["role"] == "system" and "You are IRIS" in system["content"] and "[GOAL_COMPLETE]" in system["content"]
     [report] = written()
-    assert all("spending limit" in r["failed"] for r in report["runs"])
+    assert all("spending limit" in r["stopped"] for r in report["runs"])
 
 
-def test_citations_of_a_result_put_aside(live, monkeypatch):
+def test_citations_of_a_result_put_aside(live, monkeypatch, capsys):
     monkeypatch.setenv("IRIS_MAX_TOOL_RESULT_TOKENS", "500")
     row = "| Generatore 3 kW | EN-01 | 28 € | 100 € | 200 € | 42 kg |"
     seen = []
@@ -526,6 +479,16 @@ def test_citations_of_a_result_put_aside(live, monkeypatch):
     assert len(seen) == 2 and all(text.startswith("[archived result") for text in seen)
     judged_ones = [r for r in written()[0]["runs"] if r["question"] == "n02"]
     assert [(r["right"], r["supporting"], r["unverified"]) for r in judged_ones] == [(True, 1, 0)] * 2
+    assert all(r["archived"] for r in judged_ones)
+    archived = [one["numbers"]["archived"] for one in written()[0]["policies"]]
+    assert row_of(capsys.readouterr().out, module.LABELS["archived"]) == archived and min(archived) > 0
+
+
+def test_results_that_the_simulated_model_sees_whole_are_told(monkeypatch, capsys):
+    monkeypatch.setenv("IRIS_MAX_TOOL_RESULT_TOKENS", "1200")
+    assert simulated("--policy", "table:300:0", "--policy", "table:1200:100") == 0
+    small, large = row_of(capsys.readouterr().out, module.LABELS["archived"])
+    assert small < large
 
 
 # The key of a page
