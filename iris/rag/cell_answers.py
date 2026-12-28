@@ -20,6 +20,7 @@ from iris.verification.goal import without_marker
 _QUOTED = re.compile(r'«(?:[^«»]|«[^«»]*»)*»|“[^“”]*”|"[^"\n]*"|`[^`\n]*`')
 _LEAD = re.compile(r"(?:\s*(?:>|[-+*]\s))+")  # of a line in a block quoted or in a list
 _EMPHASIS = re.compile(r"[*_`]")
+_AFTER_ROW = " .,;:—–-"  # what may be left between a row and the name of its source, or after it
 _BEFORE_UNIT = re.compile(r"(?<=\d)([*_]*)\s*([*_]*)(?=[^\W\d_]|[%‰°€$£¥])")
 _AFTER_SIGN = re.compile(r"(?<=[€$£¥])([*_]*)\s*([*_]*)(?=\d)")
 
@@ -104,7 +105,7 @@ def _without_copies(answer: str, found: Found) -> str:
     rows = {row for row in rows if len(row) > 1}
     kept = []
     for line in answer.split("\n"):
-        if _row(line) in rows:
+        if _row(line) in rows or _row(without_sources(line, found).rstrip(_AFTER_ROW)) in rows:
             continue
         start, end = line.find("|"), line.rfind("|") + 1
         if _row(line[start:end]) in rows:  # with words, or a quotation mark, beside it

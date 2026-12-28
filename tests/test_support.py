@@ -72,6 +72,20 @@ def test_part_of_a_number_does_not_support(written):
     assert citation_supports(cited(f"{HEAD}\n| Tour | 95 | 150 |"), cell)
 
 
+@pytest.mark.parametrize("row", ["| Tour | 95 | {} |", "|Tour|95|{}|", "|Tour|95|**{}**|"])
+@pytest.mark.parametrize("sign", ["-", "+", "\u2212"])
+def test_a_sign_beside_a_bar_is_of_the_number(row, sign):
+    cell, negative = (CellRef("scheda.pdf", "Tour", "VB-10 X", value) for value in ("150", f"{sign}150"))
+    quoted = f"{HEAD}\n{row.format(f'{sign}150')}"
+    assert missing(cited(quoted), cell) == NO_VALUE
+    assert citation_supports(cited(quoted), negative)
+
+
+def test_a_citation_holds_beside_a_bar_as_before():
+    assert checked("«150» [scheda.pdf#0]", "|Tour|-150|").citation is not None
+    assert checked("«150» [scheda.pdf#0]", "| Tour | -150 |").citation is None
+
+
 def test_emphasis_case_and_spaces_do_not_count():
     head = HEAD.replace("VB-10 X", "**vb-10  x**")
     assert citation_supports(cited(f"{head}\n| **TOUR** | 95 km |  115   km |"), CELL)

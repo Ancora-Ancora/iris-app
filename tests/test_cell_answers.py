@@ -188,6 +188,9 @@ CITED = f"«{ROW}» [scheda.pdf#0]"
         f"La riga: {ROW}",
         f"- {ROW}",
         f'"{SHEET}" [scheda.pdf#0]',
+        "> Tour | 95 km | 115 km [scheda.pdf#0]",
+        "Tour | 95 km | 115 km (fonte: scheda.pdf, pagina 1).",
+        "Tour | 95 km | 115 km — scheda.pdf#0",
     ],
 )
 def test_a_row_copied_without_quotation_marks_is_not_the_value_given(copied):
@@ -233,3 +236,22 @@ def test_what_names_a_source_is_not_the_value(named):
 @pytest.mark.parametrize("said", ["(115 km, scheda.pdf#0)", "[scheda.pdf#0], 115 km", "scheda.pdf#0, 115 km", "scheda.pdf, 115 km"])
 def test_the_value_beside_the_name_of_a_source_counts(said):
     assert right(said, TOUR.accept)
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["Autonomia Tour (115 km — scheda.pdf#0)", "(115 km secondo scheda.pdf#0)", "[115 km, da Scheda.pdf, pagina 2]", "(115 km scheda.pdf)"],
+)
+def test_the_words_before_the_name_of_a_source_found_count(said):
+    found = {"scheda.pdf#0": {Segment("scheda.pdf", None, SHEET)}}
+    assert right(said, TOUR.accept, found)
+
+
+def test_the_end_of_another_name_is_not_a_source_found():
+    found = {"scheda.pdf#0": {Segment("scheda.pdf", None, SHEET)}}
+    for name in ("riunione-1987-scheda.pdf#1", "atti/1987/scheda.pdf#1"):
+        assert not right(f"Fu nel 1990 [{name}] ({name})", (("1987",),), found)
+
+
+def test_a_negative_number_in_a_table_of_the_model_is_another_value():
+    assert not right("|Saldo|-150|", (("150",),)) and right("|Saldo|-150|", (("-150",),))

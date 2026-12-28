@@ -51,7 +51,7 @@ from iris.rag.support import citation_supports
 from iris.runtime import reports
 from iris.schemas.knowledge import Chunk, ChunkPolicy, Citation
 from iris.schemas.llm import LLMResponse, Usage
-from iris.schemas.run import AgentRun, run_as_dict
+from iris.schemas.run import AgentRun, StopReason, run_as_dict
 from iris.schemas.text import writable
 from iris.tools import build_registry, search_web
 from iris.tools.registry import ToolRegistry
@@ -214,6 +214,9 @@ def _asked(question: Question, index: DocumentIndex, means: _Means) -> Answered:
         one = Answered(question, failed=one_line(f"{type(error).__name__}: {error}"))
     if search.failed is not None and one.failed is None:
         one = Answered(question, one.run, failed=one_line(search.failed))
+    if model.again and one.run is not None and one.run.stop_reason is StopReason.MAX_TIME:
+        # The waits for the service were counted in the time of the Run.
+        one = Answered(question, one.run, failed=f"{one.stopped or one.failed}, after requests asked again")
     archived = one.run is not None and any(
         result.error is None and estimate(result.content) > means.result_size
         for turn in one.run.turns for result in turn.results

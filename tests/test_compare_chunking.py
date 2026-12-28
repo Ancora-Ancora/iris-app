@@ -2,6 +2,7 @@
 
 import json
 import shutil
+import time
 
 import pytest
 
@@ -353,6 +354,23 @@ def test_a_third_failure_is_that_of_the_run(live):
     [report] = written()
     assert [(r["asked_again"], r["failed"] is None) for r in report["runs"][:3]] == [(0, True), (2, False), (0, True)]
     assert report["runs"][11]["failed"] is None
+
+
+def test_time_spent_waiting_for_the_service_is_a_failure(live, monkeypatch):
+    monkeypatch.setenv("IRIS_MAX_SECONDS", "2")
+    monkeypatch.setattr(module, "_wait", lambda seconds: time.sleep(1.6))
+
+    def slow(messages, tools=None):
+        time.sleep(2.1)
+        return endless(messages)
+
+    live.instead["n02"] = failing(2, endless)
+    live.instead["n03"] = slow
+    assert live.run(*SMALL) == 1
+    [report] = written()
+    waited, long = report["runs"][1:3]
+    assert "max_time" in waited["failed"] and waited["stopped"] is None and waited["asked_again"] == 2
+    assert long["failed"] is None and "max_time" in long["stopped"]
 
 
 def test_a_page_that_failed_is_asked_again(live, capsys):

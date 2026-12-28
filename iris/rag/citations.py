@@ -59,6 +59,7 @@ _PLACES = (
     rf"(?:{_IN_WORDS.pattern})?(?:\s*[,;]\s*\d{{4}}-\d{{2}}-\d{{2}}(?!\d))?"
 )
 _ANY_NAME = rf"""(?:(?<=[\[(【])[^\[\]()【】\n,;]{{1,300}}?|[^\s«»“”"()\[\]【】`*,;]{{1,200}})\.(?:{_SUFFIX})(?!\w)"""
+_EMPTIED = re.compile(rf"[\[(【][\s`,;]*{_LEAD}[\s`,;]*[\])】]", re.I)  # brackets that held only names
 _FIRST_LAST = re.compile(r"(\d+)(?:\s*[-–]\s*(\d+))?")
 _LINK = re.compile(r"\([^()\s]*://")  # after a bracket: it was the text of a link
 _NAMED = re.compile(r"(.*)#(p?)(\d+)(?:\s*[-–]\s*#?p?(\d+))?")  # `#3` is a Segment, `#p3` a page
@@ -69,6 +70,7 @@ _MARKS = str.maketrans(
 )
 _CUT = re.compile(r"(?<=\w)[-\u00ad\u2010][ \t]*\r?\n[ \t]*(?=\w)")  # a hyphen at the end of a line, inside a word or a compound
 _JOINT = "-\0"  # what stands for it when the words are compared
+_SIGN_IN_CELL = re.compile(r"\|(?=[*_`]*[-+\u2212])")
 _EMPHASIS = re.compile(r"(?<![^\W_])[*_]+|[*_]+(?![^\W_])")  # around words, not inside a name or a sum
 
 
@@ -326,13 +328,24 @@ def _listed(inside: str) -> Iterator[str]:
 
 def without_sources(answer: str, found: Found) -> str:
     """The answer without what names a source, in brackets or not: a year or a number in it is not said by the answer."""
-    names = "|".join([*map(re.escape, _documents(found)), _ANY_NAME])  # one found may hold any character
-    return re.sub(rf"(?:{names}){_PLACES}", " ", answer, flags=re.I)
+    documents = "|".join(map(re.escape, _documents(found)))  # they may hold any character
+    ends_found = re.compile(rf"(?<![\w./-])(?:{documents})\Z", re.I) if documents else None
+
+    def words_before(match: re.Match[str]) -> str:
+        """In brackets words may come before a name: when it is of a document found, they are of the answer."""
+        known = ends_found and ends_found.search(match["name"])
+        return f"{match['name'][: known.start()]} " if known else " "
+
+    names = f"{documents}|{_ANY_NAME}" if documents else _ANY_NAME
+    return _EMPTIED.sub(" ", re.sub(rf"(?P<name>{names}){_PLACES}", words_before, answer, flags=re.I))
 
 
 def contains(words: str, text: str) -> bool:
-    """Whether the words are in the text as those of a Citation must be, in capitals or not."""
-    return _find(words, text, re.I) is not None
+    """Whether the words are in the text as those of a Citation must be, in capitals or not.
+
+    More than for a Citation, a sign right after the bar of a cell is of its number: `|-150|` does not hold `150`.
+    """
+    return _find(words, _SIGN_IN_CELL.sub("| ", text), re.I) is not None
 
 
 def _find(quoted: str, text: str, flags: int = 0) -> tuple[str, int] | None:
