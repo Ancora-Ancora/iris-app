@@ -72,6 +72,25 @@ def test_part_of_a_number_does_not_support(written):
     assert citation_supports(cited(f"{HEAD}\n| Tour | 95 | 150 |"), cell)
 
 
+@pytest.mark.parametrize("sign", [" ", "\u00a0", "\u202f", "'", "\u2019"])
+def test_part_of_a_number_with_its_thousands_apart_is_not_there(sign):
+    row = f"| Gru | 1{sign}150 € |"
+    assert not contains("150 €", row) and not contains("1", row) and not contains("150", f"2{sign}150{sign}300")
+    assert contains(f"1{sign}150 €", row)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["| 12 | 150 € |", "nel 2024 150 €", "12\n150 €", "a 12,50 150 €", "da 1.000 150 €", "la VB-10 150 €", "150 € 200", "15, 150 €", "3 150.000 e 150 €"],
+)
+def test_a_number_beside_another_is_whole(text):
+    assert contains("150 €", text)
+
+
+def test_a_citation_holds_inside_a_number_with_a_space_as_before():
+    assert checked("«150 €» [scheda.pdf#0]", "| Gru | 1 150 € |").citation is not None
+
+
 @pytest.mark.parametrize("row", ["| Tour | 95 | {} |", "|Tour|95|{}|", "|Tour|95|**{}**|"])
 @pytest.mark.parametrize("sign", ["-", "+", "\u2212"])
 def test_a_sign_beside_a_bar_is_of_the_number(row, sign):

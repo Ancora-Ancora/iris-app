@@ -71,6 +71,8 @@ _MARKS = str.maketrans(
 _CUT = re.compile(r"(?<=\w)[-\u00ad\u2010][ \t]*\r?\n[ \t]*(?=\w)")  # a hyphen at the end of a line, inside a word or a compound
 _JOINT = "-\0"  # what stands for it when the words are compared
 _SIGN_IN_CELL = re.compile(r"\|(?=[*_`]*[-+\u2212])")
+# One number with its thousands apart, as 1 150 or 1'150: neither 2024 150, nor VB-10 150, nor 3 150.000.
+_THOUSANDS = re.compile(r"(?<![\w.,])(?<![^\W\d_]-)\d{1,3}(?:[ \u00a0\u2009\u202f'\u2019]\d{3})+(?!\d|[.,]\d{3}(?!\d))")
 _EMPHASIS = re.compile(r"(?<![^\W_])[*_]+|[*_]+(?![^\W_])")  # around words, not inside a name or a sum
 
 
@@ -343,9 +345,15 @@ def without_sources(answer: str, found: Found) -> str:
 def contains(words: str, text: str) -> bool:
     """Whether the words are in the text as those of a Citation must be, in capitals or not.
 
-    More than for a Citation, a sign right after the bar of a cell is of its number: `|-150|` does not hold `150`.
+    More than for a Citation, a number is whole also with a sign right after the bar of its cell, or with
+    its thousands apart: neither `|-150|` nor `1 150` holds `150`.
     """
-    return _find(words, _SIGN_IN_CELL.sub("| ", text), re.I) is not None
+    return _find(_joined(words), _joined(_SIGN_IN_CELL.sub("| ", text)), re.I) is not None
+
+
+def _joined(text: str) -> str:
+    """The text with each number that has its thousands apart as one word."""
+    return _THOUSANDS.sub(lambda number: re.sub(r"\D", "_", number[0]), text)
 
 
 def _find(quoted: str, text: str, flags: int = 0) -> tuple[str, int] | None:
