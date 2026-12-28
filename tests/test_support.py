@@ -234,6 +234,20 @@ def test_headings_are_shown_without_emphasis_and_without_empty_ones():
     assert one.headings == ("VB-10", "«X»")
 
 
+@pytest.mark.parametrize("mark", ["- ", "* ", "+ ", "> ", "> - ", "1. ", "2) "])
+def test_the_mark_of_a_list_or_a_block_quoted_is_no_heading(mark):
+    text = f"{mark}| Voce | Prezzo |\n   |---|---|\n   | Gru | 5 € |"
+    assert quoting("| Gru | 5 € |", text).headings == ("Voce", "Prezzo")
+
+
+@pytest.mark.parametrize(
+    "line, headings",
+    [("- Voce | Prezzo", ("Voce", "Prezzo")), ("1. Trimestre | 2. Trimestre", ("1. Trimestre", "2. Trimestre")), ("| - | Prezzo |", ("-", "Prezzo"))],
+)
+def test_only_what_is_before_the_table_is_its_mark(line, headings):
+    assert quoting("Gru | 5 €", f"{line}\n---|---\nGru | 5 €").headings == headings
+
+
 def test_citation_not_verified_has_no_extract():
     assert checked("«| Tour | 999 km |» [scheda.pdf#0]", TABLE) == Checked("| Tour | 999 km |")
     assert (Checked("x").extract, Checked("x").headings) == ("", ())

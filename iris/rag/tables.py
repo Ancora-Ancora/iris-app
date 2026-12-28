@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 
 _BAR = re.compile(r"(?<!\\)\|")  # one written \| is text of a cell
+_MARK = re.compile(r"(?:\s*(?:>|[-+*]\s|\d{1,9}[.)]\s+(?=\|)))+")  # of the list or the block quoted a table begins in
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,12 @@ def tables(text: str) -> list[Table]:
 def cells(line: str) -> tuple[str, ...]:
     """What the cells of a line hold; the empty ones are left out."""
     return tuple(cell.replace("\\|", "|") for part in _BAR.split(line) if (cell := part.strip()))
+
+
+def headings(line: str) -> tuple[str, ...]:
+    """The cells of the first line of a table, without the mark of a list before it."""
+    mark = _MARK.match(line)
+    return cells(line[mark.end() :] if mark else line)
 
 
 def _is_rule(line: str) -> bool:

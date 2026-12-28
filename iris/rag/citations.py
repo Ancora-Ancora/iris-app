@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from iris.harness.problems import one_line
-from iris.rag.tables import cells, tables
+from iris.rag.tables import headings, tables
 from iris.schemas.knowledge import Citation
 from iris.schemas.run import AgentRun
 
@@ -185,9 +185,9 @@ def _checked(words: re.Match[str], names: list[str], found: Found) -> Checked:
                 words, line = place
                 added = _headings(segment.text, line)
                 extract = "\n".join([*map(_plain, added), words])
-                headings = cells(_EMPHASIS.sub("", added[0])) if added else ()
+                columns = headings(_EMPHASIS.sub("", added[0])) if added else ()
                 citation = Citation(name, segment.source_ref, quoted)
-                return Checked(quoted, citation, segment.date, segment.page, segment.seen, extract, headings)
+                return Checked(quoted, citation, segment.date, segment.page, segment.seen, extract, columns)
     return Checked(quoted)
 
 
