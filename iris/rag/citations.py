@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from iris.harness.problems import one_line
+from iris.rag.tables import headings, tables
 from iris.schemas.knowledge import Citation
 from iris.schemas.run import AgentRun
 
@@ -51,6 +52,14 @@ _PAGE = r"(?!\d{4}-\d)\d{1,9}(?!\w|\.\w)"  # not the year of a date
 _IN_WORDS = re.compile(  # `, pagina 2`, `, pp. 1-3`, `, pagine 1 e 2`; the day of a date that follows is not a page
     rf"(?: ?[,;] ?| )(?:a\s+)?(?:pagin[ae]|pages?|pagg?\.?|pp?\.?)\s*({_PAGE}(?:(?:\s*[-–,]\s*|\s+e\s+){_PAGE}(?!\s+[^\W\d_]{{2}}))*)", re.I
 )
+_LISTED = r"#?p?\d+(?:\s*[-–]\s*#?p?\d+)?"
+# What follows the name of a source: `#p3`, `#1, 2` in brackets, `, pagina 2`, and the date that the page of IRIS shows.
+_PLACES = (
+    rf"(?:(?=#){_LISTED}(?:(?:(?:\s*[,;]\s*|\s+e\s+){_LISTED})+(?=\s*`?[\])】]))?)?"
+    rf"(?:{_IN_WORDS.pattern})?(?:\s*[,;]\s*\d{{4}}-\d{{2}}-\d{{2}}(?!\d))?"
+)
+_ANY_NAME = rf"""(?:(?<=[\[(【])[^\[\]()【】\n,;]{{1,300}}?|[^\s«»“”"()\[\]【】`*,;]{{1,200}})\.(?:{_SUFFIX})(?!\w)"""
+_EMPTIED = re.compile(rf"[\[(【][\s`,;]*{_LEAD}[\s`,;]*[\])】]", re.I)  # brackets that held only names
 _FIRST_LAST = re.compile(r"(\d+)(?:\s*[-–]\s*(\d+))?")
 _LINK = re.compile(r"\([^()\s]*://")  # after a bracket: it was the text of a link
 _NAMED = re.compile(r"(.*)#(p?)(\d+)(?:\s*[-–]\s*#?p?(\d+))?")  # `#3` is a Segment, `#p3` a page
@@ -61,6 +70,9 @@ _MARKS = str.maketrans(
 )
 _CUT = re.compile(r"(?<=\w)[-\u00ad\u2010][ \t]*\r?\n[ \t]*(?=\w)")  # a hyphen at the end of a line, inside a word or a compound
 _JOINT = "-\0"  # what stands for it when the words are compared
+_SIGN_IN_CELL = re.compile(r"\|(?=[*_`]*[-+\u2212])")
+# One number with its thousands apart, as 1 150 or 1'150: neither 2024 150, nor VB-10 150, nor 3 150.000.
+_THOUSANDS = re.compile(r"(?<![\w.,])(?<![^\W\d_]-)\d{1,3}(?:[ \u00a0\u2009\u202f'\u2019]\d{3})+(?!\d|[.,]\d{3}(?!\d))")
 _EMPHASIS = re.compile(r"(?<![^\W_])[*_]+|[*_]+(?![^\W_])")  # around words, not inside a name or a sum
 
 
@@ -84,6 +96,8 @@ class Checked:
     date: date | None = None
     page: int | None = None
     seen: bool = False
+    extract: str = ""  # the words on their lines in the Segment, after the headings of their table when they lack them
+    headings: tuple[str, ...] = ()  # the headings added to the extract, to show them
 
 
 Found = dict[str, set[Segment]]  # by identifier: a document indexed again may have given two texts
@@ -166,11 +180,23 @@ def check(answer: str, found: Found) -> list[Checked]:
 def _checked(words: re.Match[str], names: list[str], found: Found) -> Checked:
     quoted = " ".join((words[1] or words[2] or words[3]).split())
     for name in names:
-        for segment in found.get(name, ()):
-            if _holds(quoted, segment.text):
-                citation = Citation(name, segment.source_ref, quoted)
-                return Checked(quoted, citation, segment.date, segment.page, segment.seen)
+        if holding := [one for segment in found.get(name, ()) if (one := _held(quoted, name, segment))]:
+            # Of more texts the one that gives the headings, then the newest: never by the order of the set.
+            return max(holding, key=lambda one: (bool(one.headings), one.date or date.min, repr(one)))
     return Checked(quoted)
+
+
+def _held(quoted: str, name: str, segment: Segment) -> Checked | None:
+    """The Citation of these words when they are in the Segment."""
+    place = _find(quoted, segment.text)
+    if place is None:
+        return None
+    words, line = place
+    added = _headings(segment.text, line)
+    extract = "\n".join([*map(_plain, added), words])
+    columns = headings(_EMPHASIS.sub("", added[0])) if added else ()
+    citation = Citation(name, segment.source_ref, quoted)
+    return Checked(quoted, citation, segment.date, segment.page, segment.seen, extract, columns)
 
 
 def _whole(answer: str, match: re.Match[str], found: Found) -> str:
@@ -310,15 +336,92 @@ def _listed(inside: str) -> Iterator[str]:
             yield f"{source}#{page}{part.removeprefix('p')}"
 
 
-def _holds(quoted: str, text: str) -> bool:
-    wanted, text = _plain(quoted), _plain(_CUT.sub(_JOINT, text.replace("\0", "")))
+def without_sources(answer: str, found: Found) -> str:
+    """The answer without what names a source, in brackets or not: a year or a number in it is not said by the answer."""
+    documents = "|".join(map(re.escape, _documents(found)))  # they may hold any character
+    ends_found = re.compile(rf"(?<![\w./-])(?:{documents})\Z", re.I) if documents else None
+
+    def words_before(match: re.Match[str]) -> str:
+        """In brackets words may come before a name: when it is of a document found, they are of the answer."""
+        known = ends_found and ends_found.search(match["name"])
+        return f"{match['name'][: known.start()]} " if known else " "
+
+    names = f"{documents}|{_ANY_NAME}" if documents else _ANY_NAME
+    return _EMPTIED.sub(" ", re.sub(rf"(?P<name>{names}){_PLACES}", words_before, answer, flags=re.I))
+
+
+def contains(words: str, text: str) -> bool:
+    """Whether the words are in the text as those of a Citation must be, in capitals or not.
+
+    More than for a Citation, a number is whole also with a sign right after the bar of its cell, or with
+    its thousands apart: neither `|-150|` nor `1 150` holds `150`.
+    """
+    return _find(_joined(words), _joined(_SIGN_IN_CELL.sub("| ", text)), re.I) is not None
+
+
+def _joined(text: str) -> str:
+    """The text with each number that has its thousands apart as one word."""
+    return _THOUSANDS.sub(lambda number: re.sub(r"\D", "_", number[0]), text)
+
+
+def _find(quoted: str, text: str, flags: int = 0) -> tuple[str, int] | None:
+    """The words on the lines they have in the text, and the number of the line where they begin; None when they are not there."""
+    wanted = _plain(quoted)
     if not re.search(r"\w", wanted):
-        return False
+        return None
+    there, numbers = _plain_lines(text)
     # Whole words, and whole numbers: neither «500» of 1.500, nor «5» of -5.
     before = r"(?<!\w)(?<!\d[.,])(?<!^[-+])(?<!\s[-+])" if wanted[0].isdigit() else r"(?<!\w)"
     after = r"(?!\w)(?![.,]\d)" if wanted[-1].isdigit() else r"(?!\w)"
-    words = _however_cut(wanted) if _JOINT in text else re.escape(wanted)
-    return re.search(before + words + after, text) is not None
+    words = _however_cut(wanted) if _JOINT in there else re.escape(wanted)
+    # A line end counts as a space, and takes one place as it does: what is found is at the same place in both.
+    match = re.search(before + words + after, there.replace("\n", " "), flags)
+    if match is None:
+        return None
+    start = match.start()
+    line = numbers[there.count("\n", 0, start)] + there.count("\0", there.rfind("\n", 0, start) + 1, start)
+    return _on_lines(wanted, there[start : match.end()]), line
+
+
+def _plain_lines(text: str) -> tuple[str, list[int]]:
+    """The text made plain, without its empty lines, and the number in the text of each line left.
+
+    Lines joined by a word cut in two are one, with a `_JOINT` for each line end.
+    """
+    lines, numbers = [], []
+    number = 0
+    for line in _CUT.sub(_JOINT, text.replace("\0", "")).split("\n"):
+        if plain := _plain(line):
+            lines.append(plain)
+            numbers.append(number)
+        number += 1 + line.count("\0")
+    return "\n".join(lines), numbers
+
+
+def _on_lines(wanted: str, there: str) -> str:
+    """The words as they were quoted, with a line end for each space that is one in the text."""
+    signs = []
+    at = 0
+    for sign in wanted:
+        if sign == " ":
+            signs.append(" " if there[at] == " " else "\n")
+        else:  # a hyphen at the end of a line that was not quoted, or the line end after one that was
+            if sign != "-" and there.startswith(_JOINT, at):
+                at += len(_JOINT)
+            elif there[at] == "\0" != sign:
+                at += 1
+            signs.append(sign)
+        at += 1
+    return "".join(signs)
+
+
+def _headings(text: str, line: int) -> list[str]:
+    """The lines of the headings of the table that has this line, as far as they come before it."""
+    start = sum(len(one) + 1 for one in text.split("\n")[:line])
+    for table in tables(text):
+        if table.start < start < table.end:
+            return text[table.start : min(start, table.rows)].removesuffix("\n").split("\n")
+    return []
 
 
 def _however_cut(wanted: str) -> str:
@@ -359,5 +462,6 @@ def source_lines(answer: str, runs: Iterable[AgentRun]) -> list[str]:
             origin.append(one.date.isoformat() if one.date else "no date")
             if one.seen:
                 origin.append("read from an image")
-            lines.append(one_line(f"[source: {', '.join(origin)}: «{one.quoted}»]"))
+            columns = f", columns: {', '.join(one.headings)}" if one.headings else ""
+            lines.append(one_line(f"[source: {', '.join(origin)}: «{one.quoted}»{columns}]"))
     return lines

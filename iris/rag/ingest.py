@@ -15,8 +15,11 @@ import hashlib
 import os
 import re
 import sys
+from collections import deque
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from datetime import date
+from itertools import takewhile
 from pathlib import Path
 
 from iris.config import ConfigError, Settings, load_settings
@@ -34,11 +37,14 @@ from iris.harness.multimodal import (
 from iris.harness.problems import one_line
 from iris.rag.embeddings import EmbeddingError, Embeddings, embedding_name, embeddings_from_config
 from iris.rag.index import DocumentIndex, IndexUnusable, writer
+from iris.rag.tables import Table, tables
 from iris.schemas.knowledge import Chunk, ChunkPolicy, IngestReport, day
 from iris.schemas.media import PDF_TYPE, ExtractMode
 from iris.schemas.text import invisible, is_blank, visible_only
 from iris.workspace.workspace import in_a_workspace
 
+# Of every indexing of IRIS, chosen in docs/chunking.md; another makes the next one cut all again.
+CHUNKING = ChunkPolicy(1200, 100, "table")
 SUFFIXES = (".md", ".txt")
 MEDIA_SUFFIXES = (".pdf", ".png", ".jpg", ".jpeg", ".webp")
 MOST_PAGES = 50  # shown to the model by one command, unless told otherwise
@@ -66,26 +72,83 @@ class _BadFile(Exception):
 
 
 def chunk(text: str, policy: ChunkPolicy) -> list[Chunk]:
-    """The text cut in passages of at most `size` characters, each as it is written."""
+    """The text cut in passages of at most `size` characters, each as it is written.
+
+    With `table`, a passage that goes on with a table has its headings again before the rows.
+    """
     chunks: list[Chunk] = []
+    ahead = deque(tables(text) if policy.strategy == "table" else ())  # those not yet behind `start`
     start = 0
     while start < len(text):
-        end = _end(text, start, policy)
-        if not is_blank(passage := text[start:end].strip()):
+        while ahead and ahead[0].end <= start:
+            ahead.popleft()
+        headings, end = _passage(text, start, ahead, policy)
+        if not is_blank(passage := (headings + text[start:end]).strip()):
             chunks.append(Chunk(str(len(chunks)), passage, "", len(chunks)))
         if end == len(text):
             break
-        start = max(start + 1, _word_start(text, end - policy.overlap, end, policy))
+        start = _next_start(text, start, end, ahead, policy)
     return chunks
 
 
-def _end(text: str, start: int, policy: ChunkPolicy) -> int:
-    end = start + policy.size
+def _passage(text: str, start: int, ahead: Iterable[Table], policy: ChunkPolicy) -> tuple[str, int]:
+    """The headings to repeat before the passage that begins at `start`, and where it ends."""
+    headings = ""
+    table = next(iter(ahead), None)
+    if table is not None and table.start <= start:
+        in_rows = start >= table.rows
+        if in_rows:
+            headings = text[table.start : table.rows].lstrip()
+        first = next(_row_ends(text, table, start))
+        at_line = start == table.start or (in_rows and text[start - 1] == "\n")
+        if not at_line or not _fits(headings + text[start:first], policy):
+            # A row alone, or the headings alone; what is longer than a passage is cut as text.
+            stop = first if in_rows else table.rows
+            return "", stop if _fits(text[start:stop], policy) else _end(text, start, policy.size, policy.strategy)
+    end = _end(text, start, policy.size - len(headings), policy.strategy)
+    table = next((table for table in ahead if table.end > end), None)
+    if table is not None and table.start < end:
+        whole = takewhile(lambda at: _fits(headings + text[start:at], policy), _row_ends(text, table, start))
+        end = max(whole, default=table.start)
+    return headings, end
+
+
+def _row_ends(text: str, table: Table, start: int) -> Iterator[int]:
+    """Where a passage that begins at `start` may end in the table: after each row, never after the headings alone."""
+    at = max(start, table.rows)
+    while True:
+        at = text.find("\n", at, table.end) + 1 or table.end
+        yield at
+        if at == table.end:
+            return
+
+
+def _fits(passage: str, policy: ChunkPolicy) -> bool:
+    return len(passage.strip()) <= policy.size
+
+
+def _next_start(text: str, start: int, end: int, ahead: Iterable[Table], policy: ChunkPolicy) -> int:
+    """Where the next passage begins: before `end` by the overlap, which takes nothing of a table."""
+    following = max(start + 1, _word_start(text, end - policy.overlap, end, policy))
+    for table in ahead:
+        if table.start >= end:
+            if table.start == end and (
+                end - policy.overlap <= start  # it would repeat the whole passage
+                or not _fits(text[following : next(_row_ends(text, table, end))], policy)
+            ):
+                return end
+            break
+        following = max(following, min(table.end, end))
+    return following
+
+
+def _end(text: str, start: int, size: int, strategy: str) -> int:
+    end = start + size
     if end >= len(text):
         return len(text)
-    if policy.strategy == "recursive":
+    if strategy != "fixed":
         for mark in _CUTS:
-            found = text.rfind(mark, start + policy.size // 2, end)
+            found = text.rfind(mark, start + size // 2, end)
             if found >= 0:
                 return found + len(mark)
     return end
@@ -313,7 +376,7 @@ def ingest(
     *,
     index: DocumentIndex | None = None,
     embeddings: Embeddings | None = None,
-    policy: ChunkPolicy = ChunkPolicy(),
+    policy: ChunkPolicy | None = None,
     root: Path | None = None,
     provider: LLMProvider | None = None,
     model: str | None = None,
@@ -324,10 +387,11 @@ def ingest(
     A document is named by its path from `root`. One that did not change is not embedded again.
     One whose embeddings fail stays as it was, and is an error; after two in a row the others are not tried.
     The same for the pages of PDFs and images that `provider`, of name `model`, is shown; those in
-    `readings` are not sent again.
+    `readings` are not sent again. Without a `policy` the chunking is `CHUNKING`.
     """
     if not paths:
         return IngestReport()
+    policy = CHUNKING if policy is None else policy
     if index is None or embeddings is None or root is None or provider is None or model is None or readings is None:
         settings = load_settings()
         root = settings.docs_path if root is None else root
@@ -424,7 +488,7 @@ def _run(paths: list[str], settings: Settings, anew: bool, most_pages: int) -> I
     embeddings = embeddings_from_config(settings)
     model = embedding_name(embeddings)
     readings = Readings(settings.readings_path)
-    policy = ChunkPolicy()
+    policy = CHUNKING
     with writer(settings.index_path):
         good = None  # the index there now, when it can be used
         try:

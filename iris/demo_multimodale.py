@@ -3,10 +3,12 @@
     python -m iris.demo_multimodale             # the two Readings of a document
     python -m iris.demo_multimodale cartella    # five paths on a Workspace: one allowed, four refused
     python -m iris.demo_multimodale documenti   # a PDF and a DOCX created, then the same name refused
+    python -m iris.demo_multimodale citazioni   # four Citations of a value of a table: one supports it
 
 The text of the files, the choice of the Reading and its reason are real. What the simulated model
 transcribes is written here, and its tokens are estimated. The Workspace and the documents are real
-too, in a temporary folder that is removed at the end.
+too, in a temporary folder that is removed at the end. The answers cited and the pages they cite are
+written here; the program says which Citation holds and which supports the value.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ import json
 import sys
 import tempfile
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -27,6 +30,8 @@ from iris.harness.pdf import Pdf
 from iris.harness.tokens import estimate, image_tokens
 from iris.harness.tool_turn import handle_calls
 from iris.mock_backend.store import Store
+from iris.rag.citations import Segment, check
+from iris.rag.support import CellRef, missing
 from iris.schemas.llm import LLMResponse, ToolCall, Usage
 from iris.schemas.media import Cost, ExtractMode, ExtractResult
 from iris.tools import build_registry, documents
@@ -49,6 +54,18 @@ _DOCUMENT = (
     "# Riepilogo di marzo\n\n"
     "La spesa è salita a 215 € perché la sala riunioni è stata rinnovata.\n\n"
     "| Voce | Spesa |\n|---|---|\n| Toner | 80 € |\n| Sala | 135 € |\n"
+)
+_SHEET = (  # a page of a document, as the model that looks at it would transcribe it
+    "Chilometri con una carica, per modalità di guida.\n\n"
+    "| Modalità | VB-10 | VB-10 X |\n|---|---|---|\n"
+    "| Eco | 130 km | 160 km |\n| Tour | 95 km | 115 km |"
+)
+_CELL = CellRef("scheda.pdf", "Tour", "VB-10 X", "115 km")
+_CITED = (
+    ("the row of the value, quoted whole", "«| Tour | 95 km | 115 km |» [scheda.pdf#p2]"),
+    ("the row of another mode", "«| Eco | 130 km | 160 km |» [scheda.pdf#p2]"),
+    ("the value alone", "«115 km» [scheda.pdf#p2]"),
+    ("the same row in another document", "«| Tour | 95 km | 115 km |» [bozza.pdf#p2]"),
 )
 _WORD = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
@@ -136,13 +153,30 @@ def _documents() -> None:
             print()
 
 
-_DEMOS = {None: _readings, "cartella": _paths, "documenti": _documents}
+def _citations() -> None:
+    found = {f"{name}#p2": {Segment(name, None, _SHEET, 2, True)} for name in (_CELL.source_ref, "bozza.pdf")}
+    print(
+        f"=== four citations of one cell: row {_CELL.row}, column {_CELL.column} of {_CELL.source_ref}, "
+        f"whose value is {_CELL.value}"
+    )
+    for title, answered in _CITED:
+        (one,) = check(answered, found)
+        why = missing(replace(one.citation, quoted=one.extract), _CELL)
+        print()
+        print(title)
+        print(f"  {one.citation.source_ref}, page {one.page}: «{one.quoted}»")
+        print("  extract:")
+        print("\n".join(f"    {line}" for line in one.extract.split("\n")))
+        print(f"  {'supports the value' if why is None else f'does not support it: {why}'}")
+
+
+_DEMOS = {None: _readings, "cartella": _paths, "documenti": _documents, "citazioni": _citations}
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="iris.demo_multimodale",
-        description="The two Readings of a document, the Workspace and the Created documents. No key needed.",
+        description="The two Readings, the Workspace, the Created documents and the Citations of a table. No key needed.",
     )
     parser.add_argument("demo", nargs="?", choices=[name for name in _DEMOS if name], help="default: the Readings")
     _DEMOS[parser.parse_args(argv).demo]()

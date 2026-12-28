@@ -8,12 +8,16 @@ import pytest
 from iris.config import ConfigError, load_settings
 from iris.providers.openai_embeddings import OpenAIEmbeddings
 from iris.rag import ingest as module
+from iris.rag.citations import Segment, check
 from iris.rag.index import DocumentIndex, EmbeddingMismatch, IndexUnusable
 from iris.rag.ingest import chunk, ingest, main
+from iris.rag.retriever import Retriever
 from iris.schemas.knowledge import ChunkPolicy, IngestReport
 from iris.rag.scripted import WordEmbeddings
 
 LONG = "\n\n".join(f"Paragrafo {i}. " + "Una frase qualunque del testo. " * 8 for i in range(12))
+PROSE = LONG + "\n\n" + "Una riga sola, senza paragrafi. " * 40
+HEAD = "| Modalità | VB-10 | VB-10 X |\n|---|---|---|"
 
 
 @pytest.fixture
@@ -65,6 +69,119 @@ def test_overlap_repeats_the_end_of_the_segment_before():
     assert first.content[-20:] in second.content[:35] and second.content.startswith("parola")
 
 
+def cut(text, size, overlap=0):
+    return [c.content for c in chunk(text, ChunkPolicy(size, overlap, "table"))]
+
+
+def test_a_long_table_is_cut_between_rows():
+    rows = [f"| riga {n:02} | {n * 10} km | {n * 12} km |" for n in range(40)]
+    found = cut("\n".join([HEAD, *rows]), 400, 100)
+    assert len(found) > 3 and all(len(c) <= 400 and c.count(HEAD) == 1 for c in found)
+    assert [line for c in found for line in c.split("\n") if line.startswith("| riga")] == rows
+
+
+@pytest.mark.parametrize("size,overlap", [(300, 50), (800, 100), (7, 6)])
+def test_without_tables_it_cuts_as_recursive(size, overlap):
+    assert chunk(PROSE, ChunkPolicy(size, overlap, "table")) == chunk(PROSE, ChunkPolicy(size, overlap, "recursive"))
+
+
+def test_a_passage_takes_the_rows_that_fit_to_the_character():
+    head, one, two, three = "|a|b|\n|-|-|", "|1|2|", "|3|4|", "|5|6|"
+    assert cut("\n".join([head, one, two, three]), len(f"{head}\n{one}\n{two}")) == [
+        f"{head}\n{one}\n{two}", f"{head}\n{three}",
+    ]  # fmt: skip
+
+
+def test_a_row_longer_than_the_size_is_cut_and_the_others_stay_whole():
+    long = "| lunga | " + " ".join(f"parola{n}" for n in range(60)) + " |"
+    found = cut("\n".join([HEAD, "| Eco | 150 km | 180 km |", long, "| Tour | 95 km | 115 km |"]), 120, 40)
+    assert found[0] == f"{HEAD}\n| Eco | 150 km | 180 km |" and found[-1] == f"{HEAD}\n| Tour | 95 km | 115 km |"
+    assert len(found) > 4 and all(len(c) <= 120 for c in found)
+    assert " ".join(found[1:-1]) == long  # no overlap, no word lost
+
+
+def test_a_row_that_does_not_fit_with_the_headings_goes_without_them():
+    wide = "| Tour | " + "x" * 80 + " |"
+    found = cut("\n".join([HEAD, "| Eco | 1 | 2 |", wide, "| Turbo | 3 | 4 |"]), len(wide), 30)
+    assert found == [f"{HEAD}\n| Eco | 1 | 2 |", wide, f"{HEAD}\n| Turbo | 3 | 4 |"]
+
+
+def test_text_before_a_table_shares_a_passage_only_with_a_row():
+    text, row = "Le autonomie dei modelli sono queste.", "| Eco | 150 km | 180 km |"
+    table = f"{HEAD}\n{row}\n| Tour | 95 km | 115 km |"
+    together = f"{text}\n{HEAD}\n{row}"
+    assert cut(f"{text}\n{table}", len(together))[0] == together
+    assert cut(f"{text}\n{table}", len(together) - 1) == [text, table]
+
+
+@pytest.mark.parametrize("overlap", [30, 100])
+def test_text_before_a_table_that_does_not_fit_is_not_repeated(overlap):
+    table = f"{HEAD}\n| Eco | {'x' * 60} | 180 km |"
+    assert cut(f"Le autonomie dei modelli sono queste.\n\n{table}", len(table), overlap)[1:] == [table]
+
+
+def test_the_overlap_does_not_begin_inside_a_table():
+    table = f"{HEAD}\n| Eco | 150 km | 180 km |\n| Tour | 95 km | 115 km |"
+    after = "Dati misurati su strada piana. " * 10
+    found = cut(f"{table}\n\n{after}", 150, 70)
+    assert found[0].startswith(table)
+    assert len(found) > 2 and all("|" not in c for c in found[1:])
+
+
+@pytest.mark.parametrize("end", ["", "\n"])
+def test_headings_longer_than_the_size_lose_no_word(end):
+    names = [f"colonna{n}" for n in range(30)]
+    text = f"| {' | '.join(names)} |\n|{'---|' * 30}\n| riga | 1 |\n| ultima | 2 |{end}"
+    found = cut(text, 100, 30)
+    assert all(len(c) <= 100 for c in found)
+    assert [word for c in found for word in c.split() if word.startswith("colonna")] == names
+    assert found[-2:] == ["| riga | 1 |", "| ultima | 2 |"]
+
+
+@pytest.mark.parametrize("size", [1, 2, 7, 20, 45, 90, 200])
+@pytest.mark.parametrize("share", [0, 0.25, 0.9])
+def test_whatever_the_text_nothing_is_lost_and_rows_are_in_one_passage(size, share):
+    letters = iter(chr(0x4E00 + n) for n in range(5000))  # no character twice: each place is certain
+
+    def some(n):
+        return "".join(next(letters) for _ in range(n))
+
+    def table(widths):
+        return [f"|{some(3)}|{some(3)}|", "|---|---|", *(f"| {some(w)} | {some(w)} |" for w in widths)]
+
+    tables = [table([5] * 20), table([5, 60, 5]), table([]), table([18, 5, 18, 5])]
+    text = "\n\n".join(f"{some(30)}. {some(30)} {some(10)}\n\n" + "\n".join(t) for t in tables)
+    found = cut(text, size, int(size * share))
+    assert all(0 < len(c) <= size for c in found)
+    assert {x for x in text if x >= "\u4e00"} == {x for c in found for x in c if x >= "\u4e00"}
+    for row in (row for t in tables for row in t[2:] if len(row) <= size):
+        [holder] = [c for c in found if row[2] in c]
+        assert row in holder.split("\n")
+
+
+def test_a_table_of_a_markdown_document_is_found_with_its_headings(index, docs):
+    rows = [f"| modello{n} | {n} km | {n + 1} km |" for n in range(30)]
+    path = write(docs, "a.md", "\n".join(["# Autonomie", "", HEAD, *rows]), "2025-03-10")
+    assert run(index, docs, path, policy=ChunkPolicy(300, 50, "table")).indexed_chunks > 3
+    for n in (0, 15, 29):
+        [found] = index.nearest(WordEmbeddings().embed_query(f"modello{n}"), 1)
+        assert HEAD in found.content and rows[n] in found.content
+
+
+def test_the_chunking_in_use_is_the_one_chosen_by_measure():  # docs/chunking.md
+    assert module.CHUNKING == ChunkPolicy(1200, 100, "table")
+
+
+def test_an_index_made_with_another_chunking_goes_on_working(index, docs):
+    assert module.CHUNKING != ChunkPolicy(300, 50, "fixed")
+    path = write(docs, "a.md", LONG + "\n\nLa mensa apre alle 12.")
+    run(index, docs, path, policy=ChunkPolicy(300, 50, "fixed"))
+    found = Retriever(index, WordEmbeddings(), 0.1).search("mensa apre")
+    segments = {c.id: {Segment(c.source_ref, c.date, c.content)} for c in found}
+    [one] = check(f"«La mensa apre alle 12.» [{found[0].id}]", segments)
+    assert one.citation is not None and one.citation.source_ref == "a.md"
+
+
 @pytest.mark.parametrize("text", ["", " \n\n ", "\u200b"])
 def test_no_text_no_segment(text):
     assert chunk(text, ChunkPolicy()) == []
@@ -88,7 +205,7 @@ def test_no_paths():
 
 
 def test_a_file_indexed_again_leaves_no_earlier_segment(index, docs):
-    run(index, docs, write(docs, "a.md", LONG))
+    run(index, docs, write(docs, "a.md", LONG), policy=ChunkPolicy(300, 50))
     assert len(index) > 3
     assert run(index, docs, write(docs, "a.md", "Corto.")).indexed_chunks == 1
     assert len(index) == 1

@@ -26,8 +26,9 @@ python3 -m venv .venv                  # where ensurepip is missing or python3 i
 .venv/bin/python -m iris.demo_contesto  # context demo, no key, no network: compaction off and on, one table (also written in docs/context.md); also: archivio, ripartenza, budget
 .venv/bin/python -m iris.demo_memoria  # memory demo, no key, no network, on a new temporary file; also: selettiva, utenti, ripresa
 .venv/bin/python -m iris.rag.ingest     # index the documents of documenti/ (needs OPENAI_API_KEY, sends the texts to OpenAI: only on request); FILE ... for these only, --anew for everything again; pages of PDFs and images go to the model, at most --max-pages (50)
+.venv/bin/python -m iris.rag.compare_chunking evals/chunking/documenti --questions evals/chunking/domande.jsonl --transcriptions evals/chunking/letture.json  # chunkings compared on tables, simulated, no key; --policy strategy:size:overlap, at least two; --live, without --transcriptions, asks the real model and embeddings: only on request
 .venv/bin/python -m iris.demo_conoscenza  # documents demo, no key, no network; also: citazione, assente, versioni
-.venv/bin/python -m iris.demo_multimodale  # the two Readings of a document, no key, no network; also: cartella, documenti
+.venv/bin/python -m iris.demo_multimodale  # the two Readings of a document, no key, no network; also: cartella, documenti, citazioni
 .venv/bin/python -m iris.runtime.telemetry  # what the recorded runs did and cost, no key; --days N, or the start of a run id for its trace
 .venv/bin/python -m iris.demo_verifica budget  # run budget demo, no key, no network; also: percorso, completamento
 .venv/bin/python -m iris.runtime.verification  # the evaluation suite, simulated model, no key; --dir, --trace RUN; --live asks the real model: only on request
@@ -109,6 +110,7 @@ an empty value counts as unset. See `README.md`.
   `Retriever.search(query, k=5, after=None)`, `EmbeddingMismatch` (`iris/rag/retriever.py`),
   `Embeddings.embed_documents`, `.embed_query`, `embedding_name`, `embeddings_from_config` (`iris/rag/embeddings.py`),
   `Chunk`, `ChunkPolicy`, `Citation`, `IngestReport` (`iris/schemas/knowledge.py`);
+  `CellRef(source_ref, row, column, value)`, `citation_supports(citation, cell) -> bool` (`iris/rag/support.py`);
   `MediaRef(path, mime_type, pages)`, `ExtractMode`, `ExtractResult(content, source_ref, mode_used, cost_hint)`, `ContentPart(kind, payload)`
   (`iris/schemas/media.py`), `build_content(text, media)`, `extract(ref, mode)` (`iris/harness/multimodal.py`);
   `SqliteStore(db, user_id)` with the operations of `Store` (`iris/mock_backend/sqlite_store.py`);
@@ -145,15 +147,22 @@ an empty value counts as unset. See `README.md`.
   `NotOpen` and `NotSaved`, `ConversationState.pending`, `Exchange.asked` and `.current`, `Asked` and `Answer`
   (`iris/live_conversation.py`, `iris/exchange.py`), on which any channel that approves a Pending call builds;
   `find_recipient` and `effect` (`iris/tools/send_message.py`); `page` and its `pending` key
-  (`iris/web/view.py`); `Telemetry.latest`, `.trace` and `Accounts`, on which the checks of the next step build.
+  (`iris/web/view.py`); `Telemetry.latest`, `.trace` and `Accounts`, on which the checks of the next step build;
+  `contains`, `Checked.extract`, `Checked.headings` and `without_sources` (`iris/rag/citations.py`), `missing` (`iris/rag/support.py`),
+  `Table` and `tables` (`iris/rag/tables.py`), the only place that says what a table is; the strategy `table` of
+  `ChunkPolicy` and `CHUNKING` (`iris/rag/ingest.py`), the one chunking of every indexing, read when `ingest` is called:
+  `table` 1200/100, chosen in `docs/chunking.md` and changed only by another measure;
+  `reading_keys` (`iris/harness/multimodal.py`), and `Question`, `read_questions`, `right`, `Answered`, `judged` and `Numbers` (`iris/rag/cell_answers.py`), which say what counts
+  in a comparison of chunkings. Its corpus, `evals/chunking/`, is drawn by `python -m tests.draw_chunking` and is no case of the suite.
 - What is kept (ADR-0010): only `iris/harness/database.py` opens the file, and every statement runs in
   its `transaction()`, or `reading()` when it only reads; every table has `user_id`, and a query filters by it before ordering and
   limiting. Only the commands open the kept file, with `open_kept` (`iris/kept.py`); demos and tests
   use `Database()` or a temporary one: `tests/conftest.py` points `IRIS_DB` away from the real file.
 - Whoever asks the model for a Run charges its `RunBudget`: the loop its own requests, `Meter` those of the
   summaries. A budget used up never opens again, so each Run gets a new one: from `Accounts`
-  (`iris/accounts.py`), which also records the Run, or in the suite from `new_budget`; the judge of a Run
-  spends that of the Run. Prices are never written in the code.
+  (`iris/accounts.py`), which also records the Run, or from `new_budget` in the suite and in the comparison of
+  chunkings (`iris/rag/compare_chunking.py`), whose Runs are not those of the Owner; with a simulated model both
+  use a plain `RunBudget()`. The judge of a Run spends that of the Run. Prices are never written in the code.
 - An answer is shown only through `without_marker`; `final_message` keeps the marker,
   and so does a Trace, which is the record. `Verifier` judges and
   nothing else, and `RubricJudge` is the only judge. `EvalSuite` knows only a function from a case to its

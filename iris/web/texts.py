@@ -101,6 +101,11 @@ def file_text(path: str, size: int, modified: datetime | None, now: datetime) ->
     return f"{kind}, {_size(size)}, {when}"
 
 
+def columns(headings: tuple[str, ...]) -> str | None:
+    """`Colonne: Modalità, VB-10, VB-10 X`, under words quoted without the headings of their table."""
+    return f"Colonne: {', '.join(headings)}" if headings else None
+
+
 def source_title(name: str, day: date | None, page: int | None = None, seen: bool = False) -> str:
     """`scheda.pdf, pagina 2, data non indicata, letta da un'immagine`"""
     parts = [name, None if page is None else f"pagina {page}", day_text(day), READ_FROM_IMAGE if seen else None]

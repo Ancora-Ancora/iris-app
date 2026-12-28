@@ -455,3 +455,12 @@ def test_the_documents_are_between_the_answer_and_its_sources():
     exchange = document.split('<template id="exchange">')[1].split("</template>")[0]
     assert exchange.index('class="answer"') < exchange.index('<ul class="documents"') < exchange.index('class="sources"')
     assert "Non è più nella cartella" in document.split('<template id="document">')[1].split("</template>")[0]
+
+
+def test_the_headings_of_a_table_are_a_line_of_their_own_under_the_words_quoted():
+    page, script, style = ((STATIC / name).read_text(encoding="utf-8") for name in ("index.html", "app.js", "style.css"))
+    template = page.split('<template id="source">')[1].split("</template>")[0]
+    assert '<q></q><span class="columns"></span>' in template
+    assert 'put(item, "columns", columns);' in script  # hidden when there are none
+    rule = re.search(r"^\.sources \.columns \{(.*?)\}", style, re.MULTILINE).group(1)
+    assert "display:block;" in rule and "color:var(--soft);" in rule

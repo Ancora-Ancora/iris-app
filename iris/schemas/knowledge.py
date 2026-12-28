@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date as Date
 
-STRATEGIES = ("recursive", "fixed")
+STRATEGIES = ("recursive", "fixed", "table")
 _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 

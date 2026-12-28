@@ -23,6 +23,7 @@ from iris.live_conversation import (
 from iris.schemas.context import ContextPolicy
 from iris.schemas.llm import LLMResponse, ToolCall, Usage
 from iris.schemas.run import AgentRun, StopReason, Turn
+from iris.schemas.text import visible_only
 from iris.schemas.tools import ToolResult
 from iris.web import texts as words
 from iris.web.view import page, read_steps
@@ -901,3 +902,44 @@ def test_a_document_not_created_is_told_by_its_step_alone():
     exchange = by_hand(bad(call("crea_documento"), why))
     assert exchange["steps"] == [{"status": "failed", "text": "Documento non creato", "detail": why}]
     assert exchange["documents"] == []
+
+
+# the headings of a table under a source
+
+
+HEADINGS = ("Modalità", "VB-10", "VB-10 X")
+ROW = "| Tour | 95 km | 115 km |"
+TABLE = f"La batteria dura quattro ore.\n\n| {' | '.join(HEADINGS)} |\n|---|---|---|\n{ROW}"
+
+
+def sources(answer_, text=TABLE):
+    segment = {"id": "scheda.md#0", "source": "scheda.md", "date": "2025-05-12", "text": text}
+    search = call("search_docs", {"query": "autonomia"})
+    return by_hand(ok(search, json.dumps({"segments": [segment]})), final=answer_, message=answer_)["sources"]
+
+
+def test_the_headings_of_a_table_are_told_as_columns():
+    assert words.columns(HEADINGS) == "Colonne: Modalità, VB-10, VB-10 X"
+    assert words.columns(()) is None
+
+
+def test_a_row_quoted_without_its_headings_has_them_under_it():
+    [source] = sources(f"«{ROW}» [scheda.md#0]")
+    assert source["holds"] and source["columns"] == "Colonne: Modalità, VB-10, VB-10 X"
+
+
+@pytest.mark.parametrize("quoted", [TABLE.split("\n\n")[1], "La batteria dura quattro ore"])
+def test_no_columns_when_the_headings_are_quoted_or_there_is_no_table(quoted):
+    [source] = sources(f"«{quoted}» [scheda.md#0]")
+    assert source["holds"] and source["columns"] is None
+
+
+def test_no_columns_under_a_citation_not_verified():
+    [source] = sources("«| Tour | 1 km | 2 km |» [scheda.md#0]")
+    assert not source["holds"] and source["columns"] is None
+
+
+def test_what_cannot_be_seen_in_a_heading_is_shown():
+    [source] = sources(f"«{ROW}» [scheda.md#0]", TABLE.replace("VB-10 X", "VB-10\u202eX"))
+    assert source["columns"] == visible_only("Colonne: Modalità, VB-10, VB-10\u202eX")
+    assert "\u202e" not in source["columns"]

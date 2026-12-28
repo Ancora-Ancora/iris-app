@@ -213,7 +213,7 @@ def test_main_says_the_model_is_simulated(monkeypatch, capsys):
     assert demo.main(["--port", str(port)]) == 0
     err = capsys.readouterr().err
     assert served == [port]
-    assert "simulated" in err and all(request in err for request in (*demo.REQUESTS, demo.DOCUMENT_REQUEST))
+    assert "simulated" in err and all(request in err for request in (*demo.REQUESTS, demo.TABLE_REQUEST, demo.DOCUMENT_REQUEST))
     assert signal.getsignal(signal.SIGINT) is before
 
 

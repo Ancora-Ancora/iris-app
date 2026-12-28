@@ -155,11 +155,12 @@ function drawMessages(list, messages) {
   });
 }
 
-/** A Citation of an answer: where it comes from, or that it does not hold, and the words quoted. */
-function drawSource({ title, quoted, holds }) {
+/** A Citation of an answer: where it comes from, or that it does not hold, the words quoted and their columns. */
+function drawSource({ title, quoted, holds, columns }) {
   const item = copy("source");
   put(item, "title", title);
   item.querySelector("q").textContent = quoted;
+  put(item, "columns", columns);
   item.classList.toggle("unverified", !holds);
   return item;
 }

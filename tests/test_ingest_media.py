@@ -243,3 +243,33 @@ def test_a_page_in_two_files_is_announced_once(command, docs, capsys):
     assert main(["--max-pages", "3"]) == 0
     assert "3 pages are sent to the model" in capsys.readouterr().out
     assert len(provider.requests) == 3 and names() == ["a.pdf", "copia.pdf"]
+
+
+def test_another_chunking_cuts_every_document_again_and_sends_no_page(command, docs, capsys, monkeypatch):
+    shutil.copy(MEDIA / "scansione.pdf", docs / "s.pdf")
+    (docs / "nota.md").write_text("La mensa apre alle 12. " * 20)
+    command(answer("Una riga letta. " * 20))
+    assert main([]) == 0
+
+    def cut():
+        index = DocumentIndex(load_settings().index_path, "words")
+        try:
+            return {name: segments for name, (_, segments) in index.digests().items()}
+        finally:
+            index.close()
+
+    before = cut()
+    capsys.readouterr()
+    monkeypatch.setattr(module, "CHUNKING", ChunkPolicy(100, 0, "table"))
+    provider = command(DOWN)
+    assert main([]) == 0
+    after = cut()
+    assert set(after) == {"s.pdf", "nota.md"} and all(after[name] > before[name] for name in after)
+    assert provider.requests == [] and "sent to the model" not in capsys.readouterr().out
+
+
+def test_every_other_indexing_uses_the_same_chunking(desk, docs, monkeypatch):
+    (docs / "nota.md").write_text("La mensa apre alle 12. " * 20)
+    monkeypatch.setattr(module, "CHUNKING", ChunkPolicy(100, 0))
+    desk.run(str(docs / "nota.md"))
+    assert all(len(c.content) <= 100 for c in desk.find("mensa"))
