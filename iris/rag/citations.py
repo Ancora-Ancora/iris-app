@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from iris.harness.problems import one_line
+from iris.rag.tables import cells, tables
 from iris.schemas.knowledge import Citation
 from iris.schemas.run import AgentRun
 
@@ -84,6 +85,8 @@ class Checked:
     date: date | None = None
     page: int | None = None
     seen: bool = False
+    extract: str = ""  # the words on their lines in the Segment, after the headings of their table when they lack them
+    headings: tuple[str, ...] = ()  # the headings added to the extract, to show them
 
 
 Found = dict[str, set[Segment]]  # by identifier: a document indexed again may have given two texts
@@ -167,9 +170,13 @@ def _checked(words: re.Match[str], names: list[str], found: Found) -> Checked:
     quoted = " ".join((words[1] or words[2] or words[3]).split())
     for name in names:
         for segment in found.get(name, ()):
-            if _holds(quoted, segment.text):
+            if place := _find(quoted, segment.text):
+                words, line = place
+                added = _headings(segment.text, line)
+                extract = "\n".join([*map(_plain, added), words])
+                headings = cells(_EMPHASIS.sub("", added[0])) if added else ()
                 citation = Citation(name, segment.source_ref, quoted)
-                return Checked(quoted, citation, segment.date, segment.page, segment.seen)
+                return Checked(quoted, citation, segment.date, segment.page, segment.seen, extract, headings)
     return Checked(quoted)
 
 
@@ -310,15 +317,69 @@ def _listed(inside: str) -> Iterator[str]:
             yield f"{source}#{page}{part.removeprefix('p')}"
 
 
-def _holds(quoted: str, text: str) -> bool:
-    wanted, text = _plain(quoted), _plain(_CUT.sub(_JOINT, text.replace("\0", "")))
+def contains(words: str, text: str) -> bool:
+    """Whether the words are in the text as those of a Citation must be, in capitals or not."""
+    return _find(words, text, re.I) is not None
+
+
+def _find(quoted: str, text: str, flags: int = 0) -> tuple[str, int] | None:
+    """The words on the lines they have in the text, and the number of the line where they begin; None when they are not there."""
+    wanted = _plain(quoted)
     if not re.search(r"\w", wanted):
-        return False
+        return None
+    there, numbers = _plain_lines(text)
     # Whole words, and whole numbers: neither «500» of 1.500, nor «5» of -5.
     before = r"(?<!\w)(?<!\d[.,])(?<!^[-+])(?<!\s[-+])" if wanted[0].isdigit() else r"(?<!\w)"
     after = r"(?!\w)(?![.,]\d)" if wanted[-1].isdigit() else r"(?!\w)"
-    words = _however_cut(wanted) if _JOINT in text else re.escape(wanted)
-    return re.search(before + words + after, text) is not None
+    words = _however_cut(wanted) if _JOINT in there else re.escape(wanted)
+    # A line end counts as a space, and takes one place as it does: what is found is at the same place in both.
+    match = re.search(before + words + after, there.replace("\n", " "), flags)
+    if match is None:
+        return None
+    start = match.start()
+    line = numbers[there.count("\n", 0, start)] + there.count("\0", there.rfind("\n", 0, start) + 1, start)
+    return _on_lines(wanted, there[start : match.end()]), line
+
+
+def _plain_lines(text: str) -> tuple[str, list[int]]:
+    """The text made plain, without its empty lines, and the number in the text of each line left.
+
+    Lines joined by a word cut in two are one, with a `_JOINT` for each line end.
+    """
+    lines, numbers = [], []
+    number = 0
+    for line in _CUT.sub(_JOINT, text.replace("\0", "")).split("\n"):
+        if plain := _plain(line):
+            lines.append(plain)
+            numbers.append(number)
+        number += 1 + line.count("\0")
+    return "\n".join(lines), numbers
+
+
+def _on_lines(wanted: str, there: str) -> str:
+    """The words as they were quoted, with a line end for each space that is one in the text."""
+    signs = []
+    at = 0
+    for sign in wanted:
+        if sign == " ":
+            signs.append(" " if there[at] == " " else "\n")
+        else:  # a hyphen at the end of a line that was not quoted, or the line end after one that was
+            if sign != "-" and there.startswith(_JOINT, at):
+                at += len(_JOINT)
+            elif there[at] == "\0" != sign:
+                at += 1
+            signs.append(sign)
+        at += 1
+    return "".join(signs)
+
+
+def _headings(text: str, line: int) -> list[str]:
+    """The lines of the headings of the table that has this line, as far as they come before it."""
+    start = sum(len(one) + 1 for one in text.split("\n")[:line])
+    for table in tables(text):
+        if table.start < start < table.end:
+            return text[table.start : min(start, table.rows)].removesuffix("\n").split("\n")
+    return []
 
 
 def _however_cut(wanted: str) -> str:

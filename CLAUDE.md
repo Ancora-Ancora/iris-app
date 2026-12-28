@@ -109,6 +109,7 @@ an empty value counts as unset. See `README.md`.
   `Retriever.search(query, k=5, after=None)`, `EmbeddingMismatch` (`iris/rag/retriever.py`),
   `Embeddings.embed_documents`, `.embed_query`, `embedding_name`, `embeddings_from_config` (`iris/rag/embeddings.py`),
   `Chunk`, `ChunkPolicy`, `Citation`, `IngestReport` (`iris/schemas/knowledge.py`);
+  `CellRef(source_ref, row, column, value)`, `citation_supports(citation, cell) -> bool` (`iris/rag/support.py`);
   `MediaRef(path, mime_type, pages)`, `ExtractMode`, `ExtractResult(content, source_ref, mode_used, cost_hint)`, `ContentPart(kind, payload)`
   (`iris/schemas/media.py`), `build_content(text, media)`, `extract(ref, mode)` (`iris/harness/multimodal.py`);
   `SqliteStore(db, user_id)` with the operations of `Store` (`iris/mock_backend/sqlite_store.py`);
@@ -145,7 +146,9 @@ an empty value counts as unset. See `README.md`.
   `NotOpen` and `NotSaved`, `ConversationState.pending`, `Exchange.asked` and `.current`, `Asked` and `Answer`
   (`iris/live_conversation.py`, `iris/exchange.py`), on which any channel that approves a Pending call builds;
   `find_recipient` and `effect` (`iris/tools/send_message.py`); `page` and its `pending` key
-  (`iris/web/view.py`); `Telemetry.latest`, `.trace` and `Accounts`, on which the checks of the next step build.
+  (`iris/web/view.py`); `Telemetry.latest`, `.trace` and `Accounts`, on which the checks of the next step build;
+  `contains`, `Checked.extract` and `Checked.headings` (`iris/rag/citations.py`), `missing` (`iris/rag/support.py`),
+  `Table` and `tables` (`iris/rag/tables.py`), the only place that says what a table is.
 - What is kept (ADR-0010): only `iris/harness/database.py` opens the file, and every statement runs in
   its `transaction()`, or `reading()` when it only reads; every table has `user_id`, and a query filters by it before ordering and
   limiting. Only the commands open the kept file, with `open_kept` (`iris/kept.py`); demos and tests
