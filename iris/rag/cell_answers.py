@@ -18,7 +18,7 @@ from iris.schemas.run import AgentRun, StopReason
 from iris.verification.goal import without_marker
 
 _QUOTED = re.compile(r'«(?:[^«»]|«[^«»]*»)*»|“[^“”]*”|"[^"\n]*"|`[^`\n]*`')
-_LEAD = re.compile(r"(?:\s*(?:>|[-+*]\s))+")  # of a line in a block quoted or in a list
+_LEAD = re.compile(r"(?:\s*(?:>|[-+*]\s|\d{1,9}[.)]\s))+")  # of a line in a block quoted or in a list
 _EMPHASIS = re.compile(r"[*_`]")
 _AFTER_ROW = " .,;:—–-"  # what may be left between a row and the name of its source, or after it
 _BEFORE_UNIT = re.compile(r"(?<=\d)([*_]*)\s*([*_]*)(?=[^\W\d_]|[%‰°€$£¥])")
@@ -115,8 +115,10 @@ def _without_copies(answer: str, found: Found) -> str:
 
 
 def _row(line: str) -> tuple[str, ...]:
-    """The cells of a line, whatever the spaces, the emphasis and the bars at its ends."""
-    plain = _EMPHASIS.sub("", _LEAD.sub("", line, count=1) if _LEAD.match(line) else line)
+    """The cells of a line, whatever the spaces, the emphasis, the bars at its ends and the brackets around it."""
+    plain = _EMPHASIS.sub("", _LEAD.sub("", line, count=1) if _LEAD.match(line) else line).strip()
+    if plain.startswith("(") and plain.endswith(")"):
+        plain = plain[1:-1].rstrip(" ,;")  # what may be left there of the name of a source
     return cells(" ".join(plain.split()).casefold())
 
 

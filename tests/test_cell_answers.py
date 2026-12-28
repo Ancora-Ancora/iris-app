@@ -191,6 +191,13 @@ CITED = f"«{ROW}» [scheda.pdf#0]"
         "> Tour | 95 km | 115 km [scheda.pdf#0]",
         "Tour | 95 km | 115 km (fonte: scheda.pdf, pagina 1).",
         "Tour | 95 km | 115 km — scheda.pdf#0",
+        "1. Tour | 95 km | 115 km",
+        "2) **Tour** | 95 km | 115 km",
+        "- 1. Tour | 95 km | 115 km",
+        "(Tour | 95 km | 115 km)",
+        "1. (Tour | 95 km | 115 km).",
+        "(Tour | 95 km | 115 km) [scheda.pdf#0]",
+        "(Tour | 95 km | 115 km, scheda.pdf#0)",
     ],
 )
 def test_a_row_copied_without_quotation_marks_is_not_the_value_given(copied):
@@ -198,7 +205,7 @@ def test_a_row_copied_without_quotation_marks_is_not_the_value_given(copied):
     assert counted(f"**115 km**\n\n{copied}\n\n{CITED}")[:2] == (True, 1)
 
 
-@pytest.mark.parametrize("own", ["| Tour | 115 km |", "Tour | 115 km", "| Autonomia |\n|---|\n| 115 km |"])
+@pytest.mark.parametrize("own", ["| Tour | 115 km |", "Tour | 115 km", "1. Tour | 115 km", "(Tour | 115 km)", "| Autonomia |\n|---|\n| 115 km |"])
 def test_a_table_of_the_model_gives_the_value(own):
     assert counted(f"{own}\n\n{CITED}") == (True, 1, 0, 0)
 
