@@ -284,6 +284,7 @@ def _sources(answer: str | None, found: Found) -> list[dict]:
             else visible_only(texts.source_title(one.citation.source_ref, one.date, one.page, one.seen)),
             "quoted": visible_only(one.quoted),
             "holds": one.citation is not None,
+            "columns": _clean(texts.columns(one.headings)),
         }
         for one in check(answer or "", found)
     ]

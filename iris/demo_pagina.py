@@ -4,8 +4,8 @@
     python -m iris.demo_pagina --port 8800
 
 The model is simulated: its answer depends only on the messages it is sent. The requests to try are
-in `REQUESTS`, `MEMORY_REQUEST`, `KNOWLEDGE_REQUEST` and `DOCUMENT_REQUEST`, which creates a PDF in
-a folder thrown away at the end; with an image or a PDF attached, any text gets an answer about the
+in `REQUESTS`, `MEMORY_REQUEST`, `KNOWLEDGE_REQUEST`, `TABLE_REQUEST` and `DOCUMENT_REQUEST`, which creates
+a PDF in a folder thrown away at the end; with an image or a PDF attached, any text gets an answer about the
 files; any other gets one that says so. The Context budget is small, so that a summary of the
 Conversation is written once the seven of `REQUESTS` are sent, in any order.
 """
@@ -67,6 +67,7 @@ REQUESTS: tuple[str, ...] = (
 _RECIPE, _REMINDER, _MESSAGE, _ENDLESS, _FAILURE, _STORY, _RECIPE_AND_MESSAGE = REQUESTS
 MEMORY_REQUEST = "Vivo a Valencia, sono vegana e il 3 marzo ho la dentista"  # for the view of the memory
 KNOWLEDGE_REQUEST = "Quanti giorni posso lavorare da casa?"  # one Citation holds, the other does not
+TABLE_REQUEST = "Quanta autonomia ha la VB-10 X in modalità Tour?"  # a row of a table, a sentence, words not there
 DOCUMENT_REQUEST = "Preparami un riepilogo in PDF"  # the second time its name is taken
 _REPORT = """# Riepilogo
 
@@ -85,6 +86,10 @@ _DOCUMENTS = {
     "lavoro-da-casa.md": "---\ndate: 2025-03-10\n---\nDa casa si può lavorare tre giorni a settimana, dal primo giorno.",
     "lavoro-da-casa-prima.md": "---\ndate: 2023-02-01\n---\nDa casa si può lavorare due giorni a settimana, dopo sei mesi.",
     "note/mensa.md": "La mensa è aperta dalle 12 alle 14 e resta chiusa in agosto.",
+    "scheda.md": (
+        "---\ndate: 2025-05-12\n---\nLa batteria si ricarica in quattro ore.\n\n"
+        "| Modalità | VB-10 | VB-10 X |\n|---|---|---|\n| Eco | 150 km | 180 km |\n| Tour | 95 km | 115 km |"
+    ),
 }
 _MAX_TURNS = 4
 _MODEL = "simulato"
@@ -248,6 +253,14 @@ def _answer(request: str, outcomes: list[str]) -> LLMResponse:
             "Tre giorni a settimana: «Da casa si può lavorare tre giorni a settimana» [lavoro-da-casa.md#0]. "
             "Prima, dal 2023, erano due. Il venerdì no: «mai di venerdì» [lavoro-da-casa.md#0]."
         )
+    if request == TABLE_REQUEST:
+        if step == 0:
+            return _tool("search_docs", {"query": "autonomia della VB-10 X in modalità Tour"}, 1)
+        return _text(
+            "Con la VB-10 X in modalità Tour fai 115 km: «| Tour | 95 km | 115 km |» [scheda.md#0]. "
+            "Per il pieno: «La batteria si ricarica in quattro ore» [scheda.md#0]. "
+            "In discesa no: «si ricarica anche in discesa» [scheda.md#0]."
+        )
     if request == DOCUMENT_REQUEST:
         if step == 0:
             return _tool(document_tool.NAME, {"markdown": _REPORT, "formato": "pdf", "nome": "riepilogo"}, 1)
@@ -340,7 +353,7 @@ def _serve(argv: list[str] | None, opened: ExitStack) -> int:
     try:
         try:
             print("The model is simulated: no key and no network, nothing is kept once it ends. Requests to try:", file=sys.stderr)
-            for request in (*REQUESTS, MEMORY_REQUEST, KNOWLEDGE_REQUEST, DOCUMENT_REQUEST):
+            for request in (*REQUESTS, MEMORY_REQUEST, KNOWLEDGE_REQUEST, TABLE_REQUEST, DOCUMENT_REQUEST):
                 print(f"  {request}", file=sys.stderr)
             print("  any text with an image or a PDF attached", file=sys.stderr)
             serve(live, listener, port, files, workspace)

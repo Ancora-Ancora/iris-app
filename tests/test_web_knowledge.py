@@ -41,18 +41,30 @@ def test_the_documents_with_their_dates(client):
         ("lavoro-da-casa-prima.md", "1 febbraio 2023, 1 segmento", None),
         ("lavoro-da-casa.md", "10 marzo 2025, 1 segmento", None),
         ("note/mensa.md", "data non indicata, 1 segmento", None),
+        ("scheda.md", "12 maggio 2025, 1 segmento", None),
     ]
 
 
 def test_sources_one_holds_and_one_does_not(client):
     [exchange] = ask(client, demo.KNOWLEDGE_REQUEST)["exchanges"]
     assert exchange["sources"] == [
-        {"title": "lavoro-da-casa.md, 10 marzo 2025", "quoted": "Da casa si può lavorare tre giorni a settimana", "holds": True},
-        {"title": "Citazione non verificata", "quoted": "mai di venerdì", "holds": False},
+        {"title": "lavoro-da-casa.md, 10 marzo 2025", "quoted": "Da casa si può lavorare tre giorni a settimana", "holds": True, "columns": None},
+        {"title": "Citazione non verificata", "quoted": "mai di venerdì", "holds": False, "columns": None},
     ]  # fmt: skip
     [step] = exchange["steps"]
     assert step["text"] == "Ha cercato «quanti giorni si può lavorare da casa» nei documenti"
     assert step["detail"].splitlines()[0] == "lavoro-da-casa.md"
+
+
+def test_sources_of_a_table_a_row_a_sentence_and_one_that_does_not_hold(client):
+    [exchange] = ask(client, demo.TABLE_REQUEST)["exchanges"]
+    [step] = exchange["steps"]
+    assert "scheda.md" in step["detail"].splitlines()
+    assert [(s["title"], s["quoted"], s["columns"]) for s in exchange["sources"]] == [
+        ("scheda.md, 12 maggio 2025", "| Tour | 95 km | 115 km |", "Colonne: Modalità, VB-10, VB-10 X"),
+        ("scheda.md, 12 maggio 2025", "La batteria si ricarica in quattro ore", None),
+        ("Citazione non verificata", "si ricarica anche in discesa", None),
+    ]
 
 
 def test_an_answer_without_citations_has_no_sources(client):
@@ -60,7 +72,7 @@ def test_an_answer_without_citations_has_no_sources(client):
 
 
 def test_the_demo_with_documents_still_summarises_and_never_restarts(client):
-    for request in (*demo.REQUESTS, demo.MEMORY_REQUEST, demo.KNOWLEDGE_REQUEST) * 2:
+    for request in (*demo.REQUESTS, demo.MEMORY_REQUEST, demo.KNOWLEDGE_REQUEST, demo.TABLE_REQUEST) * 2:
         shown = ask(client, request)
     notices = {e["notice"] for e in shown["exchanges"]}
     assert any(n and "riassunti" in n for n in notices) and not any(n and "ricominciato" in n for n in notices)
