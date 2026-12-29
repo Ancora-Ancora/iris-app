@@ -44,6 +44,7 @@ class Begun:
     below: int  # lines of words under it
     first: tuple[str, ...] | None  # None: nothing is known of it
     set_apart: bool
+    after_table: bool  # whether the page, or one it goes on from, has a ruled table
 
 
 Rebuilt = tuple[Piece, tuple[str, ...], tuple[tuple[str, ...], ...]]  # with its headings and its rows
@@ -93,27 +94,30 @@ def goes_on(piece: Piece, before: Piece | Begun) -> bool:
 
 def unknown_before(piece: Piece) -> Begun:
     """What stands for a page that cannot be read: the piece may go on from it, and is taken as going on."""
-    return Begun(piece.columns, 0, None, False)
+    return Begun(piece.columns, 0, None, False, False)
 
 
 def headed(found: list[Piece], before: Begun | None) -> tuple[list[Rebuilt], Begun | None]:
     """The tables to rebuild among the pieces of a page, given what the page before leaves, and what this one leaves to the next.
 
-    Of a table that goes on, the first row is the headings only when the file tells so: it may be a row like the others."""
+    Of a table that goes on, the first row is the headings only when the file tells so: it may be a row like the others. A single row
+    is one left over only when a table came before: a ruled footer and the ruled header after it are text."""
     rebuilt = []
+    has_table = any(piece.is_table for piece in found)
     for piece in found:
         begun = before if before and goes_on(piece, before) else None
+        after_table = bool(begun and begun.after_table)
         rows = piece.rows
         if rows and (not begun or piece.apart_whole or rows[0] == begun.first):
             headings, body = rows[0], rows[1:]
-            left = Begun(piece.columns, piece.below, headings, bool(piece.apart or begun and begun.set_apart))
+            left = Begun(piece.columns, piece.below, headings, bool(piece.apart or begun and begun.set_apart), has_table or after_table)
         else:
             first, set_apart = (begun.first, begun.set_apart) if begun else (None, False)
             if piece.apart or not rows and piece.apart is None:  # a value in bold, or headings; left as text, it may be another table
                 first, set_apart = None, False
             headings, body = first if first and set_apart else ("",) * (len(piece.columns) - 1), rows
-            left = Begun(piece.columns, piece.below, first, set_apart)
-        if rows and len(rows[0]) >= TABLE_COLUMNS and (begun or len(rows) >= TABLE_ROWS):
+            left = Begun(piece.columns, piece.below, first, set_apart, has_table or after_table)
+        if rows and len(rows[0]) >= TABLE_COLUMNS and (after_table or len(rows) >= TABLE_ROWS):
             rebuilt.append((piece, headings, body))
         before = None  # only the first goes on
     return rebuilt, left if found else None

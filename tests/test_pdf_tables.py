@@ -46,10 +46,10 @@ def texts(*pages, **options):
     return list(Pdf(pdf(list(pages), **options)).texts(list(range(1, len(pages) + 1))))
 
 
-def as_before(data):
-    """The text of the first page without rebuilding."""
+def as_before(data, number=1):
+    """The text of a page without rebuilding."""
     with pdfplumber.open(io.BytesIO(data)) as document:
-        return document.pages[0].filter(lambda thing: "Dingbats" not in thing.get("fontname", "")).extract_text()
+        return document.pages[number - 1].filter(lambda thing: "Dingbats" not in thing.get("fontname", "")).extract_text()
 
 
 def test_the_table_of_the_fixtures():
@@ -398,6 +398,37 @@ def test_over_three_pages_when_nothing_tells():
 def test_one_row_left_over():
     assert whole_and_alone(grid(AREA, bold=(0,)), grid(MORE[:1]))[1] == written(HEADINGS, MORE[:1])
     assert whole_and_alone(grid(AREA), grid(MORE[:1]))[1] == written(EMPTY, MORE[:1])
+
+
+def test_one_row_left_over_after_another():
+    _, second, third = whole_and_alone(grid(AREA, bold=(0,)), grid(MORE[:1]), grid(LAST[:1]))
+    assert (second, third) == (written(HEADINGS, MORE[:1]), written(HEADINGS, LAST[:1]))
+
+
+def test_one_row_left_over_from_a_table_that_cannot_be_rebuilt():
+    _, second, third = whole_and_alone(grid(AREA).line(190, 142, 215, 142), grid(MORE[:1]), grid(LAST[:1]))
+    assert (second, third) == (written(EMPTY, MORE[:1]), written(EMPTY, LAST[:1]))
+
+
+def test_single_rows_over_pages_are_text(tmp_path):
+    """A ruled footer, and the ruled header after it: there is no table that goes on."""
+    header = ["Rev 3", "Uso interno", "Pag. 2"]
+    second = grid([header], y=40).text(72, 100, "Un testo che scorre.").text(72, 116, "Senza tabelle.")
+    data = pdf([grid([header], y=780, page=Page().text(72, 100, "Un testo.")), second, grid([header], y=40)])
+    (tmp_path / "x.pdf").write_bytes(data)
+    before = {number: as_before(data, number) for number in (1, 2, 3)}
+    for asked in ([1, 2, 3], [2], [3], [2, 3]):
+        read = extract(media_ref(tmp_path / "x.pdf", asked))
+        assert read.mode_used is ExtractMode.TEXT
+        assert {page.number: page.text for page in read.pages} == {number: before[number] for number in asked}
+    assert list(Pdf(data).texts([3, 1, 2])) == [before[3], before[1], before[2]]
+
+
+def test_single_rows_after_a_page_that_cannot_be_read_are_text():
+    data = pdf([grid(AREA, bold=(0,)), grid(MORE[:1]), grid(LAST[:1])])
+    data = data.replace(b"/F3<</Type/Font/Subtype/Type1", b"/F3<</Type/Font/Subtype/Type0", 1)
+    for asked in ([2, 3], [3, 2], [3]):
+        assert list(Pdf(data).texts(asked)) == [{2: "Est Marta 5", 3: "Isole Pia 3"}[number] for number in asked]
 
 
 def test_a_row_that_does_not_go_on_is_text():
