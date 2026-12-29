@@ -276,7 +276,8 @@ mkdir -p documenti                               # put the files here, in subfol
   `2025-03-10` counts: any other (`10/03/2025`) or two different dates are an error of that file, and so is a date
   written `date = ...`, `**Data:** ...` or `* data: ...` with a digit in it. With no digit (`data = da definire`), or with a
   sentence between the same two rules, these last ones stay text of the document, which has no date. Other names (`created:`, `data di pubblicazione:`) are ignored. Without one the date is unknown: that of the file on disk is never used.
-- A PDF of running text is read on this computer. One with a table, columns, a scan or a large image, and every
+- A PDF of running text is read on this computer. One with a table (unless `IRIS_RULED_TABLES=text`
+  and its text can rebuild it), columns, a scan or a large image, and every
   image, is **shown to the model a page at a time**, which costs a request a page, outside `IRIS_BUDGET_MAX_COST`:
   the command says how many pages before sending any, and above 50 sends none unless `--max-pages` says so. A page
   is read once, also with `--anew`, until the file or `IRIS_MODEL` changes. When the model cannot read a file its

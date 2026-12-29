@@ -36,7 +36,7 @@ What these rules do not see is taken for running text, and under which heading i
 
 A list marked with a symbol font (Wingdings, Dingbats) on lines with a number in the margin is taken for columns, one request a page: its marks may be the ticks of a table, which the text leaves out.
 
-The thresholds are constants of `iris/harness/multimodal.py` and `iris/harness/pdf.py`; the tests hold them on the documents of `tests/fixtures/media`.
+The thresholds are constants of `iris/harness/multimodal.py`, `iris/harness/pdf.py` and, for the ruled tables, `iris/harness/pdf_tables.py`; the tests hold them on the documents of `tests/fixtures/media`.
 
 One choice for the whole document: by default a long text with one table is all looked at. When only some pages matter, ask for those: the rule is applied to them alone.
 
@@ -49,6 +49,10 @@ With `IRIS_RULED_TABLES=text` (by default `visual`, and nothing changes) a ruled
 | a page has a ruled table that its text cannot rebuild (see *Tables with borders*) | visual |
 | a page has words beside a table: a word, or a mark of a symbol font, at the height of a table that is rebuilt and outside it, or another ruled box, table or not, that shares more than a point of height with it | visual |
 | after a page with a ruled table, a page begins with a single ruled row of 2 or more columns that cannot be rebuilt, with at most one line of words above it, as the last row of a table that goes on | visual, as for a table that cannot be rebuilt |
+| the same row can be rebuilt, but something stands beside it, as beside a table | visual, as for words beside a table |
+| after a page with a ruled table, a page begins with a row that has borders at its sides but not all around, as none above, with at most one line of words above it: two or more upright lines of no ruled box, at different places, with words between them | visual, as for a table that cannot be rebuilt |
+
+In the last rule, one upright line, as a rule in the margin, is nothing, nor are two with no words outside them at that height, as a frame around the page or a box of one cell. What only looks like such a row, as a highlighted word near the top of the page, costs what the default does.
 
 The rules of columns and images hold for the rest of the page, without its rebuilt tables; a single ruled row or column is no table, and its words are of the rest. When none holds on any page, the Reading is textual and the rule names the first page with a table: `page 1 has a table with borders, rebuilt from its text`. One page that does not pass makes the whole document visual. The choice does not depend on the pages already transcribed, and a Reading asked by name does not change.
 
@@ -56,9 +60,9 @@ One limit: a line without borders right under a ruled table, as a total, is read
 
 Measured with `IRIS_RULED_TABLES=text` on six PDFs of the course, and on 12 questions about a cell of their tables (t01 to t12), looked for in the `text` Reading asked by name:
 
-- 5 of the 6 are read for free: the choice is textual, `page 1 has a table with borders, rebuilt from its text`;
-- 1 is looked at, 3 pages: `page 3 has a table that its text cannot rebuild`;
-- 12 of the 12 cells are whole in a segment of the textual Reading, with their row and column. One of them, t11, is of the document that is looked at: it is whole when `text` is asked, but the automatic choice does not read it so.
+- 4 of the 6 are read for free: the choice is textual, `page 1 has a table with borders, rebuilt from its text`;
+- 2 are looked at, 7 pages in all, with the rule `a table that its text cannot rebuild`: on a page their table goes on with a row that has no border above;
+- 12 of the 12 cells are whole in a segment of the textual Reading, with their row and column. Four of them, t06, t07, t08 and t11, are of the documents that are looked at: they are whole when `text` is asked, but the automatic choice does not read them so.
 
 ## Tables with borders
 
@@ -76,7 +80,7 @@ A table is rebuilt whole or left as plain text, as if it had no borders: a value
 - it overlaps another table, or one is inside a cell of the other;
 - no cell has a word.
 
-A single row or a single column with borders is no table, and stays text; but a single row that goes on from the page before is given as a table.
+A single row or a single column with borders is no table, and stays text; but a single row that goes on from the page before is given as a table, when that page, or one it goes on from in turn, has a ruled table. So a ruled footer of one row and the ruled header after it stay text, and so does a single row after a page that cannot be read. A last row that has borders at its sides but none above is text too: with `IRIS_RULED_TABLES=text` the automatic choice has it looked at (see above).
 
 One limit: two rows with no line drawn between them are recognised only when two of their cells have several lines. When only one has, as with a value in one column alone, they are read as one row.
 
@@ -98,7 +102,7 @@ The limits. In the first two a value may get wrong headings:
 - a subtotal all in bold that comes first on its page looks like headings, and is given as those of that page and of the pages after;
 - another table whose headings its font does not set apart, also because a total under them is in bold too, first on the page after one with bold headings and with the same columns at the same places, gets the headings of that one, and its own are given as a row; if it is left as plain text, those headings go to the page after it.
 
-In the others the table is not seen to go on, and its first row is given as its headings, though it may hold values:
+In the others the table is not seen to go on, and its first row is given as its headings, though it may hold values; a single last row is given as plain text instead, and with two lines of header or of footer so it is also with `IRIS_RULED_TABLES=text`, with nothing said:
 
 - there are two lines of header or of footer;
 - two tables side by side both go on;
