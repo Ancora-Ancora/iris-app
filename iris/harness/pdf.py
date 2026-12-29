@@ -83,7 +83,8 @@ class Pdf:
     def looks(self, numbers: list[int], *, rebuilt: bool = False) -> Iterator[PageLook]:
         """Each page when it is asked: whoever has seen enough stops. With `rebuilt`, a page with ruled tables says what its text
         would lose, and its columns are those of what is outside the tables it can rebuild; so does, after such a page, one that
-        begins with a row that cannot be rebuilt."""
+        begins with what may be the last rows of the table: a row that cannot be rebuilt or has something beside it, or rows with
+        merged cells."""
         before: tuple[float, ...] = ()
 
         def look(page: Any) -> PageLook:
