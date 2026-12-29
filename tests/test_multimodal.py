@@ -849,3 +849,35 @@ def test_asked_by_name(tmp_path):
     assert (result.mode_used, result.rule, len(provider.requests)) == (VISUAL, "as asked", 1)
     for setting in (VISUAL, TEXT):
         assert extract(ref, TEXT, ruled_tables=setting).content == AREA_TEXT
+
+
+def test_an_empty_box_beside_a_table(tmp_path):
+    assert preferred(tmp_path, grid([["", ""]], x=420, width=50, page=grid(AREA))).rule == f"page 1 has {BESIDE}"
+
+
+def left_over(page=None, *, y=100):
+    """The last row of a table, alone, with a tick where the third value was."""
+    return grid([["Est", "Ugo", ""]], y=y, page=page).mark(300, y + 16, "4")
+
+
+@pytest.mark.parametrize("page", [left_over(), grid(AREA, y=300, page=left_over())], ids=["alone", "over another table"])
+def test_a_last_row_that_cannot_be_rebuilt(tmp_path, page):
+    choice = preferred(tmp_path, grid(AREA), page)
+    assert choice == Choice(VISUAL, f"page 2 has {NOT_REBUILT}", 2, (1, 2))
+
+
+@pytest.mark.parametrize(
+    ("pages", "why"),
+    [
+        ([left_over()], "only running text"),
+        ([prose(PROSE), left_over()], "only running text"),
+        ([grid([["a", "b", "c"]]), left_over()], "only running text"),
+        ([grid(AREA), grid([["Est", "Ugo", "3"]])], f"page 1 has {REBUILT}"),
+        ([grid(AREA), grid([[""]]).mark(100, 116, "4")], f"page 1 has {REBUILT}"),
+        ([grid(AREA), left_over(prose(PROSE[:2]), y=300)], f"page 1 has {REBUILT}"),
+        ([grid(AREA), left_over(grid([["a", "b", "c"]]), y=300)], f"page 1 has {REBUILT}"),
+    ],
+    ids=["no table before", "prose before", "only single rows", "a row rebuilt", "one column", "lines over it", "not first"],
+)
+def test_a_single_row_that_changes_nothing(tmp_path, pages, why):
+    assert preferred(tmp_path, *pages).rule == why

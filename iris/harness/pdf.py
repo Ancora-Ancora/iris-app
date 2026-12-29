@@ -57,7 +57,7 @@ class PageLook:
     table: bool  # ruled
     columns: bool
     image_share: float  # of its area
-    loses: str = ""  # what its text would lose of a page with ruled tables, when asked
+    loses: str = ""  # what its text would lose of a page with ruled tables, or with the last row of one, when asked
 
 
 class Pdf:
@@ -81,8 +81,17 @@ class Pdf:
 
     def looks(self, numbers: list[int], *, rebuilt: bool = False) -> Iterator[PageLook]:
         """Each page when it is asked: whoever has seen enough stops. With `rebuilt`, a page with ruled tables says what its text
-        would lose, and its columns are those of what is outside the tables it can rebuild."""
-        return self._pages(numbers, lambda page: _look(page, rebuilt))
+        would lose, and its columns are those of what is outside the tables it can rebuild; so does, after such a page, one that
+        begins with a row that cannot be rebuilt."""
+        after_table = False
+
+        def look(page: Any) -> PageLook:
+            nonlocal after_table
+            found = _look(page, rebuilt, after_table)
+            after_table = after_table or found.table
+            return found
+
+        return self._pages(numbers, look)
 
     def draw(self, number: int) -> Prepared:
         """The page as an image."""
@@ -292,14 +301,14 @@ def _ordered(box: Any) -> tuple[float, float, float, float]:
     return min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
 
 
-def _look(page: Any, rebuilt: bool) -> PageLook:
+def _look(page: Any, rebuilt: bool, after_table: bool) -> PageLook:
     words = page.filter(lambda thing: not _is_mark(thing)).extract_words()
     marks = [{**word, "text": _DRAWN} for word in page.filter(_is_mark).extract_words()]  # not words, but they have their place
     table = any(pdf_tables.is_table(found) for found in page.find_tables())
     loses = ""
-    if rebuilt and table:
+    if rebuilt and (table or after_table):
         pieces = pdf_tables.pieces(page, _is_drawn)
-        loses = pdf_tables.loses(pieces, [*words, *marks])
+        loses = pdf_tables.loses(pieces, [*words, *marks], after_table=after_table)
         words, marks = pdf_tables.rest(pieces, words), pdf_tables.rest(pieces, marks)
     return PageLook(
         _without_marks(page).extract_text() or "",

@@ -118,10 +118,12 @@ def headed(found: list[Piece], before: Begun | None) -> tuple[list[Rebuilt], Beg
     return rebuilt, left if found else None
 
 
-def loses(found: list[Piece], words: list[dict]) -> str:
+def loses(found: list[Piece], words: list[dict], *, after_table: bool) -> str:
     """What the text of a page with these pieces would lose, for the choice of the Reading, or nothing; `words` are its words and
-    the marks of its symbol fonts."""
-    if any(piece.is_table and piece.rows is None for piece in found):
+    the marks of its symbol fonts, and `after_table` whether a page before has a table."""
+    # a single row left over from that table: looked at when every table asks for the model, so not to be lost in silence
+    left_over = after_table and found and not found[0].is_table and len(found[0].columns) > TABLE_COLUMNS and may_go_on(found[0])
+    if any(piece.is_table and piece.rows is None for piece in found) or left_over and found[0].rows is None:
         return "a table that its text cannot rebuild"
     for table in _tables(found):
         _, top, _, bottom = table.box

@@ -20,17 +20,6 @@ A PDF can be read in two ways, an image and a text file in one.
 | images fill part of a page | over a fifth of its area, together | visual | it may say what the text does not |
 | none of these | – | textual | looking would cost more and tell no more |
 
-### Ruled tables read for free
-
-With `IRIS_RULED_TABLES=text` (by default `visual`, and nothing changes) a ruled table does not ask for the model. In place of the rule of the ruled table, after that of the image without text and before those of columns and images:
-
-| Rule | Reading |
-|---|---|
-| a page has a ruled table that its text cannot rebuild (see *Tables with borders*) | visual |
-| a page has words beside a table: a word, or a mark of a symbol font, at the height of a table that is rebuilt and outside it, or another ruled box, table or not, that shares more than a point of height with it | visual |
-
-The rules of columns and images hold for the rest of the page, without its rebuilt tables; a single ruled row or column is no table, and its words are of the rest. When none holds on any page, the Reading is textual and the rule names the first page with a table: `page 1 has a table with borders, rebuilt from its text`. One page that does not pass makes the whole document visual. The choice does not depend on the pages already transcribed, and a Reading asked by name does not change.
-
 What stands before the words, first in its line or after the number of the line, may be the mark of a list or a column of a table. It is a column when the text would lose what its place says:
 
 - **Signs**, as ×, • or a lone o, at two places before words at one place, as under Si and No; or all under a heading of their own. A heading is seen only when it has no digit and the words have a heading too, on the same line as that of the signs and starting where the words start.
@@ -50,6 +39,20 @@ A list marked with a symbol font (Wingdings, Dingbats) on lines with a number in
 The thresholds are constants of `iris/harness/multimodal.py` and `iris/harness/pdf.py`; the tests hold them on the documents of `tests/fixtures/media`.
 
 One choice for the whole document: by default a long text with one table is all looked at. When only some pages matter, ask for those: the rule is applied to them alone.
+
+### Ruled tables read for free
+
+With `IRIS_RULED_TABLES=text` (by default `visual`, and nothing changes) a ruled table does not ask for the model. In place of the rule of the ruled table, after that of the image without text and before those of columns and images:
+
+| Rule | Reading |
+|---|---|
+| a page has a ruled table that its text cannot rebuild (see *Tables with borders*) | visual |
+| a page has words beside a table: a word, or a mark of a symbol font, at the height of a table that is rebuilt and outside it, or another ruled box, table or not, that shares more than a point of height with it | visual |
+| after a page with a ruled table, a page begins with a single ruled row of 2 or more columns that cannot be rebuilt, with at most one line of words above it, as the last row of a table that goes on | visual, as for a table that cannot be rebuilt |
+
+The rules of columns and images hold for the rest of the page, without its rebuilt tables; a single ruled row or column is no table, and its words are of the rest. When none holds on any page, the Reading is textual and the rule names the first page with a table: `page 1 has a table with borders, rebuilt from its text`. One page that does not pass makes the whole document visual. The choice does not depend on the pages already transcribed, and a Reading asked by name does not change.
+
+One limit: a line without borders right under a ruled table, as a total, is read as plain text when it is too short for the rule of the columns.
 
 ## Tables with borders
 
