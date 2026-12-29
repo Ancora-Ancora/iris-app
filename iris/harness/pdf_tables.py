@@ -4,6 +4,7 @@ A table is rebuilt whole, or left to the plain text: a value beside a wrong name
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
@@ -12,6 +13,10 @@ TABLE_ROWS = TABLE_COLUMNS = 2
 _SAME_LINE = 3  # points between the tops, or the feet, of two words of one line
 _SLACK = 1  # points by which a word may pass a border, and two borders differ
 _JOINED = 3  # points within which `pdfplumber` takes two lines for one border
+_SAME_COLUMN = 3  # points by which a border may move from a page to the next
+_BETWEEN = 1  # lines of words that may be over a table that goes on, as a header, and under it on the page before, as a footer
+_SAME_SIZE = 0.1  # points: the size of a character is measured, and its last decimals change with its place
+_SUBSET = re.compile(r"[A-Z]{6}\+")  # before the name of a font held in part: two parts of one font have two
 
 Box = tuple[float, float, float, float]  # x0, top, x1, bottom
 
@@ -24,6 +29,22 @@ class Piece:
     columns: tuple[float, ...]  # the vertical borders, from the left: of a table left alone too
     rows: tuple[tuple[str, ...], ...] | None  # cells joined and escaped; None: it cannot be rebuilt
     is_table: bool  # not a single row, nor a single column
+    set_apart: bool  # the font of its first row is not that of the rows under it
+    above: int  # lines of words over it
+    below: int  # and under it
+
+
+@dataclass(frozen=True)
+class Begun:
+    """What a page leaves to the next: its last piece, and the first row of the page where that table begins."""
+
+    columns: tuple[float, ...]
+    below: int  # lines of words under it
+    first: tuple[str, ...] | None  # None: nothing is known of it
+    set_apart: bool
+
+
+Rebuilt = tuple[Piece, tuple[str, ...], tuple[tuple[str, ...], ...]]  # with its headings and its rows
 
 
 def is_table(found: Any) -> bool:
@@ -43,13 +64,58 @@ def pieces(page: Any, is_drawn: Callable[[dict], bool]) -> list[Piece]:
         box = table.bbox
         alone = not any(other is not table and _overlap(box, other.bbox) for other in tables)
         clear = not any(_touch(_box(image), box) for image in page.images) and not any(_is_of(char, box) for char in drawn)
-        rows = _rows(page, table, words) if alone and clear else None
+        held = _held(page, table, words) if alone and clear else None
+        rows = _rows(held) if held else None
+        around = [word for word in words if not _is_of(word, box)]
         columns = tuple(sorted({cell[0] for cell in table.cells} | {box[2]}))
-        found.append(Piece(box, columns, rows, is_table(table)))
+        above = len(lines([word for word in around if _middle(word) < box[1]]))
+        below = len(lines([word for word in around if _middle(word) > box[3]]))
+        found.append(Piece(box, columns, rows, is_table(table), bool(held and rows) and _is_set_apart(held), above, below))
     return sorted(found, key=lambda piece: (round(piece.box[1], 3), piece.box[0]))  # rounded: one height may come as two sums
 
 
-def text(page: Any, rebuilt: list[tuple[Piece, tuple[str, ...], tuple[tuple[str, ...], ...]]]) -> str:
+def may_go_on(piece: Piece) -> bool:
+    """Whether the first piece of a page may go on from the page before."""
+    return piece.above <= _BETWEEN
+
+
+def goes_on(piece: Piece, before: Piece | Begun) -> bool:
+    """Whether the first piece of a page goes on from the last of the page before."""
+    return (
+        may_go_on(piece)
+        and before.below <= _BETWEEN
+        and len(piece.columns) == len(before.columns)
+        and all(abs(one - other) <= _SAME_COLUMN for one, other in zip(piece.columns, before.columns))
+    )
+
+
+def unknown_before(piece: Piece) -> Begun:
+    """What stands for a page that cannot be read: the piece may go on from it, and is taken as going on."""
+    return Begun(piece.columns, 0, None, False)
+
+
+def headed(found: list[Piece], before: Begun | None) -> tuple[list[Rebuilt], Begun | None]:
+    """The tables to rebuild among the pieces of a page, given what the page before leaves, and what this one leaves to the next.
+
+    Of a table that goes on, the first row is the headings only when the file tells so: it may be a row like the others."""
+    rebuilt = []
+    for piece in found:
+        begun = before if before and goes_on(piece, before) else None
+        rows = piece.rows
+        if rows and (not begun or piece.set_apart or rows[0] == begun.first):
+            headings, body = rows[0], rows[1:]
+            left = Begun(piece.columns, piece.below, headings, piece.set_apart or bool(begun and begun.set_apart))
+        else:
+            first, set_apart = (begun.first, begun.set_apart) if begun else (None, False)
+            headings, body = first if first and set_apart else ("",) * (len(piece.columns) - 1), rows
+            left = Begun(piece.columns, piece.below, first, set_apart)
+        if rows and len(rows[0]) >= TABLE_COLUMNS and (begun or len(rows) >= TABLE_ROWS):
+            rebuilt.append((piece, headings, body))
+        before = None  # only the first goes on
+    return rebuilt, left if found else None
+
+
+def text(page: Any, rebuilt: list[Rebuilt]) -> str:
     """The text of a page with its tables rebuilt, each given with its headings and its rows, in the order of `pieces`."""
     taken = {
         id(char)
@@ -94,8 +160,8 @@ def _markdown(headings: tuple[str, ...], rows: tuple[tuple[str, ...], ...]) -> s
     return "\n".join([written[0], "|" + "---|" * len(headings), *written[1:]])
 
 
-def _rows(page: Any, table: Any, words: list[dict]) -> tuple[tuple[str, ...], ...] | None:
-    """What each cell says, or None when it cannot be told for certain."""
+def _held(page: Any, table: Any, words: list[dict]) -> list[list[list[dict]]] | None:
+    """The words of each cell of each row, or None when they cannot be told for certain."""
     grid = [row.cells for row in table.rows]
     if not _is_whole(grid, table.bbox) or _has_drawing(page, table):
         return None
@@ -109,13 +175,33 @@ def _rows(page: Any, table: Any, words: list[dict]) -> tuple[tuple[str, ...], ..
         held[cell].append(word)
     if not any(held.values()):
         return None
+    return [[held[cell] for cell in row] for row in grid]
+
+
+def _rows(held: list[list[list[dict]]]) -> tuple[tuple[str, ...], ...] | None:
+    """What each cell says, or None when two rows may be one."""
     rows = []
-    for row in grid:
-        written = [lines(held[cell]) for cell in row]
+    for row in held:
+        written = [lines(cell) for cell in row]
         if sum(len(cell) > 1 for cell in written) > 1:  # they may be rows with no line between them
             return None
         rows.append(tuple(_joined(cell) for cell in written))
     return tuple(rows)
+
+
+def _is_set_apart(held: list[list[list[dict]]]) -> bool:
+    """Whether in some column the first row has a font that no row under it has. The first column does not tell: the names of the
+    rows are often in bold."""
+    for first, *under in list(zip(*held))[1:]:
+        fonts, others = _fonts([first]), _fonts(under)
+        if fonts and others and not any(name == other and abs(size - its) < _SAME_SIZE for name, size in fonts for other, its in others):
+            return True
+    return False
+
+
+def _fonts(cells: list[list[dict]]) -> set[tuple[str, float]]:
+    """The name and the size of each font of the words."""
+    return {(_SUBSET.sub("", str(char["fontname"])), char["size"]) for cell in cells for word in cell for char in word["chars"]}
 
 
 def _joined(cell: list[list[dict]]) -> str:
@@ -199,6 +285,10 @@ def _has_middle(cell: Box, word: dict) -> bool:
     """Whether the word stands in the cell: a thin one near a border is within the slack of two. What starts on a border is after it."""
     x0, top, x1, bottom = _box(word)
     return cell[0] <= (x0 + x1) / 2 < cell[2] and cell[1] <= (top + bottom) / 2 < cell[3]
+
+
+def _middle(word: dict) -> float:
+    return (word["top"] + word["bottom"]) / 2
 
 
 def _is_turned(char: dict) -> bool:

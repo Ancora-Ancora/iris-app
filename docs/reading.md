@@ -42,7 +42,7 @@ One choice for the whole document: a long text with one table is all looked at. 
 
 ## Tables with borders
 
-The `text` Reading gives each table with drawn borders, of at least 2 rows and 2 columns, as a Markdown table, on this computer and with nothing sent. Its first row is taken as the headings. The lines of a cell are joined by a space, and a hyphen at the end of a line stays; a `|` is written `\|`; an empty cell stays empty. Tables and text come in the order of the page, from the top, with an empty line around each table; what stands beside a table comes after it. A page without a table to rebuild has the same text as without this.
+The `text` Reading gives each table with drawn borders, of at least 2 rows and 2 columns, as a Markdown table, on this computer and with nothing sent. Its first row is taken as the headings, unless the table goes on from the page before (see below). The lines of a cell are joined by a space, and a hyphen at the end of a line stays; a `|` is written `\|`; an empty cell stays empty. Tables and text come in the order of the page, from the top, with an empty line around each table; what stands beside a table comes after it. A page without a table to rebuild has the same text as without this.
 
 A table is rebuilt whole or left as plain text, as if it had no borders: a value beside the wrong row or column would be worse. The other tables of the page are rebuilt all the same. It is left when:
 
@@ -56,9 +56,24 @@ A table is rebuilt whole or left as plain text, as if it had no borders: a value
 - it overlaps another table, or one is inside a cell of the other;
 - no cell has a word.
 
-A single row or a single column with borders is no table, and stays text.
+A single row or a single column with borders is no table, and stays text; but a single row that goes on from the page before is given as a table.
 
 One limit: two rows with no line drawn between them are recognised only when two of their cells have several lines. When only one has, as with a value in one column alone, they are read as one row.
+
+### A table that goes on over a page
+
+The first table of a page goes on from the last of the page before when it has as many columns, each border within 3 points of the other, with at most one line of words above it and one under the other, as a header and a footer, and nothing else with borders between them. Images do not count. Its headings are then:
+
+- its first row, when it is equal to the first row of the page where the table begins, or when its font sets it apart: in some column after the first, none of its fonts, by name and size, is in the rows under it. Names of rows in bold do not count;
+- else those of the page where the table begins, when their font sets them apart there: they are repeated, and every row is a row;
+- else empty: nothing in the file tells whether the first row is headings or values, and every row is a row.
+
+The text of a page is the same when it is asked alone: the pages before are looked at, one at a time, as far back as the table goes. One that cannot be read ends the search, with the headings unknown.
+
+Two limits:
+
+- a subtotal in bold that comes first on its page looks like headings, and is given as those of the rows under it;
+- with two lines of header or of footer the table is not seen to go on, and its first row is given as its headings, though it may hold values.
 
 ## What is added over a page
 

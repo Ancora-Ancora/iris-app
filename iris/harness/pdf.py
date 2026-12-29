@@ -19,6 +19,7 @@ from pdfplumber.utils import resolve, resolve_and_decode
 
 from iris.harness import pdf_tables
 from iris.harness.images import LONGEST, Prepared, encoded
+from iris.harness.pdf_tables import Begun, Piece, Rebuilt
 from iris.harness.pdf_tables import lines as _lines
 
 DPI = 150
@@ -70,8 +71,12 @@ class Pdf:
             raise BadPdf("the PDF is damaged or cannot be read")
 
     def texts(self, numbers: list[int]) -> Iterator[str]:
-        """The text of each page, its ruled tables as Markdown."""
-        return self._pages(numbers, _text)
+        """The text of each page, its ruled tables as Markdown; one that goes on from the page before has its headings."""
+        with self._opened() as pdf:
+            ruled = _Ruled(pdf)
+            for number in numbers:
+                rebuilt = ruled.rebuilt(number)
+                yield _look_at(pdf, number, lambda page: _text(page, rebuilt))
 
     def looks(self, numbers: list[int]) -> Iterator[PageLook]:
         """Each page when it is asked: whoever has seen enough stops."""
@@ -89,19 +94,72 @@ class Pdf:
                 pdf.close()
 
     def _pages(self, numbers: list[int], look: Callable[[Any], _T]) -> Iterator[_T]:
-        """What `look` finds in each page; a page can be damaged in a file that opens."""
+        """What `look` finds in each page."""
+        with self._opened() as pdf:
+            for number in numbers:
+                yield _look_at(pdf, number, look)
+
+    @contextmanager
+    def _opened(self) -> Iterator[Any]:
         with _reading():
             pdf = pdfplumber.open(io.BytesIO(self._data))
             _read_greek(pdf.rsrcmgr)
         try:
-            for number in numbers:
-                with _reading():
-                    page = pdf.pages[number - 1]
-                    found = look(_visible(page))
-                    page.close()
-                yield found
+            yield pdf
         finally:
             pdf.close()
+
+
+def _look_at(pdf: Any, number: int, look: Callable[[Any], _T]) -> _T:
+    """What `look` finds in a page; one can be damaged in a file that opens."""
+    with _reading():
+        page = pdf.pages[number - 1]
+        found = look(_visible(page))
+        page.close()
+    return found
+
+
+class _Ruled:
+    """What is ruled in the pages of an open PDF; what a page was found to hold is kept."""
+
+    def __init__(self, pdf: Any) -> None:
+        self._pdf = pdf
+        self._pieces: dict[int, list[Piece]] = {}
+        self._left: dict[int, Begun | None] = {}  # to the page after
+
+    def rebuilt(self, number: int) -> list[Rebuilt]:
+        """The tables to rebuild in a page, with their headings and rows."""
+        found, self._left[number] = pdf_tables.headed(self._of(number), self._before(number))
+        return found
+
+    def _of(self, number: int) -> list[Piece]:
+        if number not in self._pieces:
+            self._pieces[number] = _look_at(self._pdf, number, lambda page: pdf_tables.pieces(page, _is_drawn))
+        return self._pieces[number]
+
+    def _before(self, number: int) -> Begun | None:
+        """What the page before leaves to this one. It looks back a page at a time, as far as the table may have begun."""
+        passed: list[int] = []  # the pages before whose own headings, or what they leave, depend on one before them
+        begun = None
+        while number > 1 and len(found := self._of(number)) and pdf_tables.may_go_on(found[0]):
+            if passed and len(found) > 1:  # its last piece, the one that goes on, begins on it
+                break
+            number -= 1
+            if number in self._left:
+                begun = self._left[number]
+                break
+            try:
+                last = self._of(number)[-1:]
+            except BadPdf:  # a page that was not asked
+                begun = pdf_tables.unknown_before(found[0])
+                break
+            if not last or not pdf_tables.goes_on(found[0], last[0]):
+                break
+            passed.append(number)
+        for number in reversed(passed):
+            _, begun = pdf_tables.headed(self._of(number), begun)
+            self._left[number] = begun
+        return begun
 
 
 def _read_greek(fonts: Any) -> None:
@@ -205,12 +263,7 @@ def _without_marks(page: Any) -> Any:
     return page.filter(lambda thing: not _is_drawn(thing))
 
 
-def _text(page: Any) -> str:
-    rebuilt = [
-        (piece, piece.rows[0], piece.rows[1:])
-        for piece in pdf_tables.pieces(page, _is_drawn)
-        if piece.is_table and piece.rows
-    ]  # fmt: skip
+def _text(page: Any, rebuilt: list[Rebuilt]) -> str:
     if rebuilt:
         return pdf_tables.text(_without_marks(page), rebuilt)
     return _without_marks(page).extract_text() or ""

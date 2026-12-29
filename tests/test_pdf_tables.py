@@ -1,12 +1,19 @@
 """The ruled tables of a PDF in its textual Reading: rebuilt as Markdown, or left as they were."""
 
 import io
+import json
 
 import pdfplumber
 import pytest
 
-from iris.harness.multimodal import choose, media_ref
-from iris.harness.pdf import Pdf
+from iris.harness.multimodal import choose, extract, media_ref
+from iris.harness.pdf import BadPdf, Pdf
+from iris.rag.citations import contains
+from iris.rag.ingest import CHUNKING, chunk
+from iris.rag.support import CellRef, citation_supports
+from iris.schemas.knowledge import Citation
+from iris.schemas.media import ExtractMode
+from tests.draw_chunking import CORPUS
 from tests.draw_fixtures import HEIGHT, MEDIA, WIDTH, Page, pdf, picture
 
 LEFT, TOP, ACROSS, DOWN = 72, 100, 110, 24
@@ -214,3 +221,193 @@ def test_a_page_seen_in_part(options):
         assert "|" not in text and "Persone" not in text
     else:
         assert text == AREA_TEXT
+
+
+HEADINGS, *ROWS = AREA
+MORE = [["Est", "Marta", "5"], ["Ovest", "Ugo", "2"]]
+LAST = [["Isole", "Pia", "3"], ["Estero", "Leo", "1"]]
+EMPTY = ["", "", ""]
+
+
+def written(headings, rows):
+    return "\n".join([f"| {' | '.join(headings)} |", "|---|---|---|", *(f"| {' | '.join(row)} |" for row in rows)])
+
+
+def whole_and_alone(*pages):
+    """The text of each page, which is the same when the page is asked alone."""
+    data = pdf(list(pages))
+    found = list(Pdf(data).texts(list(range(1, len(pages) + 1))))
+    assert [next(Pdf(data).texts([number])) for number in range(1, len(pages) + 1)] == found
+    return found
+
+
+def test_headings_set_apart_by_their_font():
+    first, second = whole_and_alone(grid(AREA, bold=(0,)), grid(MORE))
+    assert first == AREA_TEXT
+    assert second == "| Area | Capo | Persone |\n|---|---|---|\n| Est | Marta | 5 |\n| Ovest | Ugo | 2 |"
+
+
+def test_nothing_tells():
+    _, second = whole_and_alone(grid(AREA), grid(MORE))
+    assert second == "|  |  |  |\n|---|---|---|\n| Est | Marta | 5 |\n| Ovest | Ugo | 2 |"
+
+
+def test_headings_written_again_in_the_font_of_the_rows():
+    _, second, third = whole_and_alone(grid(AREA), grid([HEADINGS, *MORE]), grid(LAST))
+    assert second == written(HEADINGS, MORE)
+    assert third == written(EMPTY, LAST)
+
+
+def test_headings_in_bold_but_different():
+    other = ["Zona", "Capo", "Addetti"]
+    _, second = whole_and_alone(grid(AREA, bold=(0,)), grid([other, *MORE], bold=(0,)))
+    assert second == written(other, MORE)
+
+
+def test_headings_set_apart_only_where_they_go_on():
+    """The page before says nothing of its headings; those in bold are told by their own page, and hold for the next."""
+    _, second, third = whole_and_alone(grid(AREA), grid([HEADINGS, *MORE], bold=(0,)), grid(LAST))
+    assert (second, third) == (written(HEADINGS, MORE), written(HEADINGS, LAST))
+
+
+def test_bold_names_of_the_rows_are_not_headings():
+    page = grid([["", *row[1:]] for row in MORE])
+    for number, row in enumerate(MORE):
+        page.text(LEFT + 8, TOP + number * DOWN + 16, row[0], bold=number == 0)
+    _, second = whole_and_alone(grid(AREA), page)
+    assert second == written(EMPTY, MORE)
+
+
+def test_a_size_that_comes_as_two_sums_is_one():
+    """The size of a character is the distance of its top from its foot, which changes in the last decimals with its place."""
+    rows, page = [*MORE, LAST[0]], grid([EMPTY] * 3, y=310)
+    for number, row in enumerate(rows):
+        for column, cell in enumerate(row):
+            page.text(LEFT + column * ACROSS + 8, 326 + number * DOWN + 0.3 * number, cell, 9.3)
+    _, second = whole_and_alone(grid(AREA), page)
+    assert second == written(EMPTY, rows)
+
+
+def test_two_parts_of_one_font_are_one_font():
+    """A font held in part has a mark before its name, another for each part."""
+    data = pdf([grid(AREA), grid(MORE, bold=(0,))])
+    for name, part in ((b"Helvetica-Bold", b"ABCDEF+Arial"), (b"Helvetica", b"GHIJKL+Arial")):
+        told = b"/BaseFont/%s/FirstChar 0/LastChar 255/Widths[%s]/FontDescriptor<</FontName/%s>>/Enc" % (part, b"500 " * 256, part)
+        data = data.replace(b"/BaseFont/%s/Enc" % name, told)
+    assert list(Pdf(data).texts([1, 2]))[1] == written(EMPTY, MORE)
+
+
+@pytest.mark.parametrize(("moved", "goes_on"), [(2, True), (-2, True), (5, False)])
+def test_columns_at_the_same_places(moved, goes_on):
+    _, second = whole_and_alone(grid(AREA, bold=(0,)), grid(MORE, x=LEFT + moved))
+    assert second == (written(HEADINGS, MORE) if goes_on else written(MORE[0], MORE[1:]))
+
+
+def test_another_number_of_columns():
+    _, second = whole_and_alone(grid(AREA, bold=(0,)), grid([["Voce", "Ore"], ["Porta", "3"]]))
+    assert second == "| Voce | Ore |\n|---|---|\n| Porta | 3 |"
+
+
+@pytest.mark.parametrize(("under", "over", "goes_on"), [(1, 1, True), (2, 0, False), (0, 2, False)])
+def test_lines_between_the_two(under, over, goes_on):
+    before, after = grid(AREA, bold=(0,)), grid(MORE)
+    for number in range(under):
+        before.text(72, 780 + number * 18, "Listino").text(500, 780 + number * 18, "Pagina 1")
+    for number in range(over):
+        after.text(72, 40 + number * 18, "Officina Rossi")
+    _, second = whole_and_alone(before, after)
+    assert second.endswith(written(HEADINGS, MORE) if goes_on else written(MORE[0], MORE[1:]))
+    assert second.count("Officina Rossi") == over
+
+
+def test_a_line_that_grazes_the_table_is_between_the_two():
+    _, second = whole_and_alone(grid(AREA, bold=(0,)), grid(MORE).text(72, 99.5, "Oggi i gruppi").text(72, 60, "Listino"))
+    assert second == f"Listino\nOggi i gruppi\n\n{written(MORE[0], MORE[1:])}"
+
+
+def test_an_image_is_no_line():
+    _, second = whole_and_alone(grid(AREA, bold=(0,)), grid(MORE).image(picture(["x"]), 72, 10, 60, 60))
+    assert second == written(HEADINGS, MORE)
+
+
+def test_another_table_between_the_two():
+    _, second = whole_and_alone(grid([["Voce", "Ore"], ["Porta", "3"]], y=300, page=grid(AREA, bold=(0,))), grid(MORE))
+    assert second == written(MORE[0], MORE[1:])
+
+
+def test_only_the_first_table_of_a_page_goes_on():
+    _, second = whole_and_alone(grid(AREA, bold=(0,)), grid([["Zona", "Capo", "Ore"], LAST[0]], y=300, page=grid(MORE)))
+    assert second == f"{written(HEADINGS, MORE)}\n\n{written(['Zona', 'Capo', 'Ore'], LAST[:1])}"
+
+
+def test_over_three_pages():
+    pages = [grid(AREA, bold=(0,)), grid(MORE), grid(LAST)]
+    assert whole_and_alone(*pages) == [AREA_TEXT, written(HEADINGS, MORE), written(HEADINGS, LAST)]
+    assert list(Pdf(pdf(pages)).texts([3, 2])) == [written(HEADINGS, LAST), written(HEADINGS, MORE)]
+
+
+def test_over_three_pages_when_nothing_tells():
+    """The headings of the first page are known to the third, though the second has none."""
+    _, second, third = whole_and_alone(grid(AREA), grid(MORE), grid([HEADINGS, *LAST]))
+    assert (second, third) == (written(EMPTY, MORE), written(HEADINGS, LAST))
+
+
+def test_one_row_left_over():
+    assert whole_and_alone(grid(AREA, bold=(0,)), grid(MORE[:1]))[1] == written(HEADINGS, MORE[:1])
+    assert whole_and_alone(grid(AREA), grid(MORE[:1]))[1] == written(EMPTY, MORE[:1])
+
+
+def test_a_row_that_does_not_go_on_is_text():
+    assert whole_and_alone(grid(AREA, bold=(0,)), grid(MORE[:1], x=LEFT + 20)) == [AREA_TEXT, "Est Marta 5"]
+
+
+def test_headings_alone_at_the_foot():
+    first, second = whole_and_alone(grid([HEADINGS], y=780, bold=(0,)), grid(MORE))
+    assert (first, second) == ("Area Capo Persone", written(EMPTY, MORE))
+
+
+def test_another_table_that_goes_on():
+    """One with the same columns and bold headings of its own begins at the top of the second page."""
+    other = ["Zona", "Capo", "Addetti"]
+    _, _, third = whole_and_alone(grid(AREA, bold=(0,)), grid([other, *MORE], bold=(0,)), grid(LAST))
+    assert third == written(other, LAST)
+
+
+def test_a_piece_that_cannot_be_rebuilt_in_between():
+    _, second, third = whole_and_alone(grid(AREA, bold=(0,)), grid(MORE).line(190, 118, 215, 118), grid(LAST))
+    assert (second, third) == ("Est Marta 5\nOvest Ugo 2", written(HEADINGS, LAST))
+
+
+def test_a_table_that_begins_with_a_piece_that_cannot_be_rebuilt():
+    _, second = whole_and_alone(grid(AREA, bold=(0,)).line(190, 142, 215, 142), grid(MORE))
+    assert second == written(EMPTY, MORE)
+
+
+@pytest.mark.parametrize(("bold", "headings", "rows"), [((), EMPTY, [HEADINGS, *MORE]), ((0,), HEADINGS, MORE)])
+def test_a_page_before_that_cannot_be_read(bold, headings, rows):
+    """The bold font of the first page is declared of a kind that needs parts it has not."""
+    data = pdf([grid(AREA, bold=(0,)), grid([HEADINGS, *MORE], bold=bold), grid(LAST)])
+    data = data.replace(b"/F3<</Type/Font/Subtype/Type1", b"/F3<</Type/Font/Subtype/Type0", 1)
+    with pytest.raises(BadPdf):
+        next(Pdf(data).texts([1]))
+    assert list(Pdf(data).texts([2])) == [written(headings, rows)]
+    assert list(Pdf(data).texts([3])) == [written(headings, LAST)]
+
+
+def test_the_cells_of_the_questions_are_whole():
+    questions = [json.loads(line) for line in (CORPUS / "domande.jsonl").read_text(encoding="utf-8").splitlines()]
+    segments = {
+        path.name: [part.content for page in extract(media_ref(path), ExtractMode.TEXT).pages for part in chunk(page.text, CHUNKING)]
+        for path in (CORPUS / "documenti").glob("*.pdf")
+    }
+    without = set()
+    for one in questions:
+        cell = CellRef(**one["cell"])
+        found = segments[cell.source_ref]
+        if not any(citation_supports(Citation(one["id"], cell.source_ref, segment), cell) for segment in found):
+            without.add(one["id"])
+            assert any(
+                segment.startswith("|  |  |") and any(contains(cell.row, line) and contains(cell.value, line) for line in segment.split("\n"))
+                for segment in found
+            )
+    assert without == {"n06", "n07"}
