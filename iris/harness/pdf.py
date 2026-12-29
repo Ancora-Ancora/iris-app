@@ -83,14 +83,14 @@ class Pdf:
     def looks(self, numbers: list[int], *, rebuilt: bool = False) -> Iterator[PageLook]:
         """Each page when it is asked: whoever has seen enough stops. With `rebuilt`, a page with ruled tables says what its text
         would lose, and its columns are those of what is outside the tables it can rebuild; so does, after such a page, one that
-        begins with what may be the last rows of the table: a row that cannot be rebuilt or has something beside it, or rows with
-        merged cells."""
-        after_table, before = False, None
+        begins with what may be the last rows of the table: a row that cannot be rebuilt or has something beside it, or, when it
+        directly follows in the file, rows with merged cells."""
+        after_table, before, last = False, None, 0
 
         def look(page: Any) -> PageLook:
-            nonlocal after_table, before
-            found = _look(page, rebuilt, after_table, before)
-            after_table, before = after_table or found.table, found.left
+            nonlocal after_table, before, last
+            found = _look(page, rebuilt, after_table, before if page.page_number == last + 1 else None)
+            after_table, before, last = after_table or found.table, found.left, page.page_number
             return found
 
         return self._pages(numbers, look)

@@ -53,7 +53,7 @@ With `IRIS_RULED_TABLES=text` (by default `visual`, and nothing changes) a ruled
 | a row that can be rebuilt and is not so merged, but something stands beside it, as beside a table | visual, as for words beside a table |
 | after a page with a ruled table, a page begins with a row that has borders at its sides but not all around, as none above, with at most one line of words above it: two or more upright lines of no ruled box, at different places, with words between them | visual, as for a table that cannot be rebuilt |
 
-A ruled header, or another table, with borders at places of its own, or parted from the table by two lines of text or by a page without it, does not ask for the model; one that directly follows, and whose borders all fall on those of the table, costs what the default does. A row merged into one cell has no column to lose, and is text.
+A ruled header, or another table, with borders at places of its own, or parted from the table by two lines of text or by a page without it, asked or not, does not ask for the model; one that directly follows, and whose borders all fall on those of the table, costs what the default does. A row merged into one cell has no column to lose, and is text.
 
 In the last rule, one upright line, as a rule in the margin, is nothing, nor are two with no words outside them at that height, as a frame around the page or a box of one cell. So a last row drawn with only its two outer sides, with no border above and none between its columns, is not seen, and is read as plain text with nothing said. What only looks like such a row, as a highlighted word near the top of the page, costs what the default does.
 

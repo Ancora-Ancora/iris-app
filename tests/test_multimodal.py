@@ -951,6 +951,12 @@ def test_a_single_row_that_is_no_merged_last_row(tmp_path, draw):
     assert preferred(tmp_path, *draw()).mode is TEXT
 
 
+def test_a_page_that_is_not_asked_parts_two_tables(tmp_path):
+    ref = made(tmp_path, pdf([grid(AREA), prose(PROSE), narrower()]), pages=[1, 3])
+    assert choose(ref, ruled_tables=TEXT) == Choice(TEXT, f"page 1 has {REBUILT}", 1)
+    assert "| Voce | Ore |" in extract(ref, ruled_tables=TEXT).content
+
+
 def open_above(page=None, *, y=100, sides=(0, 1, 2, 3), cells=("Est", "Ugo", "3")):
     """The last row of a table, with borders under it and at its sides, but none above."""
     without = [("over", 0, column) for column in range(3)] + [("before", 0, column) for column in range(4) if column not in sides]
