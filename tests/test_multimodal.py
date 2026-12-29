@@ -881,3 +881,17 @@ def test_a_last_row_that_cannot_be_rebuilt(tmp_path, page):
 )
 def test_a_single_row_that_changes_nothing(tmp_path, pages, why):
     assert preferred(tmp_path, *pages).rule == why
+
+
+BESIDE_LEFT_OVER = {
+    "a word": lambda page: page.text(430, 116, "provvisorio"),
+    "a mark": lambda page: page.mark(430, 116, "4"),
+    "a box": lambda page: grid([["x", "y"]], x=430, width=50, page=page),
+}
+
+
+@pytest.mark.parametrize("beside", BESIDE_LEFT_OVER.values(), ids=BESIDE_LEFT_OVER)
+def test_something_beside_a_last_row(tmp_path, beside):
+    choice = preferred(tmp_path, grid(AREA), beside(grid([["Est", "Ugo", "3"]])))
+    assert choice == Choice(VISUAL, f"page 2 has {BESIDE}", 2, (1, 2))
+    assert preferred(tmp_path, prose(PROSE), beside(grid([["Est", "Ugo", "3"]]))).rule == "only running text"

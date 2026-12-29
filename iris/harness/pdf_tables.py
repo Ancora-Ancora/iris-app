@@ -130,7 +130,7 @@ def loses(found: list[Piece], words: list[dict], *, after_table: bool) -> str:
     left_over = after_table and found and not found[0].is_table and len(found[0].columns) > TABLE_COLUMNS and may_go_on(found[0])
     if any(piece.is_table and piece.rows is None for piece in found) or left_over and found[0].rows is None:
         return "a table that its text cannot rebuild"
-    for table in _tables(found):
+    for table in [*(found[:1] if left_over else []), *_tables(found)]:
         _, top, _, bottom = table.box
         if any(top <= _middle(word) <= bottom and not _is_of(word, table.box) for word in words) or any(
             min(bottom, other.box[3]) - max(top, other.box[1]) > _SLACK for other in found if other is not table
