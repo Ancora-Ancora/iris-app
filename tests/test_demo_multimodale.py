@@ -32,24 +32,48 @@ def out(run):
 
 
 def test_both_readings_of_the_same_table(out):
-    text, visual = out.index("reading: text"), out.index("reading: visual")
-    assert text < visual
-    assert "| Nord | 120 | 135 | 150 |" in out[visual:] and "| Nord |" not in out[text:visual]
+    text, visual, choice = (out.index(mark) for mark in ("reading: text", "reading: visual", "=== the reading chosen"))
+    assert text < visual < choice
+    for reading in (out[text:visual], out[visual:choice]):
+        assert "| Nord | 120 | 135 | 150 |" in reading
     assert "0 requests, 0 tokens" in out[text:visual]
 
 
+def _blocks(out):
+    """The lines of the choice under each value of the setting."""
+    choice = out[out.index("=== the reading chosen") : out.index("=== a page is paid once")]
+    _, visual, text = choice.strip().split("IRIS_RULED_TABLES=")
+    assert visual.startswith("visual (the default)\n") and text.startswith("text\n")
+    return [block.strip().splitlines()[1:] for block in (visual, text)]
+
+
 def test_the_choice_for_each_file_with_its_cost(out):
-    for name, mode, rule in (
-        ("appunti.png", "visual", "it is an image"),
-        ("tabella.pdf", "visual", "page 1 has a table"),
-        ("lineare.pdf", "text", "only running text"),
-        ("scansione.pdf", "visual", "page 1 is an image without text"),
-        ("figura.pdf", "visual", "images fill over a fifth of page 1"),
-        ("senza-bordi.pdf", "visual", "page 1 has text in columns"),
+    visual, text = _blocks(out)
+    for line, (name, mode, rule) in zip(
+        visual,
+        (
+            ("appunti.png", "visual", "it is an image"),
+            ("tabella.pdf", "visual", "page 1 has a table"),
+            ("lineare.pdf", "text", "only running text"),
+            ("scansione.pdf", "visual", "page 1 is an image without text"),
+            ("figura.pdf", "visual", "images fill over a fifth of page 1"),
+            ("senza-bordi.pdf", "visual", "page 1 has text in columns"),
+        ),
+        strict=True,
     ):
-        (line,) = re.findall(rf"^{re.escape(name)}: {mode}, {rule}; .*$", out, re.M)
-        assert re.search(r"\d+ requests?, \d+ tokens", line)
+        assert re.fullmatch(rf"{re.escape(name)}: {mode}, {rule}; \d+ requests?, \d+ tokens", line)
+    # Only the ruled table is read otherwise, and the other files are paid again: no block takes the pages of the other.
+    ((before, after),) = [(a, b) for a, b in zip(visual, text, strict=True) if a != b]
+    assert before.startswith("tabella.pdf: ")
+    assert after == "tabella.pdf: text, page 1 has a table with borders, rebuilt from its text; 0 requests, 0 tokens"
     assert "again: 0 requests, 0 tokens, all kept" in out
+
+
+def test_the_setting_of_who_runs_it_is_not_followed(run, monkeypatch):
+    monkeypatch.delenv("IRIS_RULED_TABLES", raising=False)
+    unset = run()
+    monkeypatch.setenv("IRIS_RULED_TABLES", "text")
+    assert run() == unset
 
 
 def test_its_files_are_those_of_the_tests():

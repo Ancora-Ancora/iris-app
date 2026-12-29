@@ -54,6 +54,12 @@ The rules of columns and images hold for the rest of the page, without its rebui
 
 One limit: a line without borders right under a ruled table, as a total, is read as plain text when it is too short for the rule of the columns.
 
+Measured with `IRIS_RULED_TABLES=text` on six PDFs of the course, and on 12 questions about a cell of their tables (t01 to t12), looked for in the `text` Reading asked by name:
+
+- 5 of the 6 are read for free: the choice is textual, `page 1 has a table with borders, rebuilt from its text`;
+- 1 is looked at, 3 pages: `page 3 has a table that its text cannot rebuild`;
+- 12 of the 12 cells are whole in a segment of the textual Reading, with their row and column. One of them, t11, is of the document that is looked at: it is whole when `text` is asked, but the automatic choice does not read it so.
+
 ## Tables with borders
 
 The `text` Reading gives each table with drawn borders, of at least 2 rows and 2 columns, as a Markdown table, on this computer and with nothing sent. Its first row is taken as the headings, unless the table goes on from the page before (see below). The lines of a cell are joined by a space, and a hyphen at the end of a line stays; a `|` is written `\|`; an empty cell stays empty. Tables and text come in the order of the page, from the top, with an empty line around each table; what stands beside a table comes after it. A page without a table to rebuild has the same text as without this.
