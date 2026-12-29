@@ -191,7 +191,9 @@ def _open(
     archive = ContextArchive(limit) if found is None else found.archive
     indexed = Documents(settings).now()
     files = open_files(settings)
-    reader = read_document.make(files, meter, settings.model, Readings(settings.readings_path))
+    reader = read_document.make(
+        files, meter, settings.model, Readings(settings.readings_path), settings.ruled_tables
+    )
 
     def said(path: Path) -> None:
         created.append(path)
