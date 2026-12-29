@@ -48,7 +48,8 @@ def test_each_document_is_looked_at_and_read_whole(path):
     read = pages(path.name)
     assert [number for number, _ in read] == list(range(1, drawn.count + 1))
     for (_, text), written in zip(read, drawn.texts([number for number, _ in read])):
-        text = re.sub(r"^\[.*\]$|^\|[-|]+\|$|^#+ |\|", " ", text, flags=re.M)  # a figure, and the marks of Markdown
+        # without the figures and the marks of Markdown, which the text has too in its tables
+        text, written = (re.sub(r"^\[.*\]$|^\|[-|]+\|$|^#+ |\|", " ", one, flags=re.M) for one in (text, written))
         assert Counter(text.split()) == Counter(written.split())
 
 

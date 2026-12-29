@@ -4,7 +4,7 @@ A PDF can be read in two ways, an image and a text file in one.
 
 | Reading | What it does | What it costs | What it is good for |
 |---|---|---|---|
-| `text` | takes the text written in the file, on this computer | nothing, hundredths of a second a page | running text |
+| `text` | takes the text written in the file, on this computer, and rebuilds its tables with borders | nothing, hundredths of a second a page, about a tenth to look for tables | running text, tables with every border drawn |
 | `visual` | draws each page and shows it to the model, which transcribes it | one request a page: about 2,600 estimated tokens for an A4 page, more for what it writes, and seconds | tables, columns, scans, photos, figures |
 
 ## The automatic choice
@@ -39,6 +39,24 @@ A list marked with a symbol font (Wingdings, Dingbats) on lines with a number in
 The thresholds are constants of `iris/harness/multimodal.py` and `iris/harness/pdf.py`; the tests hold them on the documents of `tests/fixtures/media`.
 
 One choice for the whole document: a long text with one table is all looked at. When only some pages matter, ask for those: the rule is applied to them alone.
+
+## Tables with borders
+
+The `text` Reading gives each table with drawn borders, of at least 2 rows and 2 columns, as a Markdown table, on this computer and with nothing sent. Its first row is taken as the headings. The lines of a cell are joined by a space, and a hyphen at the end of a line stays; a `|` is written `\|`; an empty cell stays empty. Tables and text come in the order of the page, from the top, with an empty line around each table; what stands beside a table comes after it. A page without a table to rebuild has the same text as without this.
+
+A table is rebuilt whole or left as plain text, as if it had no borders: a value beside the wrong row or column would be worse. The other tables of the page are rebuilt all the same. It is left when:
+
+- a cell is merged over two columns or two rows, or a place has no cell;
+- two cells of one row have more than one line: they may be rows with no line drawn between them;
+- a word crosses the border of a cell by more than a point, or is turned or upside down; a line just above or below the table, which passes its border by up to 3 points, is not of the table;
+- an image touches it;
+- something is drawn in it that is neither a border nor a background, as an underline, a tick made of lines or a crossed out cell; lines within 3 points of a border are taken for the border;
+- a line of it goes on beyond its sides, as when the outer borders are missing: a column would be left out;
+- it holds a mark of a symbol font that the text leaves out (see below);
+- it overlaps another table, or one is inside a cell of the other;
+- no cell has a word.
+
+A single row or a single column with borders is no table, and stays text.
 
 ## What is added over a page
 

@@ -71,6 +71,8 @@ an empty value counts as unset. See `README.md`.
   index never writes on the disk, and a rebuild goes aside until `commit`. The model finds a passage of the documents with
   `search_docs`, offered when something is indexed, and opens a file with `read_document`, indexed or not; no other Tool reaches them. Tests, demos and simulated cases use `WordEmbeddings` (`iris/rag/scripted.py`).
   The course's example documents are never copied here.
+- PDFs (ADR-0017): only `iris/harness/pdf.py` imports `pdfplumber`; `iris/harness/pdf_tables.py` rebuilds the
+  ruled tables from the page objects it hands over.
 - Created documents (ADR-0019): only `iris/harness/typeset.py` imports the libraries that read Markdown and write
   PDF and DOCX, when first used; nothing the text names is opened.
 - Fixed course contracts, never rename or change signatures: `LLMProvider.complete(messages,

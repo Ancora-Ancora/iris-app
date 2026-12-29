@@ -17,13 +17,13 @@ import pypdfium2
 import pypdfium2.raw
 from pdfplumber.utils import resolve, resolve_and_decode
 
+from iris.harness import pdf_tables
 from iris.harness.images import LONGEST, Prepared, encoded
+from iris.harness.pdf_tables import lines as _lines
 
 DPI = 150
 STRIP = 12  # points: an empty strip this wide, between words, parts two columns
 COLUMN_LINES = 3  # successive lines that must have the strip in common
-TABLE_ROWS = TABLE_COLUMNS = 2
-_SAME_LINE = 3  # points between the tops, or the feet, of two words of one line
 _SAME_PLACE = 3  # points between the starts of two words one under the other
 _MARK = re.compile(r"[^\w\s]|o|\(?(?:\d{1,3}|[A-Za-z]|[ivx]{1,5})[.)]")  # what may mark an item of a list
 _NUMBER = re.compile(r"[0-9]{1,3}")  # that may count the lines
@@ -70,7 +70,8 @@ class Pdf:
             raise BadPdf("the PDF is damaged or cannot be read")
 
     def texts(self, numbers: list[int]) -> Iterator[str]:
-        return self._pages(numbers, lambda page: _without_marks(page).extract_text() or "")
+        """The text of each page, its ruled tables as Markdown."""
+        return self._pages(numbers, _text)
 
     def looks(self, numbers: list[int]) -> Iterator[PageLook]:
         """Each page when it is asked: whoever has seen enough stops."""
@@ -204,6 +205,17 @@ def _without_marks(page: Any) -> Any:
     return page.filter(lambda thing: not _is_drawn(thing))
 
 
+def _text(page: Any) -> str:
+    rebuilt = [
+        (piece, piece.rows[0], piece.rows[1:])
+        for piece in pdf_tables.pieces(page, _is_drawn)
+        if piece.is_table and piece.rows
+    ]  # fmt: skip
+    if rebuilt:
+        return pdf_tables.text(_without_marks(page), rebuilt)
+    return _without_marks(page).extract_text() or ""
+
+
 def _is_mark(thing: dict) -> bool:
     """Whether it is a character of a symbol font, which has a size of its own beside the text."""
     return thing["object_type"] == "char" and bool(_SYMBOLS.search(str(thing["fontname"])))
@@ -231,14 +243,10 @@ def _look(page: Any) -> PageLook:
     return PageLook(
         _without_marks(page).extract_text() or "",
         bool(page.images),
-        any(_is_table(table) for table in page.find_tables()),
+        any(pdf_tables.is_table(table) for table in page.find_tables()),
         _in_columns(words, marks),
         _image_share(page),
     )
-
-
-def _is_table(table: Any) -> bool:
-    return len(table.rows) >= TABLE_ROWS and max(len(row.cells) for row in table.rows) >= TABLE_COLUMNS
 
 
 def _image_share(page: Any) -> float:
@@ -367,26 +375,6 @@ def _opens_with_words(line: list[dict], listed: set[int]) -> bool:
         line = line[1:]
     first = next((sign for word in line for sign in word["text"] if sign.isalnum() or sign == _DRAWN), "")
     return first.isalpha()
-
-
-def _lines(words: list[dict]) -> list[list[dict]]:
-    lines: list[list[dict]] = []
-    for word in sorted(words, key=lambda w: w["top"]):
-        # a tall word may come before the line above it
-        line = next((line for line in reversed(lines) if any(_beside(word, other) for other in line)), None)
-        if line:
-            line.append(word)
-        else:
-            lines.append([word])
-    return lines
-
-
-def _beside(word: dict, other: dict) -> bool:
-    """Whether two words are of one line: they share the top, the foot, as two sizes do, or most of the taller one, as a superscript does."""
-    if any(abs(word[side] - other[side]) <= _SAME_LINE for side in ("top", "bottom")):
-        return True
-    shared = min(word["bottom"], other["bottom"]) - max(word["top"], other["top"])
-    return shared > max(word["bottom"] - word["top"], other["bottom"] - other["top"]) / 2
 
 
 def _join(marks: list[dict], lines: list[list[dict]]) -> list[dict]:
