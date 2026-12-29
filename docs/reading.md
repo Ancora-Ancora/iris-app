@@ -49,11 +49,11 @@ With `IRIS_RULED_TABLES=text` (by default `visual`, and nothing changes) a ruled
 | a page has a ruled table that its text cannot rebuild (see *Tables with borders*) | visual |
 | a page has words beside a table: a word, or a mark of a symbol font, at the height of a table that is rebuilt and outside it, or another ruled box, table or not, that shares more than a point of height with it | visual |
 | after a page with a ruled table, a page begins with a single ruled row of 2 or more columns that cannot be rebuilt, with at most one line of words above it, as the last row of a table that goes on | visual, as for a table that cannot be rebuilt |
-| after a page with a ruled table, a page begins with a ruled row, or a table, of 2 or more columns but fewer than the last table before it, each of its borders within 3 points of one of that table, with at most one line of words above it: they are its last rows, some of their cells are merged, and their values would lose their column | visual, as for a table that cannot be rebuilt |
+| a page begins with a ruled row, or a table, of 2 or more columns but fewer than the last table of the page before, or than the one that page goes on from, each of its borders within 3 points of one of that table, with at most one line of words above it and one under that table: they are its last rows, some of their cells are merged, and their values would lose their column | visual, as for a table that cannot be rebuilt |
 | a row that can be rebuilt and is not so merged, but something stands beside it, as beside a table | visual, as for words beside a table |
 | after a page with a ruled table, a page begins with a row that has borders at its sides but not all around, as none above, with at most one line of words above it: two or more upright lines of no ruled box, at different places, with words between them | visual, as for a table that cannot be rebuilt |
 
-A ruled header, or another table, with borders at places of its own does not ask for the model; one whose borders all fall on those of the table costs what the default does. A row merged into one cell has no column to lose, and is text.
+A ruled header, or another table, with borders at places of its own, or parted from the table by two lines of text or by a page without it, does not ask for the model; one that directly follows, and whose borders all fall on those of the table, costs what the default does. A row merged into one cell has no column to lose, and is text.
 
 In the last rule, one upright line, as a rule in the margin, is nothing, nor are two with no words outside them at that height, as a frame around the page or a box of one cell. So a last row drawn with only its two outer sides, with no border above and none between its columns, is not seen, and is read as plain text with nothing said. What only looks like such a row, as a highlighted word near the top of the page, costs what the default does.
 
@@ -97,7 +97,7 @@ The first table of a page goes on from the last of the page before when it has a
 - else those of the page where the table begins, when their font sets them apart there in some column after the first: they are repeated, and every row is a row;
 - else empty: nothing in the file tells whether the first row is headings or values, and every row is a row.
 
-Last rows with merged cells, as Subtotale, IVA and Totale over three of four columns, are no table of their own: when the first table of a page has fewer columns than the last one of the page before, or than the one that page goes on from, and each border within 3 points of one of that, its headings are its first row only when its font sets it apart whole, else empty. So are those of another table whose borders all happen to fall there. One such row alone is plain text.
+Last rows with merged cells, as Subtotale, IVA and Totale over three of four columns, are no table of their own: when the first table of a page has fewer columns than the last one of the page before, or than the one that page goes on from, and each border within 3 points of one of that, with at most one line of words above it and one under that, its headings are its first row only when its font sets it apart whole, else empty. So are those of another table whose borders all happen to fall there. One such row alone is plain text.
 
 The text of a page is the same when it is asked alone: the pages before are looked at, one at a time, as far back as the table goes. One that cannot be read ends the search, with the headings unknown.
 

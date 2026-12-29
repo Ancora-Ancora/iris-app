@@ -45,7 +45,7 @@ class Begun:
     first: tuple[str, ...] | None  # None: nothing is known of it
     set_apart: bool
     after_table: bool  # whether the page, or one it goes on from, has a ruled table
-    table: tuple[float, ...]  # the vertical borders of the last of them, whole: not those of its last rows, if merged; or nothing
+    table: tuple[float, ...]  # the vertical borders of the last of them, whole: not those of its last rows, if merged; nothing when text parts it from the page after
 
 
 Rebuilt = tuple[Piece, tuple[str, ...], tuple[tuple[str, ...], ...]]  # with its headings and its rows
@@ -95,7 +95,8 @@ def goes_on(piece: Piece, before: Piece | Begun) -> bool:
 
 
 def unknown_before(piece: Piece) -> Begun:
-    """What stands for a page that cannot be read: the piece may go on from it, and is taken as going on."""
+    """What stands for a page that tells nothing of the headings of a piece taken as going on from it: one that cannot be read, or
+    one with the table whose last rows, with merged cells, the piece may be."""
     return Begun(piece.columns, 0, None, False, False, ())
 
 
@@ -113,7 +114,7 @@ def depends(piece: Piece, before: list[Piece]) -> bool:
     """Whether what is made of the first piece of a page may change with the page before, that has these pieces."""
     if not before:
         return False
-    if goes_on(piece, before[-1]) or is_merged(piece, last_columns(before)):
+    if goes_on(piece, before[-1]) or is_merged(piece, _last_columns(before)):
         return True
     return len(before) == 1 and may_go_on(before[0]) and len(piece.columns) > TABLE_COLUMNS  # it may hand over a table before it
 
@@ -126,9 +127,9 @@ def headed(found: list[Piece], before: Begun | None) -> tuple[list[Rebuilt], Beg
     cells are of a table whose headings have other columns: those of the rows are unknown."""
     rebuilt = []
     has_table = any(piece.is_table for piece in found)
-    table = last_columns(found)
-    if before and len(found) == 1 and (is_merged(found[0], before.table) or not table and goes_on(found[0], before)):
-        table = before.table
+    table = _last_columns(found)
+    if before and len(found) == 1 and (is_merged(found[0], before.table) or not has_table and goes_on(found[0], before)):
+        table = before.table if found[0].below <= _BETWEEN else ()
     for piece in found:
         begun = None
         if before and goes_on(piece, before):
@@ -152,16 +153,16 @@ def headed(found: list[Piece], before: Begun | None) -> tuple[list[Rebuilt], Beg
     return rebuilt, left if found else None
 
 
-def loses(page: Any, found: list[Piece], words: list[dict], *, before: tuple[float, ...]) -> str:
+def loses(page: Any, found: list[Piece], words: list[dict], *, after_table: bool, before: Begun | None) -> str:
     """What the text of a page, with these pieces, would lose, for the choice of the Reading, or nothing; `words` are its words and
-    the marks of its symbol fonts, and `before` the vertical borders of the last table of the pages before, if any."""
+    the marks of its symbol fonts, `after_table` whether some page before has a table, and `before` what the last one leaves."""
     # a single row left over from that table: looked at when every table asks for the model, so not to be lost in silence
-    left_over = before and found and not found[0].is_table and len(found[0].columns) > TABLE_COLUMNS and may_go_on(found[0])
+    left_over = after_table and found and not found[0].is_table and len(found[0].columns) > TABLE_COLUMNS and may_go_on(found[0])
     if any(piece.is_table and piece.rows is None for piece in found) or left_over and found[0].rows is None:
         return "a table that its text cannot rebuild"
-    if found and is_merged(found[0], before):
+    if found and before and is_merged(found[0], before.table):
         return "a table that its text cannot rebuild"
-    if before and _has_open_row(page, found, words):
+    if after_table and _has_open_row(page, found, words):
         return "a table that its text cannot rebuild"
     for table in [*(found[:1] if left_over else []), *_tables(found)]:
         _, top, _, bottom = table.box
@@ -172,9 +173,10 @@ def loses(page: Any, found: list[Piece], words: list[dict], *, before: tuple[flo
     return ""
 
 
-def last_columns(found: list[Piece]) -> tuple[float, ...]:
-    """The vertical borders of the last table of a page, or nothing."""
-    return next((piece.columns for piece in reversed(found) if piece.is_table), ())
+def _last_columns(found: list[Piece]) -> tuple[float, ...]:
+    """The vertical borders of the last table of a page, or nothing: also when the lines under it part it from the page after."""
+    last = next((piece for piece in reversed(found) if piece.is_table), None)
+    return last.columns if last and last.below <= _BETWEEN else ()
 
 
 def _has_open_row(page: Any, found: list[Piece], words: list[dict]) -> bool:

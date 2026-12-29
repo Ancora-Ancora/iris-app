@@ -58,7 +58,7 @@ class PageLook:
     columns: bool
     image_share: float  # of its area
     loses: str = ""  # what its text would lose of a page with ruled tables, or with the last row of one, when asked
-    borders: tuple[float, ...] = ()  # the vertical ones of its last ruled table, when asked
+    left: Begun | None = None  # what its ruled tables leave to the page after, when asked
 
 
 class Pdf:
@@ -85,12 +85,12 @@ class Pdf:
         would lose, and its columns are those of what is outside the tables it can rebuild; so does, after such a page, one that
         begins with what may be the last rows of the table: a row that cannot be rebuilt or has something beside it, or rows with
         merged cells."""
-        before: tuple[float, ...] = ()
+        after_table, before = False, None
 
         def look(page: Any) -> PageLook:
-            nonlocal before
-            found = _look(page, rebuilt, before)
-            before = found.borders or before
+            nonlocal after_table, before
+            found = _look(page, rebuilt, after_table, before)
+            after_table, before = after_table or found.table, found.left
             return found
 
         return self._pages(numbers, look)
@@ -303,15 +303,15 @@ def _ordered(box: Any) -> tuple[float, float, float, float]:
     return min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
 
 
-def _look(page: Any, rebuilt: bool, before: tuple[float, ...]) -> PageLook:
+def _look(page: Any, rebuilt: bool, after_table: bool, before: Begun | None) -> PageLook:
     words = page.filter(lambda thing: not _is_mark(thing)).extract_words()
     marks = [{**word, "text": _DRAWN} for word in page.filter(_is_mark).extract_words()]  # not words, but they have their place
     table = any(pdf_tables.is_table(found) for found in page.find_tables())
-    loses, borders = "", ()
-    if rebuilt and (table or before):
+    loses, left = "", None
+    if rebuilt and (table or after_table):
         pieces = pdf_tables.pieces(page, _is_drawn, _in_hidden_columns)
-        loses = pdf_tables.loses(page, pieces, [*words, *marks], before=before)
-        borders = pdf_tables.last_columns(pieces)
+        loses = pdf_tables.loses(page, pieces, [*words, *marks], after_table=after_table, before=before)
+        _, left = pdf_tables.headed(pieces, before)
         words, marks = pdf_tables.rest(pieces, words), pdf_tables.rest(pieces, marks)
     return PageLook(
         _without_marks(page).extract_text() or "",
@@ -320,7 +320,7 @@ def _look(page: Any, rebuilt: bool, before: tuple[float, ...]) -> PageLook:
         _in_columns(words, marks),
         _image_share(page),  # no image touches a table that can be rebuilt
         loses,
-        borders,
+        left,
     )
 
 

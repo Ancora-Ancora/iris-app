@@ -924,10 +924,23 @@ def test_a_last_row_with_merged_cells(tmp_path, draw):
     assert (choice.mode, choice.rule) == (VISUAL, f"page {len(pages)} has {NOT_REBUILT}")
 
 
+def under(page):
+    """The page with two lines of text under what it has."""
+    return page.text(72, 300, PROSE[0]).text(72, 318, PROSE[1])
+
+
+def narrower():
+    """Another table, whose borders all fall on those of the first."""
+    return grid([["Voce", "", "Ore"], ["Porta", "", "3"]], without=[("before", 0, 1), ("before", 1, 1)])
+
+
 NOT_MERGED = {
     "a header with borders of its own": lambda: [grid(AREA), grid([["Rev 3", "Pag. 2"]], width=165)],
     "another table, with borders of its own": lambda: [grid(AREA), grid([["Voce", "Ore"], ["Porta", "3"]], width=165)],
     "one cell as wide as the table": lambda: [grid(AREA), grid([["Fine dell'elenco"]], width=330)],
+    "another table, with text between the two": lambda: [under(grid(AREA)), narrower()],
+    "another table, after a page of text": lambda: [grid(AREA), prose(PROSE), narrower()],
+    "another table, with text under a row left over": lambda: [grid(AREA), under(grid([["Est", "Ugo", "3"]])), narrower()],
     "no table before": lambda: [prose(PROSE), merged_row(["Totale", "", "11"], 1), grid(AREA)],
     "lines over it": lambda: [grid(AREA), grid([["Totale", "", "11"]], y=300, page=prose(PROSE[:2]), without=[("before", 0, 1)])],
 }

@@ -402,6 +402,15 @@ def test_last_rows_with_merged_cells():
     assert whole_and_alone(grid(AREA), merged(TOTALS, bold=(0,)))[1] == written(TOTALS[0], TOTALS[1:])
 
 
+@pytest.mark.parametrize(("under", "merges"), [(1, True), (2, False)])
+def test_lines_under_a_table_before_one_with_fewer_columns(under, merges):
+    """Also when the lines are under a row left over from the table, on a page between the two."""
+    foot = lambda page: [page.text(72, 700 + number * 18, "Listino") for number in range(under)][0]
+    expected = written(["", ""], TOTALS) if merges else written(TOTALS[0], TOTALS[1:])
+    assert whole_and_alone(foot(grid(AREA)), merged(TOTALS))[1] == expected
+    assert whole_and_alone(grid(AREA), foot(grid(MORE[:1])), merged(TOTALS))[2] == expected
+
+
 def test_last_rows_merged_in_two_ways():
     """The third page is compared with the table of the first, also when it is asked alone."""
     other = grid([["Sconto", "2", ""], ["Resto", "9", ""]], without=[("before", 0, 2), ("before", 1, 2)])
