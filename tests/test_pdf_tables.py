@@ -285,6 +285,42 @@ def test_one_value_in_bold(bold):
     assert (second, third) == (written(EMPTY, MORE), written(EMPTY, LAST))
 
 
+def in_bold(rows, *bold):
+    """A table with the cells of `bold`, as (row, column), in bold and the others plain."""
+    page = grid([["" if (row, column) in bold else cell for column, cell in enumerate(cells)] for row, cells in enumerate(rows)])
+    for row, column in bold:
+        page.text(LEFT + column * ACROSS + 8, TOP + row * DOWN + 16, rows[row][column], bold=True)
+    return page
+
+
+HOURS = [["Voce", "Ore"], ["Porta", "3"], ["Vetro", "4"]]
+
+
+@pytest.mark.parametrize(
+    ("begins", "goes_on", "bold"),
+    [
+        (HOURS, [["Est", "5"], ["Ovest", "2"]], [(0, 1)]),
+        (AREA, [["Est", "", "5"], ["Ovest", "Ugo", "2"]], [(0, 2)]),
+        (HOURS, [["Est", "5"], ["", "2"]], [(0, 0), (0, 1)]),
+    ],
+    ids=["two columns", "an empty cell", "a name with none under it"],
+)
+def test_one_value_in_bold_where_no_other_column_tells(begins, goes_on, bold):
+    last = [row[: len(begins[0])] for row in LAST]
+    _, second, third = whole_and_alone(grid(begins, bold=(0,)), in_bold(goes_on, *bold), grid(last))
+    empty = [""] * len(begins[0])
+    dashes = "|" + "---|" * len(empty)
+    for text, rows in ((second, goes_on), (third, last)):
+        assert text.split("\n") == [f"| {' | '.join(row)} |" if row else dashes for row in (empty, None, *rows)]
+
+
+@pytest.mark.parametrize(("name", "bold"), [("Turno", [(0, 0), (0, 1)]), ("", [(0, 1)])], ids=["all in bold", "an empty first cell"])
+def test_headings_of_two_columns(name, bold):
+    _, second, third = whole_and_alone(grid(HOURS, bold=(0,)), in_bold([[name, "Minuti"], ["Est", "5"]], *bold), grid([["Isole", "3"], ["Estero", "1"]]))
+    assert second == f"| {name} | Minuti |\n|---|---|\n| Est | 5 |"
+    assert third == f"| {name} | Minuti |\n|---|---|\n| Isole | 3 |\n| Estero | 1 |"
+
+
 def test_a_size_that_comes_as_two_sums_is_one():
     """The size of a character is the distance of its top from its foot, which changes in the last decimals with its place."""
     rows, page = [*MORE, LAST[0]], grid([EMPTY] * 3, y=310)

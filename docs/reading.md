@@ -64,7 +64,7 @@ One limit: two rows with no line drawn between them are recognised only when two
 
 The first table of a page goes on from the last of the page before when it has as many columns, each border within 3 points of the other, with at most one line of words above it and one under the other, as a header and a footer, and nothing else with borders between them. Images do not count. Its headings are then:
 
-- its first row, when it is equal to the first row of the page where the table begins, or when its font sets it apart whole: in every column after the first with words both in the first row and under it, none of the fonts of the first row, by name and size, is in the rows under it. Names of rows in bold do not count;
+- its first row, when it is equal to the first row of the page where the table begins, or when its font sets it apart whole: in every column after the first with words both in the first row and under it, none of the fonts of the first row, by name and size, is in the rows under it; when only one column can tell, the first cell must be set apart from its own column too, or be empty. Otherwise names of rows in bold do not count;
 - else empty, when its font sets it apart only in part, as with one value in bold: nothing tells whether it is headings, and those of the pages before are not given to the pages after either;
 - else those of the page where the table begins, when their font sets them apart there in some column after the first: they are repeated, and every row is a row;
 - else empty: nothing in the file tells whether the first row is headings or values, and every row is a row.
@@ -76,7 +76,7 @@ A page whose table is left as plain text hands over to the next the headings it 
 The limits. In the first two a value may get wrong headings:
 
 - a subtotal all in bold that comes first on its page looks like headings, and is given as those of that page and of the pages after;
-- another table without bold headings, first on the page after one with bold headings and with the same columns at the same places, gets the headings of that one, and its own are given as a row.
+- another table whose headings its font does not set apart, also because a total under them is in bold too, first on the page after one with bold headings and with the same columns at the same places, gets the headings of that one, and its own are given as a row; if it is left as plain text, those headings go to the page after it.
 
 In the others the table is not seen to go on, and its first row is given as its headings, though it may hold values:
 

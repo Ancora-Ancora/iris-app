@@ -29,7 +29,8 @@ class Piece:
     columns: tuple[float, ...]  # the vertical borders, from the left: of a table left alone too
     rows: tuple[tuple[str, ...], ...] | None  # cells joined and escaped; None: it cannot be rebuilt
     is_table: bool  # not a single row, nor a single column
-    apart: tuple[bool, ...] | None  # for each column that can tell, whether the font of the first row is none of those under it; None: unknown
+    apart: bool | None  # its first row is set apart by its font from those under it, in some column after the first; None: unknown
+    apart_whole: bool  # so in all those that can tell
     above: int  # lines of words over it
     below: int  # and under it
 
@@ -69,7 +70,8 @@ def pieces(page: Any, is_drawn: Callable[[dict], bool]) -> list[Piece]:
         columns = tuple(sorted({cell[0] for cell in table.cells} | {box[2]}))
         above = len(lines([word for word in around if _middle(word) < box[1]]))
         below = len(lines([word for word in around if _middle(word) > box[3]]))
-        found.append(Piece(box, columns, rows, is_table(table), _apart(table, words) if alone else None, above, below))
+        apart, whole = _apart(table, words) if alone else (None, False)
+        found.append(Piece(box, columns, rows, is_table(table), apart, whole, above, below))
     return sorted(found, key=lambda piece: (round(piece.box[1], 3), piece.box[0]))  # rounded: one height may come as two sums
 
 
@@ -101,14 +103,12 @@ def headed(found: list[Piece], before: Begun | None) -> tuple[list[Rebuilt], Beg
     for piece in found:
         begun = before if before and goes_on(piece, before) else None
         rows = piece.rows
-        in_part = any(piece.apart or ())
-        whole = in_part and all(piece.apart or ())
-        if rows and (not begun or whole or rows[0] == begun.first):
+        if rows and (not begun or piece.apart_whole or rows[0] == begun.first):
             headings, body = rows[0], rows[1:]
-            left = Begun(piece.columns, piece.below, headings, in_part or bool(begun and begun.set_apart))
+            left = Begun(piece.columns, piece.below, headings, bool(piece.apart or begun and begun.set_apart))
         else:
             first, set_apart = (begun.first, begun.set_apart) if begun else (None, False)
-            if in_part or not (rows or piece.apart):  # a value in bold, or headings; left as text, it may be another table
+            if piece.apart or not rows and piece.apart is None:  # a value in bold, or headings; left as text, it may be another table
                 first, set_apart = None, False
             headings, body = first if first and set_apart else ("",) * (len(piece.columns) - 1), rows
             left = Begun(piece.columns, piece.below, first, set_apart)
@@ -187,27 +187,31 @@ def _rows(page: Any, table: Any, words: list[dict]) -> tuple[tuple[str, ...], ..
     return tuple(rows)
 
 
-def _apart(table: Any, words: list[dict]) -> tuple[bool, ...] | None:
-    """For each column after the first with words both in the first row and under it, whether none of the fonts of the first is under
-    it: the names of the rows are often in bold. None when the first row cannot be told for certain. It is asked of a table left alone
-    too: under the first row, what is not in a cell of one column is passed over."""
+def _apart(table: Any, words: list[dict]) -> tuple[bool | None, bool]:
+    """Whether the first row is set apart, and whether whole. In a column that can tell, with words both in the first row and under it,
+    none of the fonts of the first is under it. The names of the rows are often in bold, so the first column counts only beside a
+    single other that can tell, which may be one value in bold. None when the first row cannot be told for certain, or no column can
+    tell. It is asked of a table left alone too: under the first row, what is not in a cell of one column is passed over."""
     box = table.bbox
     first, *under = [row.cells for row in table.rows]
     if first[0] is None or not _is_whole([first], (*box[:3], first[0][3])):
-        return None
+        return None, False
     inside = [word for word in words if _is_of(word, box)]
     held = [[word for word in inside if _is_in(word, cell)] for cell in first]
     if sum(map(len, held)) < sum(_middle(word) < first[0][3] for word in inside):
-        return None
+        return None, False
     if sum(len(lines(cell)) > 1 for cell in held) > 1:  # it may be several rows
-        return None
-    apart = []
-    for column in range(1, len(first)):
+        return None, False
+    apart: list[bool | None] = []  # None: the column cannot tell
+    for column in range(len(first)):
         cells = [row[column] for row in under if row[column] and abs(row[column][2] - first[column][2]) <= _SLACK]
         fonts, others = _fonts(held[column]), _fonts([word for word in inside if any(_is_in(word, cell) for cell in cells)])
-        if fonts and others:
-            apart.append(not any(name == other and abs(size - its) < _SAME_SIZE for name, size in fonts for other, its in others))
-    return tuple(apart)
+        shared = any(name == other and abs(size - its) < _SAME_SIZE for name, size in fonts for other, its in others)
+        apart.append(not shared if fonts and others else None)
+    told = [one for one in apart[1:] if one is not None]
+    if not told:
+        return None, False
+    return any(told), all(told) and (len(told) > 1 or not held[0] or bool(apart[0]))
 
 
 def _fonts(words: list[dict]) -> set[tuple[str, float]]:
