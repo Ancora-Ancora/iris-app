@@ -230,7 +230,7 @@ EMPTY = ["", "", ""]
 
 
 def written(headings, rows):
-    return "\n".join([f"| {' | '.join(headings)} |", "|---|---|---|", *(f"| {' | '.join(row)} |" for row in rows)])
+    return "\n".join([f"| {' | '.join(headings)} |", "|" + "---|" * len(headings), *(f"| {' | '.join(row)} |" for row in rows)])
 
 
 def whole_and_alone(*pages):
@@ -347,8 +347,33 @@ def test_columns_at_the_same_places(moved, goes_on):
 
 
 def test_another_number_of_columns():
-    _, second = whole_and_alone(grid(AREA, bold=(0,)), grid([["Voce", "Ore"], ["Porta", "3"]]))
+    _, second = whole_and_alone(grid(AREA, bold=(0,)), grid([["Voce", "Ore"], ["Porta", "3"]], width=165))
     assert second == "| Voce | Ore |\n|---|---|\n| Porta | 3 |"
+
+
+def merged(rows, **options):
+    """Rows whose first cell is over two of the three columns of AREA."""
+    return grid([[name, "", value] for name, value in rows], without=[("before", row, 1) for row in range(len(rows))], **options)
+
+
+TOTALS = [["Totale", "11"], ["Media", "5"]]
+
+
+def test_last_rows_with_merged_cells():
+    """The first is a row like the others: its value is no heading."""
+    nameless = written(["", ""], TOTALS)
+    assert whole_and_alone(grid(AREA, bold=(0,)), merged(TOTALS))[1] == nameless
+    assert whole_and_alone(grid(AREA), merged(TOTALS), merged(TOTALS))[1:] == [nameless, nameless]
+    assert whole_and_alone(grid(AREA), grid(MORE[:1]), merged(TOTALS))[2] == nameless
+    assert whole_and_alone(grid(AREA), merged(TOTALS, bold=(0,)))[1] == written(TOTALS[0], TOTALS[1:])
+
+
+def test_last_rows_merged_in_two_ways():
+    """The third page is compared with the table of the first, also when it is asked alone."""
+    other = grid([["Sconto", "2", ""], ["Resto", "9", ""]], without=[("before", 0, 2), ("before", 1, 2)])
+    for between in (merged(TOTALS), merged(TOTALS[:1])):
+        _, _, third = whole_and_alone(grid(AREA), between, other)
+        assert third == written(["", ""], [["Sconto", "2"], ["Resto", "9"]])
 
 
 @pytest.mark.parametrize(("under", "over", "goes_on"), [(1, 1, True), (2, 0, False), (0, 2, False)])

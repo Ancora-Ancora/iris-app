@@ -161,11 +161,11 @@ class _Ruled:
                 begun = self._left[number]
                 break
             try:
-                last = self._of(number)[-1:]
+                last = self._of(number)
             except BadPdf:  # a page that was not asked
                 begun = pdf_tables.unknown_before(found[0])
                 break
-            if not last or not pdf_tables.goes_on(found[0], last[0]):
+            if not pdf_tables.depends(found[0], last):
                 break
             passed.append(number)
         for number in reversed(passed):

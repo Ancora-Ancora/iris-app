@@ -907,6 +907,7 @@ MERGED_ROWS = {
     "the last two": lambda: [grid(AREA), merged_row(["Totale", "undici", ""], 2)],
     "under a header, moved by 2 points": lambda: [grid(AREA), merged_row(["Totale", "", "11"], 1, page=Page().text(72, 60, "Elenco"), x=74)],
     "after another row left over": lambda: [grid(AREA), grid([["Est", "Ugo", "3"]]), merged_row(["Totale", "", "11"], 1)],
+    "two of them": lambda: [grid(AREA), grid([["Totale", "", "11"], ["Media", "", "5"]], without=[("before", 0, 1), ("before", 1, 1)])],
 }
 
 
@@ -919,6 +920,7 @@ def test_a_last_row_with_merged_cells(tmp_path, draw):
 
 NOT_MERGED = {
     "a header with borders of its own": lambda: [grid(AREA), grid([["Rev 3", "Pag. 2"]], width=165)],
+    "another table, with borders of its own": lambda: [grid(AREA), grid([["Voce", "Ore"], ["Porta", "3"]], width=165)],
     "one cell as wide as the table": lambda: [grid(AREA), grid([["Fine dell'elenco"]], width=330)],
     "no table before": lambda: [prose(PROSE), merged_row(["Totale", "", "11"], 1), grid(AREA)],
     "lines over it": lambda: [grid(AREA), grid([["Totale", "", "11"]], y=300, page=prose(PROSE[:2]), without=[("before", 0, 1)])],

@@ -45,6 +45,7 @@ class Begun:
     first: tuple[str, ...] | None  # None: nothing is known of it
     set_apart: bool
     after_table: bool  # whether the page, or one it goes on from, has a ruled table
+    table: tuple[float, ...]  # the vertical borders of the last of them, whole: not those of its last rows, if merged; or nothing
 
 
 Rebuilt = tuple[Piece, tuple[str, ...], tuple[tuple[str, ...], ...]]  # with its headings and its rows
@@ -94,29 +95,56 @@ def goes_on(piece: Piece, before: Piece | Begun) -> bool:
 
 def unknown_before(piece: Piece) -> Begun:
     """What stands for a page that cannot be read: the piece may go on from it, and is taken as going on."""
-    return Begun(piece.columns, 0, None, False, False)
+    return Begun(piece.columns, 0, None, False, False, ())
+
+
+def is_merged(piece: Piece, table: tuple[float, ...]) -> bool:
+    """Whether the first piece of a page may be the last rows of a table with these vertical borders, with some cells merged: it has
+    fewer columns, but not one alone, and each border on one of the table."""
+    return (
+        may_go_on(piece)
+        and TABLE_COLUMNS < len(piece.columns) < len(table)
+        and all(any(abs(one - other) <= _SAME_COLUMN for other in table) for one in piece.columns)
+    )
+
+
+def depends(piece: Piece, before: list[Piece]) -> bool:
+    """Whether what is made of the first piece of a page may change with the page before, that has these pieces."""
+    if not before:
+        return False
+    if goes_on(piece, before[-1]) or is_merged(piece, last_columns(before)):
+        return True
+    return len(before) == 1 and may_go_on(before[0]) and len(piece.columns) > TABLE_COLUMNS  # it may hand over a table before it
 
 
 def headed(found: list[Piece], before: Begun | None) -> tuple[list[Rebuilt], Begun | None]:
     """The tables to rebuild among the pieces of a page, given what the page before leaves, and what this one leaves to the next.
 
     Of a table that goes on, the first row is the headings only when the file tells so: it may be a row like the others. A single row
-    is one left over only when a table came before: a ruled footer and the ruled header after it are text."""
+    is one left over only when a table came before: a ruled footer and the ruled header after it are text. Last rows with merged
+    cells are of a table whose headings have other columns: those of the rows are unknown."""
     rebuilt = []
     has_table = any(piece.is_table for piece in found)
+    table = last_columns(found)
+    if before and len(found) == 1 and (is_merged(found[0], before.table) or not table and goes_on(found[0], before)):
+        table = before.table
     for piece in found:
-        begun = before if before and goes_on(piece, before) else None
+        begun = None
+        if before and goes_on(piece, before):
+            begun = before
+        elif before and is_merged(piece, before.table):
+            begun = unknown_before(piece)
         after_table = bool(begun and begun.after_table)
         rows = piece.rows
         if rows and (not begun or piece.apart_whole or rows[0] == begun.first):
             headings, body = rows[0], rows[1:]
-            left = Begun(piece.columns, piece.below, headings, bool(piece.apart or begun and begun.set_apart), has_table or after_table)
+            left = Begun(piece.columns, piece.below, headings, bool(piece.apart or begun and begun.set_apart), has_table or after_table, table)
         else:
             first, set_apart = (begun.first, begun.set_apart) if begun else (None, False)
             if piece.apart or not rows and piece.apart is None:  # a value in bold, or headings; left as text, it may be another table
                 first, set_apart = None, False
             headings, body = first if first and set_apart else ("",) * (len(piece.columns) - 1), rows
-            left = Begun(piece.columns, piece.below, first, set_apart, has_table or after_table)
+            left = Begun(piece.columns, piece.below, first, set_apart, has_table or after_table, table)
         if rows and len(rows[0]) >= TABLE_COLUMNS and (after_table or len(rows) >= TABLE_ROWS):
             rebuilt.append((piece, headings, body))
         before = None  # only the first goes on
@@ -128,9 +156,9 @@ def loses(page: Any, found: list[Piece], words: list[dict], *, before: tuple[flo
     the marks of its symbol fonts, and `before` the vertical borders of the last table of the pages before, if any."""
     # a single row left over from that table: looked at when every table asks for the model, so not to be lost in silence
     left_over = before and found and not found[0].is_table and len(found[0].columns) > TABLE_COLUMNS and may_go_on(found[0])
-    if any(piece.is_table and piece.rows is None for piece in found) or left_over and (
-        found[0].rows is None or _is_merged(found[0].columns, before)
-    ):
+    if any(piece.is_table and piece.rows is None for piece in found) or left_over and found[0].rows is None:
+        return "a table that its text cannot rebuild"
+    if found and is_merged(found[0], before):
         return "a table that its text cannot rebuild"
     if before and _has_open_row(page, found, words):
         return "a table that its text cannot rebuild"
@@ -141,11 +169,6 @@ def loses(page: Any, found: list[Piece], words: list[dict], *, before: tuple[flo
         ):
             return "words beside a table"
     return ""
-
-
-def _is_merged(columns: tuple[float, ...], table: tuple[float, ...]) -> bool:
-    """Whether a row has fewer columns than a table, and each border on one of its: some of its cells are merged."""
-    return len(columns) < len(table) and all(any(abs(one - other) <= _SAME_COLUMN for other in table) for one in columns)
 
 
 def last_columns(found: list[Piece]) -> tuple[float, ...]:

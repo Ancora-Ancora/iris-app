@@ -49,11 +49,11 @@ With `IRIS_RULED_TABLES=text` (by default `visual`, and nothing changes) a ruled
 | a page has a ruled table that its text cannot rebuild (see *Tables with borders*) | visual |
 | a page has words beside a table: a word, or a mark of a symbol font, at the height of a table that is rebuilt and outside it, or another ruled box, table or not, that shares more than a point of height with it | visual |
 | after a page with a ruled table, a page begins with a single ruled row of 2 or more columns that cannot be rebuilt, with at most one line of words above it, as the last row of a table that goes on | visual, as for a table that cannot be rebuilt |
-| after a page with a ruled table, such a row has fewer columns than the last table before it, and each of its borders within 3 points of one of that table: some of its cells are merged, and its values would lose their column | visual, as for a table that cannot be rebuilt |
+| after a page with a ruled table, a page begins with a ruled row, or a table, of 2 or more columns but fewer than the last table before it, each of its borders within 3 points of one of that table, with at most one line of words above it: they are its last rows, some of their cells are merged, and their values would lose their column | visual, as for a table that cannot be rebuilt |
 | a row that can be rebuilt and is not so merged, but something stands beside it, as beside a table | visual, as for words beside a table |
 | after a page with a ruled table, a page begins with a row that has borders at its sides but not all around, as none above, with at most one line of words above it: two or more upright lines of no ruled box, at different places, with words between them | visual, as for a table that cannot be rebuilt |
 
-A ruled header of one row, with borders at places of its own, stays text; one whose borders all fall on those of the table costs what the default does. A row merged into one cell has no column to lose, and is text.
+A ruled header, or another table, with borders at places of its own does not ask for the model; one whose borders all fall on those of the table costs what the default does. A row merged into one cell has no column to lose, and is text.
 
 In the last rule, one upright line, as a rule in the margin, is nothing, nor are two with no words outside them at that height, as a frame around the page or a box of one cell. So a last row drawn with only its two outer sides, with no border above and none between its columns, is not seen, and is read as plain text with nothing said. What only looks like such a row, as a highlighted word near the top of the page, costs what the default does.
 
@@ -96,6 +96,8 @@ The first table of a page goes on from the last of the page before when it has a
 - else those of the page where the table begins, when their font sets them apart there in some column after the first: they are repeated, and every row is a row;
 - else empty: nothing in the file tells whether the first row is headings or values, and every row is a row.
 
+Last rows with merged cells, as Subtotale, IVA and Totale over three of four columns, are no table of their own: when the first table of a page has fewer columns than the last one of the page before, or than the one that page goes on from, and each border within 3 points of one of that, its headings are its first row only when its font sets it apart whole, else empty. So are those of another table whose borders all happen to fall there. One such row alone is plain text.
+
 The text of a page is the same when it is asked alone: the pages before are looked at, one at a time, as far back as the table goes. One that cannot be read ends the search, with the headings unknown.
 
 A page whose table is left as plain text hands over to the next the headings it was given, but not when its own first row is set apart in some column, or when its fonts cannot be told: it may be another table, and the headings after it are then empty.
@@ -105,7 +107,7 @@ The limits. In the first two a value may get wrong headings:
 - a subtotal all in bold that comes first on its page looks like headings, and is given as those of that page and of the pages after;
 - another table whose headings its font does not set apart, also because a total under them is in bold too, first on the page after one with bold headings and with the same columns at the same places, gets the headings of that one, and its own are given as a row; if it is left as plain text, those headings go to the page after it.
 
-In the others the table is not seen to go on, and its first row is given as its headings, though it may hold values; a single last row is given as plain text instead, and with two lines of header or of footer, or with one ruled in two or more cells, so it is also with `IRIS_RULED_TABLES=text`, with nothing said:
+In the others the table is not seen to go on, and its first row is given as its headings, though it may hold values, unless its cells are merged as said above; a single last row is given as plain text instead, and with two lines of header or of footer, or with one ruled in two or more cells, so it is also with `IRIS_RULED_TABLES=text`, with nothing said:
 
 - there are two lines of header or of footer;
 - two tables side by side both go on;
