@@ -36,7 +36,7 @@ What these rules do not see is taken for running text, and under which heading i
 
 A list marked with a symbol font (Wingdings, Dingbats) on lines with a number in the margin is taken for columns, one request a page: its marks may be the ticks of a table, which the text leaves out.
 
-The thresholds are constants of `iris/harness/multimodal.py`, `iris/harness/pdf.py` and, for the ruled tables, `iris/harness/pdf_tables.py`; the tests hold them on the documents of `tests/fixtures/media`.
+The thresholds are constants of `iris/harness/multimodal.py`, `iris/harness/pdf.py` and, for the ruled tables, `iris/harness/pdf_tables.py`; the tests hold them on the documents of `tests/fixtures/media` and, those of the ruled tables, on documents drawn in `tests/test_pdf_tables.py` and `tests/test_multimodal.py`.
 
 One choice for the whole document: by default a long text with one table is all looked at. When only some pages matter, ask for those: the rule is applied to them alone.
 

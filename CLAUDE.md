@@ -124,7 +124,8 @@ an empty value counts as unset. See `README.md`.
   `as_provider_dict` loads when a request leaves, by the `images` it is given (`Files.image` in the commands).
 - Reading (ADR-0017, `docs/reading.md`): only `iris/harness/pdf.py` imports the PDF libraries, behind one lock, and only
   `iris/harness/images.py` imports Pillow. `choose` sends nothing, `extract` asks the model a page at a time; the
-  thresholds are proven on `tests/fixtures/media`, drawn by `python -m tests.draw_fixtures`, never copied from the course.
+  thresholds are proven on `tests/fixtures/media`, drawn by `python -m tests.draw_fixtures`, never copied from the course;
+  those of the ruled tables on documents drawn in `tests/test_pdf_tables.py` and `tests/test_multimodal.py`.
 - A path that comes from the model or from the page becomes a file only through `Files` (`iris/files.py`, ADR-0018) or,
   for what IRIS produces, `Workspace` (`iris/workspace/workspace.py`), each of one Owner, whom the program names.
   The page gives a file of the `Workspace` only as a download (`GET /api/files/`), one answer for every path that is not one.
