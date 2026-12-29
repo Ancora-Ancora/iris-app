@@ -56,8 +56,9 @@ def is_table(found: Any) -> bool:
     return len(found.rows) >= TABLE_ROWS and max(len(row.cells) for row in found.rows) >= TABLE_COLUMNS
 
 
-def pieces(page: Any, is_drawn: Callable[[dict], bool]) -> list[Piece]:
-    """What is ruled in a page, from the top, then from the left; `is_drawn` tells the characters that the text leaves out."""
+def pieces(page: Any, is_drawn: Callable[[dict], bool], in_columns: Callable[[list[dict]], bool]) -> list[Piece]:
+    """What is ruled in a page, from the top, then from the left; `is_drawn` tells the characters that the text leaves out, and
+    `in_columns` whether the words between two borders are in columns of their own."""
     tables = page.find_tables()
     if not tables:
         return []
@@ -68,7 +69,7 @@ def pieces(page: Any, is_drawn: Callable[[dict], bool]) -> list[Piece]:
         box = table.bbox
         alone = not any(other is not table and _overlap(box, other.bbox) for other in tables)
         clear = not any(_touch(_box(image), box) for image in page.images) and not any(_is_of(char, box) for char in drawn)
-        rows = _rows(page, table, words) if alone and clear else None
+        rows = _rows(page, table, words, in_columns) if alone and clear else None
         around = [word for word in words if not _is_of(word, box)]
         columns = tuple(sorted({cell[0] for cell in table.cells} | {box[2]}))
         above = len(lines([word for word in around if _middle(word) < box[1]]))
@@ -259,7 +260,9 @@ def _markdown(headings: tuple[str, ...], rows: tuple[tuple[str, ...], ...]) -> s
     return "\n".join([written[0], "|" + "---|" * len(headings), *written[1:]])
 
 
-def _rows(page: Any, table: Any, words: list[dict]) -> tuple[tuple[str, ...], ...] | None:
+def _rows(
+    page: Any, table: Any, words: list[dict], in_columns: Callable[[list[dict]], bool]
+) -> tuple[tuple[str, ...], ...] | None:
     """What each cell says, or None when it cannot be told for certain."""
     grid = [row.cells for row in table.rows]
     if not _is_whole(grid, table.bbox) or _has_drawing(page, table):
@@ -273,6 +276,8 @@ def _rows(page: Any, table: Any, words: list[dict]) -> tuple[tuple[str, ...], ..
             return None
         held[cell].append(word)
     if not any(held.values()):
+        return None
+    if any(in_columns([word for cell in column for word in held[cell]]) for column in zip(*grid)):  # with no line between them
         return None
     rows = []
     for row in grid:

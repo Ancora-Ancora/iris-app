@@ -75,6 +75,7 @@ A table is rebuilt whole or left as plain text, as if it had no borders: a value
 
 - a cell is merged over two columns or two rows, or a place has no cell;
 - two cells of one row have more than one line: they may be rows with no line drawn between them;
+- between two of its vertical borders the words are in columns, with no line drawn between them: three lines, with none or only lines without a gap between them, share an empty strip at least 12 points wide, as the rule of the columns wants; a line without a gap may be a row with a value missing. The marks of a list, or a € before its value, are no column;
 - a word crosses the border of a cell by more than a point, or is turned or upside down; a line just above or below the table, which passes its border by up to 3 points, is not of the table;
 - an image touches it;
 - something is drawn in it that is neither a border nor a background, as an underline, a tick made of lines or a crossed out cell; lines within 3 points of a border are taken for the border;
@@ -85,7 +86,7 @@ A table is rebuilt whole or left as plain text, as if it had no borders: a value
 
 A single row or a single column with borders is no table, and stays text; but a single row that goes on from the page before is given as a table, when that page, or one it goes on from in turn, has a ruled table. So a ruled footer of one row and the ruled header after it stay text, and so does a single row after a page that cannot be read. A last row that has borders at its sides but none above is text too: with `IRIS_RULED_TABLES=text` the automatic choice has it looked at (see above).
 
-One limit: two rows with no line drawn between them are recognised only when two of their cells have several lines. When only one has, as with a value in one column alone, they are read as one row.
+One limit: two rows with no line drawn between them are recognised only when two of their cells have several lines. When only one has, as with a value in one column alone, they are read as one row. So with two columns: when fewer than three lines have words in both, their values come in one cell, and which column a value alone was in is lost.
 
 ### A table that goes on over a page
 

@@ -147,7 +147,7 @@ class _Ruled:
 
     def _of(self, number: int) -> list[Piece]:
         if number not in self._pieces:
-            self._pieces[number] = _look_at(self._pdf, number, lambda page: pdf_tables.pieces(page, _is_drawn))
+            self._pieces[number] = _look_at(self._pdf, number, lambda page: pdf_tables.pieces(page, _is_drawn, _in_hidden_columns))
         return self._pieces[number]
 
     def _before(self, number: int) -> Begun | None:
@@ -309,7 +309,7 @@ def _look(page: Any, rebuilt: bool, before: tuple[float, ...]) -> PageLook:
     table = any(pdf_tables.is_table(found) for found in page.find_tables())
     loses, borders = "", ()
     if rebuilt and (table or before):
-        pieces = pdf_tables.pieces(page, _is_drawn)
+        pieces = pdf_tables.pieces(page, _is_drawn, _in_hidden_columns)
         loses = pdf_tables.loses(page, pieces, [*words, *marks], before=before)
         borders = pdf_tables.last_columns(pieces)
         words, marks = pdf_tables.rest(pieces, words), pdf_tables.rest(pieces, marks)
@@ -368,6 +368,18 @@ def _in_columns(words: list[dict], marks: list[dict]) -> bool:
             return True
         open_strips = list({(low, high): (low, high, count) for low, high, count in sorted(strips, key=lambda s: s[2])}.values())
     return False
+
+
+def _in_hidden_columns(words: list[dict]) -> bool:
+    """Whether the words between two borders of a table are in columns with no line between them. A line with nothing to part is
+    passed over: it may be a row with a value missing, which is where the text would lose the column."""
+    parted = []
+    for line in _lines(words):
+        line.sort(key=lambda w: w["x0"])
+        if any(right["x0"] - left["x1"] >= STRIP for left, right in zip(line, line[1:])):
+            parted += line
+    marks = [{**word, "text": _DRAWN} for word in parted if _is_mark(word["chars"][0])]
+    return _in_columns([word for word in parted if not _is_mark(word["chars"][0])], marks)
 
 
 def _listed(lines: list[list[dict]]) -> set[int]:

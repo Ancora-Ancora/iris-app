@@ -89,12 +89,24 @@ def test_a_hyphen_at_the_end_of_a_line_stays():
     assert "| Manuten- zione | 3 |" in text
 
 
+MONTHS = [["Area", "Gen", "Feb", "Mar"], ["Nord", "120", "135", "150"], ["Sud", "80", "", "110"], ["Est", "", "70", "90"], ["Ovest", "60", "75", ""]]
+GAPS = [["Area", "Gen", "Feb"], ["Nord", "120", "135"], ["Sud", "80", ""], ["Est", "", "70"], ["Ovest", "60", "75"]]
+
+
+def undrawn(rows, *columns):
+    """The borders before these columns, for `without`."""
+    return [("before", row, column) for row in range(len(rows)) for column in columns]
+
+
 LEFT_ALONE = {
     "merged over two columns": lambda: grid([AREA[0], ["Nord e Sud", "", "4"], AREA[2]], without=[("before", 1, 1)]),
     "merged over two rows": lambda: grid(AREA, without=[("over", 2, 1)]),
     "a place without a cell": lambda: grid([*AREA[:2], ["Sud", "Luca", ""]], without=[("before", 2, 3), ("over", 3, 2)]),
     "a last cell that is short": lambda: grid(AREA, without=[("before", 2, 3), ("over", 3, 2)]).line(342, 148, 342, 172).line(292, 172, 342, 172),
     "no lines between the rows": lambda: grid([AREA[0], ["Nord\nSud", "Anna\nLuca", "4\n7"]]),
+    "columns with no line between them": lambda: grid(MONTHS, without=undrawn(MONTHS, 2, 3)),
+    "columns two by two": lambda: grid(MONTHS, without=undrawn(MONTHS, 1, 3)),
+    "columns with no line between them, and a value missing": lambda: grid(GAPS, without=undrawn(GAPS, 2)),
     "no borders at the sides": lambda: grid(AREA).line(40, 124, 72, 124).text(44, 140, "1."),
     "a word over a border": lambda: grid(AREA).text(170, 140, "Rossi"),
     "a word turned": lambda: grid(AREA).text(170, 146, "Est", turned=90),
@@ -112,6 +124,28 @@ def test_a_table_left_as_plain_text(draw):
     [text] = Pdf(data).texts([1])
     assert text == as_before(data) != ""
     assert "|" not in text and "---" not in text
+
+
+APART_IN_A_CELL = {
+    "a sign far from its value": ["€", "€", "€"],
+    "the numbers of a list": ["1.", "2.", "3."],
+    "the marks of a list": ["-", "-", "-"],
+}
+
+
+@pytest.mark.parametrize("signs", APART_IN_A_CELL.values(), ids=APART_IN_A_CELL)
+def test_signs_before_the_words_of_a_cell_are_no_column(signs):
+    page = grid([["Voce", "Nota"], ["Porta", ""], ["Vetro", ""], ["Muro", ""]])
+    for number, sign in enumerate(signs):
+        page.text(190, 140 + number * DOWN, sign).text(220, 140 + number * DOWN, "legno")
+    assert f"| Vetro | {signs[1]} legno |" in texts(page)[0]
+
+
+def test_two_lines_with_a_gap_are_no_columns():
+    page = grid([["Voce", "Nota"], ["Porta", ""], ["Vetro", ""]])
+    for number in range(2):
+        page.text(190, 140 + number * DOWN, "ieri").text(250, 140 + number * DOWN, "oggi")
+    assert "| Vetro | ieri oggi |" in texts(page)[0]
 
 
 def test_tables_one_over_the_other():

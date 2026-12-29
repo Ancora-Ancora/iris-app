@@ -753,6 +753,12 @@ def test_a_table_that_cannot_be_rebuilt(tmp_path):
     assert choice == Choice(VISUAL, f"page 2 has {NOT_REBUILT}", 2, (1, 2))
 
 
+def test_columns_with_no_line_between_them(tmp_path):
+    rows = [["Area", "Gen", "Feb"], ["Nord", "120", "135"], ["Sud", "", "110"], ["Est", "70", "90"]]
+    choice = preferred(tmp_path, grid(rows, without=[("before", row, 2) for row in range(len(rows))]))
+    assert choice == Choice(VISUAL, f"page 1 has {NOT_REBUILT}", 1, (1,))
+
+
 def test_one_page_that_does_not_pass_makes_all_visual(tmp_path):
     provider = pages_answered("uno", "due", "tre")
     ref = made(tmp_path, pdf([grid(AREA), merged(), grid(AREA)]))
