@@ -240,9 +240,8 @@ class DocumentIndex:
                     documents=[c.content for c in part],
                     metadatas=[
                         {"source": c.source_ref, "position": c.position, "digest": digest, "of": len(chunks)}
-                        | ({} if c.date is None else {"date": _number(c.date)})
-                        | ({} if c.page is None else {"page": c.page})
-                        | ({"seen": True} if c.seen else {})
+                        # Named also when it has none: an upsert keeps what it is not told, and None takes it away.
+                        | {"date": None if c.date is None else _number(c.date), "page": c.page, "seen": c.seen or None}
                         for c in part
                     ],
                 )

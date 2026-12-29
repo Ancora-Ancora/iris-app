@@ -96,7 +96,7 @@ cp .env.example .env     # then edit .env; it is git-ignored, never commit it
 | `IRIS_INDEX` | `data/knowledge/` in the project | where their index is kept; it can always be made again |
 | `IRIS_FILES` | `data/files/` in the project | where the files you attach and, in `lavoro/`, the documents IRIS creates are kept, in a folder for each `IRIS_USER`; git-ignored |
 | `IRIS_READINGS` | `data/readings/` in the project | the pages the model has transcribed, so that none is paid twice; it can be deleted; git-ignored |
-| `IRIS_RULED_TABLES` | `visual` | how the automatic choice reads a PDF with tables with drawn borders: `visual` shows them to the model; `text` rebuilds them from the text of the file, at no cost, when nothing would be lost (see `docs/reading.md`) |
+| `IRIS_RULED_TABLES` | `visual` | how the automatic choice reads a PDF with tables with drawn borders: `visual` shows them to the model; `text` rebuilds them from the text of the file, at no cost, when nothing would be lost (see `docs/reading.md`). After changing it, the next indexing embeds every PDF again, and until then the index works as it is; pages are sent to the model only on going back to `visual`, for those never transcribed |
 | `IRIS_EMBEDDING_MODEL` | `text-embedding-3-small` | the OpenAI model that turns texts into vectors; after changing it index the documents again; the Memories already kept are then found by words |
 | `IRIS_WEB_SEARCH` | `simulated` | `openai` searches the real web: it needs `OPENAI_API_KEY` and each search costs money |
 | `IRIS_RETRIEVAL_MIN_SCORE` | `0.3` | from -1 to 1: passages less similar than this to the question are not given to the model; right for the default model, to be tuned for another |

@@ -91,6 +91,14 @@ def test_what_the_person_has_is_not_touched(capsys):
     assert before == [sorted((p, p.read_bytes()) for p in folder.rglob("*") if p.is_file()) for folder in everything]
 
 
+def test_the_setting_for_ruled_tables_is_not_followed(capsys, monkeypatch):
+    assert simulated(*SMALL) == 0
+    out = capsys.readouterr().out
+    monkeypatch.setenv("IRIS_RULED_TABLES", "text")
+    assert simulated(*SMALL) == 0
+    assert capsys.readouterr().out == out
+
+
 def test_the_chunking_that_keeps_the_headings_wins(capsys):
     assert simulated(*SMALL) == 0
     out = capsys.readouterr().out

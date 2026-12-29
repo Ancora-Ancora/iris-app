@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 TABLE_ROWS = TABLE_COLUMNS = 2
+TABLES_VERSION = 1  # of the rebuilding: raised when it writes another text, so that the PDFs are indexed again
 _SAME_LINE = 3  # points between the tops, or the feet, of two words of one line
 _SLACK = 1  # points by which a word may pass a border, and two borders differ
 _JOINED = 3  # points within which `pdfplumber` takes two lines for one border

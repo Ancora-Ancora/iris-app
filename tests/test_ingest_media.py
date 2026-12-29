@@ -1,21 +1,29 @@
 """PDFs and images among the documents: pages, dates in the names, Readings paid once."""
 
+import hashlib
+import json
 import shutil
+from dataclasses import replace
 from datetime import date
 
 import pytest
 
 from iris.config import load_settings
+from iris.files import Files
 from iris.harness import multimodal
 from iris.harness.gateway import ProviderError
-from iris.harness.multimodal import Readings
+from iris.harness.multimodal import INSTRUCTION_VERSION, Readings, extract, media_ref
 from iris.harness.scripted import ScriptedProvider, answer
 from iris.rag import ingest as module
+from iris.rag.citations import Segment, check
 from iris.rag.index import DocumentIndex
-from iris.rag.ingest import date_in, ingest, main
+from iris.rag.ingest import CHUNKING, date_in, ingest, main
 from iris.rag.scripted import WordEmbeddings
+from iris.rag.support import CellRef, citation_supports
 from iris.schemas.knowledge import Chunk, ChunkPolicy
-from tests.draw_fixtures import MEDIA, pdf, prose, scanned
+from iris.schemas.media import ExtractMode
+from iris.tools import read_document
+from tests.draw_fixtures import MEDIA, pdf, prose, scanned, table_page
 
 DOWN = ProviderError("the text of the vendor")
 
@@ -273,3 +281,138 @@ def test_every_other_indexing_uses_the_same_chunking(desk, docs, monkeypatch):
     monkeypatch.setattr(module, "CHUNKING", ChunkPolicy(100, 0))
     desk.run(str(docs / "nota.md"))
     assert all(len(c.content) <= 100 for c in desk.find("mensa"))
+
+
+# The setting for ruled tables
+
+# Of `tabella.pdf` with `CHUNKING` and model `m`, as the version before this setting wrote it.
+BEFORE = "3b6334d1bf1a11acefdaa0f95a7662d24eabad91720dc6f4c171c4f78e84a821"
+TABLE_ROW = "| Nord | 120 | 135 | 150 |"
+TRANSCRIBED = "Vendite trascritte dal modello"
+
+
+def textual(path):
+    return extract(media_ref(path), ExtractMode.TEXT).pages[0].text
+
+
+def segments_of(desk, source):
+    return sorted((c for c in desk.find("x", 50) if c.source_ref == source), key=lambda c: c.position)
+
+
+def test_an_index_of_before_needs_nothing(desk):
+    path = desk.add("tabella.pdf", "tabella.pdf")
+    desk.index.replace("tabella.pdf", [Chunk("tabella.pdf#0", "Prima", "tabella.pdf", 0)], [[1.0] * 512], BEFORE)
+    report = desk.run(path)
+    assert (report.indexed_files, report.errors) == (1, {})
+    assert desk.provider.requests == [] and desk.words.asked == []
+    desk.index.remove("tabella.pdf")
+    desk.run(path, model=[answer(TRANSCRIBED)])
+    assert desk.index.digests()["tabella.pdf"][0] == BEFORE
+
+
+@pytest.fixture
+def folder(desk, docs):
+    """A PDF with a ruled table, an image and a note, indexed with `visual`."""
+    (docs / "nota.md").write_text("La mensa apre alle 12.")
+    paths = [desk.add("tabella.pdf", "tabella.pdf"), desk.add("a.png", "appunti.png"), str(docs / "nota.md")]
+    desk.run(*paths, model=[answer(TRANSCRIBED), answer("Comprare il pane")])
+    assert len(desk.provider.requests) == 2
+    desk.words.asked.clear()
+    return paths
+
+
+def test_to_the_free_reading(desk, folder):
+    report = desk.run(*folder, ruled_tables=ExtractMode.TEXT)
+    assert (report.indexed_files, report.errors) == (3, {}) and desk.provider.requests == []
+    (embedded,) = desk.words.asked
+    (found,) = segments_of(desk, "tabella.pdf")
+    assert embedded == [found.content] and TABLE_ROW in found.content and not found.seen
+    desk.words.asked.clear()
+    desk.run(*folder, ruled_tables=ExtractMode.TEXT)
+    assert desk.words.asked == []
+
+
+def test_back_to_the_visual_one(desk, folder):
+    desk.run(*folder, ruled_tables=ExtractMode.TEXT)
+    desk.words.asked.clear()
+    report = desk.run(*folder, ruled_tables=ExtractMode.VISUAL)
+    assert (report.indexed_files, report.errors) == (3, {}) and desk.provider.requests == []
+    assert desk.words.asked == [[TRANSCRIBED]]
+    (found,) = segments_of(desk, "tabella.pdf")
+    assert (found.content, found.seen) == (TRANSCRIBED, True)
+
+
+def test_another_version_of_the_tables_reads_again_only_the_free_reading(desk, monkeypatch):
+    path = desk.add("tabella.pdf", "tabella.pdf")
+    desk.run(path, model=[answer(TRANSCRIBED)])
+    monkeypatch.setattr(module, "TABLES_VERSION", module.TABLES_VERSION + 1)
+    desk.words.asked.clear()
+    desk.run(path)
+    assert desk.words.asked == []
+    desk.run(path, ruled_tables=ExtractMode.TEXT)
+    monkeypatch.setattr(module, "TABLES_VERSION", module.TABLES_VERSION + 1)
+    desk.words.asked.clear()
+    desk.run(path, ruled_tables=ExtractMode.TEXT)
+    assert len(desk.words.asked) == 1 and desk.provider.requests == []
+
+
+def test_the_digest_of_the_free_reading(desk):
+    path = desk.add("tabella.pdf", "tabella.pdf")
+    desk.run(path, ruled_tables=ExtractMode.TEXT)
+    content = hashlib.sha256((MEDIA / "tabella.pdf").read_bytes()).hexdigest()
+    parts = (content, CHUNKING, "m", INSTRUCTION_VERSION, "text", 1)
+    assert desk.index.digests()["tabella.pdf"][0] == hashlib.sha256(repr(parts).encode()).hexdigest()
+
+
+def test_pages_never_transcribed_are_said_before_the_first_is_sent(command, docs, capsys, monkeypatch):
+    (docs / "t.pdf").write_bytes(pdf([table_page(ruled=True)] * 3))
+    monkeypatch.setenv("IRIS_RULED_TABLES", "text")
+    monkeypatch.setattr(module, "create_provider", lambda settings: pytest.fail("a model is asked for"))
+    assert main([]) == 0
+    monkeypatch.delenv("IRIS_RULED_TABLES")
+    provider = command(answer("Uno"))
+    said = []
+    ask = provider.complete
+    capsys.readouterr()
+    provider.complete = lambda *given: (said.append(capsys.readouterr().out), ask(*given))[1]
+    assert main([]) == 0
+    assert "3 pages are sent to the model" in said[0] and len(provider.requests) == 3
+
+
+def test_a_citation_of_a_rebuilt_table(desk):
+    desk.run(desk.add("tabella.pdf", "tabella.pdf"), ruled_tables=ExtractMode.TEXT)
+    (chunk,) = segments_of(desk, "tabella.pdf")
+    segment = Segment(chunk.source_ref, chunk.date, chunk.content, chunk.page, chunk.seen)
+    (one,) = check(f"«{TABLE_ROW}» [{chunk.id}]", {chunk.id: {segment}})
+    cell = CellRef("tabella.pdf", "Nord", "Marzo", "150")
+    assert citation_supports(replace(one.citation, quoted=one.extract), cell) and not one.seen
+
+
+def test_indexing_and_opening_read_the_same(command, docs, tmp_path, monkeypatch):
+    shutil.copy(MEDIA / "tabella.pdf", docs / "tabella.pdf")
+    monkeypatch.setenv("IRIS_RULED_TABLES", "text")
+    provider = command(answer("Uno"))
+    assert main([]) == 0
+    settings = load_settings()
+    files = Files(tmp_path / "files", "anna", docs)
+    opened = read_document.make(
+        files, provider, "un-modello", Readings(settings.readings_path), settings.ruled_tables
+    )("tabella.pdf")
+    index = DocumentIndex(settings.index_path, "words")
+    (found,) = index.nearest(WordEmbeddings().embed_query("Nord"), 5)
+    index.close()
+    assert [page["text"] for page in json.loads(opened)["pages"]] == [found.content]
+    assert found.content == textual(docs / "tabella.pdf") and provider.requests == []
+
+
+def test_ingest_follows_the_settings_only_when_it_reads_them(command, docs, desk, monkeypatch):
+    monkeypatch.setenv("IRIS_RULED_TABLES", "text")
+    path = desk.add("tabella.pdf", "tabella.pdf")
+    desk.run(path, model=[answer(TRANSCRIBED)])  # given everything, it reads no setting
+    assert len(desk.provider.requests) == 1
+    provider = command(answer(TRANSCRIBED))
+    assert ingest([path]).errors == {}
+    index = DocumentIndex(load_settings().index_path, "words")
+    (found,) = index.nearest(WordEmbeddings().embed_query("Nord"), 5)
+    index.close()
+    assert provider.requests == [] and TABLE_ROW in found.content
