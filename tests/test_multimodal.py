@@ -897,6 +897,39 @@ def test_something_beside_a_last_row(tmp_path, beside):
     assert preferred(tmp_path, prose(PROSE), beside(grid([["Est", "Ugo", "3"]]))).rule == "only running text"
 
 
+def merged_row(cells, before, *, page=None, x=72):
+    """The last row of a table, alone, with the border before column `before` left out."""
+    return grid([cells], x=x, page=page, without=[("before", 0, before)])
+
+
+MERGED_ROWS = {
+    "the first two": lambda: [grid(AREA), merged_row(["Totale", "", "11"], 1)],
+    "the last two": lambda: [grid(AREA), merged_row(["Totale", "undici", ""], 2)],
+    "under a header, moved by 2 points": lambda: [grid(AREA), merged_row(["Totale", "", "11"], 1, page=Page().text(72, 60, "Elenco"), x=74)],
+    "after another row left over": lambda: [grid(AREA), grid([["Est", "Ugo", "3"]]), merged_row(["Totale", "", "11"], 1)],
+}
+
+
+@pytest.mark.parametrize("draw", MERGED_ROWS.values(), ids=MERGED_ROWS)
+def test_a_last_row_with_merged_cells(tmp_path, draw):
+    pages = draw()
+    choice = preferred(tmp_path, *pages)
+    assert (choice.mode, choice.rule) == (VISUAL, f"page {len(pages)} has {NOT_REBUILT}")
+
+
+NOT_MERGED = {
+    "a header with borders of its own": lambda: [grid(AREA), grid([["Rev 3", "Pag. 2"]], width=165)],
+    "one cell as wide as the table": lambda: [grid(AREA), grid([["Fine dell'elenco"]], width=330)],
+    "no table before": lambda: [prose(PROSE), merged_row(["Totale", "", "11"], 1), grid(AREA)],
+    "lines over it": lambda: [grid(AREA), grid([["Totale", "", "11"]], y=300, page=prose(PROSE[:2]), without=[("before", 0, 1)])],
+}
+
+
+@pytest.mark.parametrize("draw", NOT_MERGED.values(), ids=NOT_MERGED)
+def test_a_single_row_that_is_no_merged_last_row(tmp_path, draw):
+    assert preferred(tmp_path, *draw()).mode is TEXT
+
+
 def open_above(page=None, *, y=100, sides=(0, 1, 2, 3), cells=("Est", "Ugo", "3")):
     """The last row of a table, with borders under it and at its sides, but none above."""
     without = [("over", 0, column) for column in range(3)] + [("before", 0, column) for column in range(4) if column not in sides]

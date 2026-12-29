@@ -49,8 +49,11 @@ With `IRIS_RULED_TABLES=text` (by default `visual`, and nothing changes) a ruled
 | a page has a ruled table that its text cannot rebuild (see *Tables with borders*) | visual |
 | a page has words beside a table: a word, or a mark of a symbol font, at the height of a table that is rebuilt and outside it, or another ruled box, table or not, that shares more than a point of height with it | visual |
 | after a page with a ruled table, a page begins with a single ruled row of 2 or more columns that cannot be rebuilt, with at most one line of words above it, as the last row of a table that goes on | visual, as for a table that cannot be rebuilt |
-| the same row can be rebuilt, but something stands beside it, as beside a table | visual, as for words beside a table |
+| after a page with a ruled table, such a row has fewer columns than the last table before it, and each of its borders within 3 points of one of that table: some of its cells are merged, and its values would lose their column | visual, as for a table that cannot be rebuilt |
+| a row that can be rebuilt and is not so merged, but something stands beside it, as beside a table | visual, as for words beside a table |
 | after a page with a ruled table, a page begins with a row that has borders at its sides but not all around, as none above, with at most one line of words above it: two or more upright lines of no ruled box, at different places, with words between them | visual, as for a table that cannot be rebuilt |
+
+A ruled header of one row, with borders at places of its own, stays text; one whose borders all fall on those of the table costs what the default does. A row merged into one cell has no column to lose, and is text.
 
 In the last rule, one upright line, as a rule in the margin, is nothing, nor are two with no words outside them at that height, as a frame around the page or a box of one cell. So a last row drawn with only its two outer sides, with no border above and none between its columns, is not seen, and is read as plain text with nothing said. What only looks like such a row, as a highlighted word near the top of the page, costs what the default does.
 
