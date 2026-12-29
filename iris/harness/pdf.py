@@ -340,8 +340,8 @@ def _points(start: float, end: float, side: float) -> range:
     return range(max(math.ceil(start / step - 0.5), 0), min(math.ceil(end / step - 0.5), _GRID))
 
 
-def _in_columns(words: list[dict], marks: list[dict]) -> bool:
-    """Whether successive lines have an empty strip in common, with words or marks on both its sides."""
+def _in_columns(words: list[dict], marks: list[dict], *, successive: bool = True) -> bool:
+    """Whether lines have an empty strip in common, with words or marks on both its sides; `successive`, one after the other."""
     lines = _lines(words)
     apart = _join(marks, lines)
     open_strips: list[tuple[float, float, int]] = []  # from, to, and how many lines have it
@@ -357,7 +357,7 @@ def _in_columns(words: list[dict], marks: list[dict]) -> bool:
             first += 1
         gaps = [(left["x1"], right["x0"]) for left, right in zip(line[first:], line[first + 1:])]
         strips = [(start, end, 1) for start, end in gaps if end - start >= STRIP]
-        if only_marks:  # a dot between two lines does not part them
+        if only_marks or not successive:  # a dot between two lines does not part them
             strips += open_strips
         for start, end, count in open_strips:
             for left, right in gaps:
@@ -371,15 +371,16 @@ def _in_columns(words: list[dict], marks: list[dict]) -> bool:
 
 
 def _in_hidden_columns(words: list[dict]) -> bool:
-    """Whether the words between two borders of a table are in columns with no line between them. A line with nothing to part is
-    passed over: it may be a row with a value missing, which is where the text would lose the column."""
+    """Whether the words between two borders of a table are in columns with no line between them. The lines with a strip in common
+    need not be successive: one with nothing to part, or with its gap elsewhere, may be a row with a value missing, which is where
+    the text would lose the column."""
     parted = []
     for line in _lines(words):
         line.sort(key=lambda w: w["x0"])
         if any(right["x0"] - left["x1"] >= STRIP for left, right in zip(line, line[1:])):
             parted += line
     marks = [{**word, "text": _DRAWN} for word in parted if _is_mark(word["chars"][0])]
-    return _in_columns([word for word in parted if not _is_mark(word["chars"][0])], marks)
+    return _in_columns([word for word in parted if not _is_mark(word["chars"][0])], marks, successive=False)
 
 
 def _listed(lines: list[list[dict]]) -> set[int]:

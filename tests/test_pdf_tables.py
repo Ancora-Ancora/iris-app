@@ -91,6 +91,7 @@ def test_a_hyphen_at_the_end_of_a_line_stays():
 
 MONTHS = [["Area", "Gen", "Feb", "Mar"], ["Nord", "120", "135", "150"], ["Sud", "80", "", "110"], ["Est", "", "70", "90"], ["Ovest", "60", "75", ""]]
 GAPS = [["Area", "Gen", "Feb"], ["Nord", "120", "135"], ["Sud", "80", ""], ["Est", "", "70"], ["Ovest", "60", "75"]]
+ALTERNATE = [["Area", "Gen", "Feb", "Mar"], ["Nord", "120", "135", ""], ["Sud", "", "110", "90"], ["Est", "70", "90", ""], ["Isole", "50", "40", ""]]
 
 
 def undrawn(rows, *columns):
@@ -107,6 +108,7 @@ LEFT_ALONE = {
     "columns with no line between them": lambda: grid(MONTHS, without=undrawn(MONTHS, 2, 3)),
     "columns two by two": lambda: grid(MONTHS, without=undrawn(MONTHS, 1, 3)),
     "columns with no line between them, and a value missing": lambda: grid(GAPS, without=undrawn(GAPS, 2)),
+    "columns with no line between them, and another value missing in each row": lambda: grid(ALTERNATE, width=90, without=undrawn(ALTERNATE, 2, 3)),
     "no borders at the sides": lambda: grid(AREA).line(40, 124, 72, 124).text(44, 140, "1."),
     "a word over a border": lambda: grid(AREA).text(170, 140, "Rossi"),
     "a word turned": lambda: grid(AREA).text(170, 146, "Est", turned=90),
