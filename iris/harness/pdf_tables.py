@@ -103,8 +103,8 @@ def _rows(page: Any, table: Any, words: list[dict]) -> tuple[tuple[str, ...], ..
     for word in words:
         if not _is_of(word, table.bbox):
             continue
-        cell = next((cell for cell in held if _is_inside(_box(word), cell, _SLACK)), None)
-        if cell is None or any(_is_turned(char) for char in word["chars"]):
+        cell = next((cell for cell in held if _has_middle(cell, word)), None)
+        if cell is None or not _is_inside(_box(word), cell, _SLACK) or any(_is_turned(char) for char in word["chars"]):
             return None
         held[cell].append(word)
     if not any(held.values()):
@@ -193,6 +193,12 @@ def _is_of(thing: dict, box: Box) -> bool:
         across = min(x1, box[2]) - max(x0, box[0]) > _SLACK
     down = min(bottom, box[3]) - max(top, box[1])
     return across and (down > _JOINED or box[1] <= (top + bottom) / 2 <= box[3])
+
+
+def _has_middle(cell: Box, word: dict) -> bool:
+    """Whether the word stands in the cell: a thin one near a border is within the slack of two. What starts on a border is after it."""
+    x0, top, x1, bottom = _box(word)
+    return cell[0] <= (x0 + x1) / 2 < cell[2] and cell[1] <= (top + bottom) / 2 < cell[3]
 
 
 def _is_turned(char: dict) -> bool:

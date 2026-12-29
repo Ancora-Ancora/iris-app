@@ -61,6 +61,22 @@ def test_a_sign_whose_width_is_not_known():
     assert text == "| Voce | Prezzo |\n|---|---|\n| Porta | 45 € |"
 
 
+@pytest.mark.parametrize("after", [0, 0.3, 0.9, 1.5])
+def test_a_thin_word_is_of_the_cell_it_stands_in(after):
+    page = grid([["Area", "Prezzo"], ["Nord", ""]]).text(182 + after, 140, "€ 120")
+    assert texts(page) == ["| Area | Prezzo |\n|---|---|\n| Nord | € 120 |"]
+
+
+def test_a_thin_word_before_a_border():
+    page = grid([["Area", "Prezzo"], ["", "120"]]).text(181.5, 140, "€")
+    assert texts(page) == ["| Area | Prezzo |\n|---|---|\n| € | 120 |"]
+
+
+def test_a_low_word_is_of_the_row_it_stands_in():
+    page = grid([["Area", "Capo"], ["", "Anna"]]).text(100, 124.6, "nota", 0.5)  # from 0.2 to 0.7 points under the border
+    assert texts(page) == ["| Area | Capo |\n|---|---|\n| nota | Anna |"]
+
+
 def test_a_hyphen_at_the_end_of_a_line_stays():
     [text] = texts(grid([["Voce", "Ore"], ["Manuten-\nzione", "3"]]))
     assert "| Manuten- zione | 3 |" in text
