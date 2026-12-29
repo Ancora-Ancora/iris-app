@@ -123,12 +123,14 @@ def headed(found: list[Piece], before: Begun | None) -> tuple[list[Rebuilt], Beg
     return rebuilt, left if found else None
 
 
-def loses(found: list[Piece], words: list[dict], *, after_table: bool) -> str:
-    """What the text of a page with these pieces would lose, for the choice of the Reading, or nothing; `words` are its words and
+def loses(page: Any, found: list[Piece], words: list[dict], *, after_table: bool) -> str:
+    """What the text of a page, with these pieces, would lose, for the choice of the Reading, or nothing; `words` are its words and
     the marks of its symbol fonts, and `after_table` whether a page before has a table."""
     # a single row left over from that table: looked at when every table asks for the model, so not to be lost in silence
     left_over = after_table and found and not found[0].is_table and len(found[0].columns) > TABLE_COLUMNS and may_go_on(found[0])
     if any(piece.is_table and piece.rows is None for piece in found) or left_over and found[0].rows is None:
+        return "a table that its text cannot rebuild"
+    if after_table and _has_open_row(page, found, words):
         return "a table that its text cannot rebuild"
     for table in [*(found[:1] if left_over else []), *_tables(found)]:
         _, top, _, bottom = table.box
@@ -137,6 +139,33 @@ def loses(found: list[Piece], words: list[dict], *, after_table: bool) -> str:
         ):
             return "words beside a table"
     return ""
+
+
+def _has_open_row(page: Any, found: list[Piece], words: list[dict]) -> bool:
+    """Whether the page begins with a ruled row that `find_tables` does not give, as one with no border above: upright lines of no
+    piece, with words between them. Two with nothing at their sides are a frame, or a single column, which is no table."""
+    upright = []
+    for shape in (*page.rects, *page.lines, *page.curves):
+        if shape["object_type"] == "rect" and all(_is_inside(_box(word), _box(shape), _SLACK) for word in words):
+            continue  # the background of the page
+        for side in _sides(shape):
+            if side[2] - side[0] <= _SLACK and side[3] - side[1] > _JOINED and not any(_is_inside(side, piece.box, _JOINED) for piece in found):
+                upright.append(side)
+    for word in words:
+        beside = [side for side in upright if side[1] <= _middle(word) <= side[3]]
+        if not beside:
+            continue
+        top, bottom = max(side[1] for side in beside), min(side[3] for side in beside)  # the height they share
+        left, right = min(side[0] for side in beside), max(side[2] for side in beside)
+        across = [(other["x0"] + other["x1"]) / 2 for other in words if top <= _middle(other) <= bottom]
+        inner = any(left + _JOINED < side[0] < right - _JOINED for side in beside)
+        if (
+            any(left < at < right for at in across)
+            and (inner or not all(left < at < right for at in across))
+            and len(lines([other for other in words if _middle(other) < top])) <= _BETWEEN
+        ):
+            return True
+    return False
 
 
 def rest(found: list[Piece], words: list[dict]) -> list[dict]:

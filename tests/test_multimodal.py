@@ -895,3 +895,63 @@ def test_something_beside_a_last_row(tmp_path, beside):
     choice = preferred(tmp_path, grid(AREA), beside(grid([["Est", "Ugo", "3"]])))
     assert choice == Choice(VISUAL, f"page 2 has {BESIDE}", 2, (1, 2))
     assert preferred(tmp_path, prose(PROSE), beside(grid([["Est", "Ugo", "3"]]))).rule == "only running text"
+
+
+def open_above(page=None, *, y=100, sides=(0, 1, 2, 3), cells=("Est", "Ugo", "3")):
+    """The last row of a table, with borders under it and at its sides, but none above."""
+    without = [("over", 0, column) for column in range(3)] + [("before", 0, column) for column in range(4) if column not in sides]
+    return grid([list(cells)], y=y, page=page, without=without)
+
+
+def drawn_as_rectangles():
+    page = Page()
+    for column, words in enumerate(["Est", "Ugo", "3"]):
+        page.text(80 + column * 110, 116, words).box(72 + column * 110, 100, 0.5, 24)
+    return page.box(402, 100, 0.5, 24).box(72, 124, 330.5, 0.5)
+
+
+OPEN_ROWS = {
+    "alone": open_above,
+    "under a header": lambda: open_above(Page().text(72, 60, "Elenco")),
+    "one value": lambda: open_above(cells=("", "", "3")),
+    "no outer borders": lambda: open_above(sides=(1, 2)),
+    "thin rectangles": drawn_as_rectangles,
+    "over another table": lambda: grid(AREA, y=300, page=open_above()),
+    "on a background": lambda: open_above(Page().box(0, 0, 595, 842, 1)),
+}
+
+
+@pytest.mark.parametrize("draw", OPEN_ROWS.values(), ids=OPEN_ROWS)
+def test_a_last_row_with_no_border_above(tmp_path, draw):
+    choice = preferred(tmp_path, grid(AREA), draw())
+    assert choice == Choice(VISUAL, f"page 2 has {NOT_REBUILT}", 2, (1, 2))
+
+
+def framed(lines):
+    """A page of text with a frame around it, of four lines."""
+    return lines.line(50, 50, 545, 50).line(50, 800, 545, 800).line(50, 50, 50, 800).line(545, 50, 545, 800)
+
+
+def on_white(lines):
+    page = prose(lines)
+    page.marks.insert(0, Page().box(0, 0, 595, 842, 1).marks[0])
+    return page
+
+
+NO_OPEN_ROW = {
+    "a rule in the margin": lambda: prose(PROSE).line(60, 50, 60, 800),
+    "a rule on a background": lambda: on_white(PROSE).line(60, 50, 60, 800),
+    "a frame": lambda: framed(prose(PROSE)),
+    "words struck out": lambda: prose(PROSE).box(100, 85, 60, 1),
+    "lines over it": lambda: open_above(prose(PROSE[:2]), y=300),
+    "a table lower on the page": lambda: grid(AREA, y=300, page=prose(PROSE)),
+}
+
+
+@pytest.mark.parametrize("draw", NO_OPEN_ROW.values(), ids=NO_OPEN_ROW)
+def test_upright_lines_that_are_no_last_row(tmp_path, draw):
+    assert preferred(tmp_path, grid(AREA), draw()).rule == f"page 1 has {REBUILT}"
+
+
+def test_a_row_with_no_border_above_without_a_table_before(tmp_path):
+    assert preferred(tmp_path, prose(PROSE), open_above()).rule == "only running text"

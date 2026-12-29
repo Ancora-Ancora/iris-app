@@ -308,7 +308,7 @@ def _look(page: Any, rebuilt: bool, after_table: bool) -> PageLook:
     loses = ""
     if rebuilt and (table or after_table):
         pieces = pdf_tables.pieces(page, _is_drawn)
-        loses = pdf_tables.loses(pieces, [*words, *marks], after_table=after_table)
+        loses = pdf_tables.loses(page, pieces, [*words, *marks], after_table=after_table)
         words, marks = pdf_tables.rest(pieces, words), pdf_tables.rest(pieces, marks)
     return PageLook(
         _without_marks(page).extract_text() or "",
