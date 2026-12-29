@@ -22,7 +22,7 @@ from iris.schemas.media import ExtractMode
 from iris.schemas.run import AgentRun, StopReason, Turn
 from iris.schemas.tools import RiskLevel, ToolResult
 from iris.tools import build_registry, read_document
-from tests.draw_fixtures import MEDIA, PROSE, pdf, prose, scanned
+from tests.draw_fixtures import MEDIA, PROSE, pdf, prose, scanned, table_page
 
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 PAGE = "Distanza: 115 km\nDurata: 2 ore"
@@ -309,12 +309,22 @@ def test_a_ruled_table_is_looked_at_by_default(desk):
     assert json.loads(desk.read("tabella.pdf").content)["mode"] == "visual"
 
 
+def test_ruled_tables_read_by_their_text_are_not_pages_looked_at(desk):
+    (desk.docs / "tabelle.pdf").write_bytes(pdf([table_page(ruled=True) for _ in range(11)]))
+    refused = desk.read("tabelle.pdf")
+    assert "at most 10" in refused.error and "11" in refused.error
+    desk.setting = {"ruled_tables": ExtractMode.TEXT}
+    read = desk.read("tabelle.pdf")
+    assert read.error is None
+    given = json.loads(read.content)
+    assert (given["mode"], len(given["pages"])) == ("text", 11)
+    assert desk.sent == []
+
+
 @pytest.mark.parametrize("setting, expected", [("text", ExtractMode.TEXT), (None, ExtractMode.VISUAL)])
 @pytest.mark.parametrize("command", [agent_hello, chat, web_command])
 def test_the_commands_follow_the_setting(command, setting, expected, fake_provider, monkeypatch):
-    if setting is None:
-        monkeypatch.delenv("IRIS_RULED_TABLES", raising=False)
-    else:
+    if setting is not None:
         monkeypatch.setenv("IRIS_RULED_TABLES", setting)
 
     class Made(Exception):
