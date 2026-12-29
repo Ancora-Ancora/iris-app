@@ -52,7 +52,7 @@ With `IRIS_RULED_TABLES=text` (by default `visual`, and nothing changes) a ruled
 | the same row can be rebuilt, but something stands beside it, as beside a table | visual, as for words beside a table |
 | after a page with a ruled table, a page begins with a row that has borders at its sides but not all around, as none above, with at most one line of words above it: two or more upright lines of no ruled box, at different places, with words between them | visual, as for a table that cannot be rebuilt |
 
-In the last rule, one upright line, as a rule in the margin, is nothing, nor are two with no words outside them at that height, as a frame around the page or a box of one cell. What only looks like such a row, as a highlighted word near the top of the page, costs what the default does.
+In the last rule, one upright line, as a rule in the margin, is nothing, nor are two with no words outside them at that height, as a frame around the page or a box of one cell. So a last row drawn with only its two outer sides, with no border above and none between its columns, is not seen, and is read as plain text with nothing said. What only looks like such a row, as a highlighted word near the top of the page, costs what the default does.
 
 The rules of columns and images hold for the rest of the page, without its rebuilt tables; a single ruled row or column is no table, and its words are of the rest. When none holds on any page, the Reading is textual and the rule names the first page with a table: `page 1 has a table with borders, rebuilt from its text`. One page that does not pass makes the whole document visual. The choice does not depend on the pages already transcribed, and a Reading asked by name does not change.
 
@@ -102,7 +102,7 @@ The limits. In the first two a value may get wrong headings:
 - a subtotal all in bold that comes first on its page looks like headings, and is given as those of that page and of the pages after;
 - another table whose headings its font does not set apart, also because a total under them is in bold too, first on the page after one with bold headings and with the same columns at the same places, gets the headings of that one, and its own are given as a row; if it is left as plain text, those headings go to the page after it.
 
-In the others the table is not seen to go on, and its first row is given as its headings, though it may hold values; a single last row is given as plain text instead, and with two lines of header or of footer so it is also with `IRIS_RULED_TABLES=text`, with nothing said:
+In the others the table is not seen to go on, and its first row is given as its headings, though it may hold values; a single last row is given as plain text instead, and with two lines of header or of footer, or with one ruled in two or more cells, so it is also with `IRIS_RULED_TABLES=text`, with nothing said:
 
 - there are two lines of header or of footer;
 - two tables side by side both go on;
