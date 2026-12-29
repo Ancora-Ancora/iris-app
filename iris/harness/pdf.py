@@ -57,6 +57,7 @@ class PageLook:
     table: bool  # ruled
     columns: bool
     image_share: float  # of its area
+    loses: str = ""  # what its text would lose of a page with ruled tables, when asked
 
 
 class Pdf:
@@ -78,9 +79,10 @@ class Pdf:
                 rebuilt = ruled.rebuilt(number)
                 yield _look_at(pdf, number, lambda page: _text(page, rebuilt))
 
-    def looks(self, numbers: list[int]) -> Iterator[PageLook]:
-        """Each page when it is asked: whoever has seen enough stops."""
-        return self._pages(numbers, _look)
+    def looks(self, numbers: list[int], *, rebuilt: bool = False) -> Iterator[PageLook]:
+        """Each page when it is asked: whoever has seen enough stops. With `rebuilt`, a page with ruled tables says what its text
+        would lose, and its columns are those of what is outside the tables it can rebuild."""
+        return self._pages(numbers, lambda page: _look(page, rebuilt))
 
     def draw(self, number: int) -> Prepared:
         """The page as an image."""
@@ -290,15 +292,22 @@ def _ordered(box: Any) -> tuple[float, float, float, float]:
     return min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
 
 
-def _look(page: Any) -> PageLook:
+def _look(page: Any, rebuilt: bool) -> PageLook:
     words = page.filter(lambda thing: not _is_mark(thing)).extract_words()
     marks = [{**word, "text": _DRAWN} for word in page.filter(_is_mark).extract_words()]  # not words, but they have their place
+    table = any(pdf_tables.is_table(found) for found in page.find_tables())
+    loses = ""
+    if rebuilt and table:
+        pieces = pdf_tables.pieces(page, _is_drawn)
+        loses = pdf_tables.loses(pieces, [*words, *marks])
+        words, marks = pdf_tables.rest(pieces, words), pdf_tables.rest(pieces, marks)
     return PageLook(
         _without_marks(page).extract_text() or "",
         bool(page.images),
-        any(pdf_tables.is_table(table) for table in page.find_tables()),
+        table,
         _in_columns(words, marks),
-        _image_share(page),
+        _image_share(page),  # no image touches a table that can be rebuilt
+        loses,
     )
 
 

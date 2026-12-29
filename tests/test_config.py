@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from iris.config import ConfigError, PROJECT_ROOT, context_policy, load_settings, require_api_key
+from iris.schemas.media import ExtractMode
 
 
 def load(tmp_path, environ, env_text=None, cli=None):
@@ -323,3 +324,20 @@ def test_context_policy_carries_the_four_values(tmp_path):
         policy.keep_recent,
         policy.max_tool_result_tokens,
     ) == (9000, 0.5, 2, 700)
+
+
+def test_ruled_tables_are_read_visually_by_default(tmp_path):
+    assert load(tmp_path, {}).ruled_tables is ExtractMode.VISUAL
+    assert load(tmp_path, {"IRIS_RULED_TABLES": ""}, "IRIS_RULED_TABLES=\n").ruled_tables is ExtractMode.VISUAL
+
+
+def test_ruled_tables_from_the_environment_and_from_the_file(tmp_path):
+    assert load(tmp_path, {"IRIS_RULED_TABLES": "text"}).ruled_tables is ExtractMode.TEXT
+    assert load(tmp_path, {}, "IRIS_RULED_TABLES=text\n").ruled_tables is ExtractMode.TEXT
+
+
+@pytest.mark.parametrize("value", ["auto", "Text"])
+def test_ruled_tables_not_valid(tmp_path, value):
+    with pytest.raises(ConfigError) as excinfo:
+        load(tmp_path, {"IRIS_RULED_TABLES": value})
+    assert str(excinfo.value) == "IRIS_RULED_TABLES must be visual or text"

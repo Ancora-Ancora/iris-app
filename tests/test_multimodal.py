@@ -6,6 +6,7 @@ import stat
 import pypdfium2
 import pytest
 
+from iris.harness import pdf_tables
 from iris.harness.gateway import ProviderError
 from iris.harness.multimodal import Choice, Readings, UnreadableDocument, choose, extract, media_ref
 from iris.harness.pdf import Pdf
@@ -13,6 +14,7 @@ from iris.harness.scripted import ScriptedProvider, answer
 from iris.schemas.llm import LLMResponse, Usage
 from iris.schemas.media import ExtractMode, PageText
 from tests.draw_fixtures import MEDIA, PROSE, Page, jpeg, pdf, picture, prose
+from tests.test_pdf_tables import AREA, AREA_TEXT, grid
 from PIL import Image
 
 EXPECTED = json.loads((MEDIA / "expected.json").read_text(encoding="utf-8"))
@@ -708,3 +710,142 @@ def test_what_is_typed_out_of_sight_is_not_read(corner, rotate):
     data = pdf([form], corner=corner, crop=f"{50 + left} {300 + low} {500 + left} {600 + low}", rotate=rotate)
     [text] = Pdf(data).texts([1])
     assert sorted("".join(text.split())) == sorted("DentroANNA")  # of a turned page the letters come in another order
+
+
+# The setting `text`: the automatic choice prefers the free Reading of ruled tables.
+
+REBUILT = "a table with borders, rebuilt from its text"
+NOT_REBUILT = "a table that its text cannot rebuild"
+BESIDE = "words beside a table"
+
+
+def merged(**options):
+    return grid([AREA[0], ["Nord e Sud", "", "4"], AREA[2]], without=[("before", 1, 1)], **options)
+
+
+def preferred(tmp_path, *pages):
+    return choose(made(tmp_path, pdf(list(pages))), ruled_tables=TEXT)
+
+
+def in_columns(page, y):
+    for number in range(6):
+        page.text(72, y + number * 14, "colonna di sinistra con testo", 10)
+        page.text(330, y + number * 14, "colonna di destra con testo", 10)
+    return page
+
+
+def test_the_structured_document_is_read_for_free():
+    provider = pages_answered("no")
+    result = extract(fixture("tabella.pdf"), provider=provider, ruled_tables=TEXT)
+    assert (result.mode_used, result.rule) == (TEXT, f"page 1 has {REBUILT}")
+    assert TABLE in result.content and provider.requests == []
+    assert result.cost_hint.requests == 0
+    assert choose(fixture("tabella.pdf"), ruled_tables=TEXT) == Choice(TEXT, f"page 1 has {REBUILT}", 1)
+
+
+def test_the_textual_choice_names_the_first_page_with_a_table(tmp_path):
+    choice = preferred(tmp_path, prose(PROSE), grid(AREA), grid(AREA))
+    assert choice == Choice(TEXT, f"page 2 has {REBUILT}", 2)
+
+
+def test_a_table_that_cannot_be_rebuilt(tmp_path):
+    choice = preferred(tmp_path, prose(PROSE), merged())
+    assert choice == Choice(VISUAL, f"page 2 has {NOT_REBUILT}", 2, (1, 2))
+
+
+def test_one_page_that_does_not_pass_makes_all_visual(tmp_path):
+    provider = pages_answered("uno", "due", "tre")
+    ref = made(tmp_path, pdf([grid(AREA), merged(), grid(AREA)]))
+    result = extract(ref, provider=provider, ruled_tables=TEXT)
+    assert (result.mode_used, result.rule) == (VISUAL, f"page 2 has {NOT_REBUILT}")
+    assert len(provider.requests) == 3
+
+
+BESIDES = {
+    "words": lambda: grid(AREA).text(420, 140, "vedi nota"),
+    "a mark": lambda: grid(AREA).mark(420, 140, "4"),
+    "another table": lambda: grid([["a", "b"], ["c", "d"]], x=420, width=50, page=grid(AREA)),
+    "a single row": lambda: grid([["a", "b"]], x=420, width=50, page=grid(AREA)),
+}
+
+
+@pytest.mark.parametrize("draw", BESIDES.values(), ids=BESIDES)
+def test_something_beside_a_table(tmp_path, draw):
+    choice = preferred(tmp_path, draw())
+    assert (choice.mode, choice.rule) == (VISUAL, f"page 1 has {BESIDE}")
+
+
+def test_a_table_not_rebuilt_is_said_before_what_is_beside_one(tmp_path):
+    page = merged(y=300, page=grid(AREA).text(420, 140, "nota"))
+    assert preferred(tmp_path, page).rule == f"page 1 has {NOT_REBUILT}"
+
+
+NOT_BESIDE = {
+    "a line close over and under": lambda: grid(AREA).text(420, 91, "Sopra").text(420, 184, "Sotto"),
+    "a line that grazes the border": lambda: grid(AREA).text(100, 99, "Sopra"),
+    "a single row away": lambda: grid([["a", "b"]], y=300, page=grid(AREA)),
+}
+
+
+@pytest.mark.parametrize("draw", NOT_BESIDE.values(), ids=NOT_BESIDE)
+def test_what_is_over_or_under_a_table_is_not_beside_it(tmp_path, draw):
+    assert preferred(tmp_path, draw()).rule == f"page 1 has {REBUILT}"
+
+
+@pytest.mark.parametrize(
+    ("draw", "why"),
+    [
+        (lambda: in_columns(grid(AREA), 300), "page 1 has text in columns"),
+        (lambda: grid(AREA).image(picture(["x"]), 72, 300, 450, 350), "images fill over a fifth of page 1"),
+    ],
+    ids=["columns", "images"],
+)
+def test_the_rest_of_the_page(tmp_path, draw, why):
+    choice = preferred(tmp_path, draw())
+    assert (choice.mode, choice.rule) == (VISUAL, why)
+
+
+def test_with_the_default_nothing_more_is_looked_at(tmp_path, monkeypatch):
+    def looked(*args):
+        raise AssertionError("the tables were looked at")
+
+    monkeypatch.setattr(pdf_tables, "pieces", looked)
+    for page in (grid(AREA), merged()):
+        assert choose(made(tmp_path, pdf([page]))).rule == "page 1 has a table"
+
+
+@pytest.mark.parametrize(
+    ("name", "mode", "why"),
+    [
+        ("lineare.pdf", TEXT, "only running text"),
+        ("appunti.png", VISUAL, "it is an image"),
+        ("scansione.pdf", VISUAL, "page 1 is an image without text"),
+        ("tabella.pdf", TEXT, f"page 1 has {REBUILT}"),
+        ("senza-bordi.pdf", VISUAL, "page 1 has text in columns"),
+        ("figura.pdf", VISUAL, "images fill over a fifth of page 1"),
+    ],
+)
+def test_the_automatic_choice_that_prefers_the_free_reading(name, mode, why):
+    choice = choose(fixture(name), ruled_tables=TEXT)
+    assert (choice.mode, choice.rule) == (mode, why)
+
+
+def test_pages_already_paid(tmp_path):
+    readings = Readings(tmp_path / "r")
+    extract(fixture("tabella.pdf"), provider=pages_answered(TABLE), model="m", readings=readings)
+    provider = pages_answered("no")
+    options = {"provider": provider, "model": "m", "readings": readings}
+    free = extract(fixture("tabella.pdf"), ruled_tables=TEXT, **options)
+    assert (free.mode_used, free.content) == (TEXT, f"Vendite per area\n\n{TABLE}")
+    paid = extract(fixture("tabella.pdf"), ruled_tables=VISUAL, **options)
+    assert (paid.mode_used, paid.content, paid.cost_hint.kept) == (VISUAL, TABLE, True)
+    assert provider.requests == []
+
+
+def test_asked_by_name(tmp_path):
+    provider = pages_answered("letto")
+    ref = made(tmp_path, pdf([grid(AREA)]))
+    result = extract(ref, VISUAL, provider=provider, ruled_tables=TEXT)
+    assert (result.mode_used, result.rule, len(provider.requests)) == (VISUAL, "as asked", 1)
+    for setting in (VISUAL, TEXT):
+        assert extract(ref, TEXT, ruled_tables=setting).content == AREA_TEXT

@@ -118,6 +118,31 @@ def headed(found: list[Piece], before: Begun | None) -> tuple[list[Rebuilt], Beg
     return rebuilt, left if found else None
 
 
+def loses(found: list[Piece], words: list[dict]) -> str:
+    """What the text of a page with these pieces would lose, for the choice of the Reading, or nothing; `words` are its words and
+    the marks of its symbol fonts."""
+    if any(piece.is_table and piece.rows is None for piece in found):
+        return "a table that its text cannot rebuild"
+    for table in _tables(found):
+        _, top, _, bottom = table.box
+        if any(top <= _middle(word) <= bottom and not _is_of(word, table.box) for word in words) or any(
+            min(bottom, other.box[3]) - max(top, other.box[1]) > _SLACK for other in found if other is not table
+        ):
+            return "words beside a table"
+    return ""
+
+
+def rest(found: list[Piece], words: list[dict]) -> list[dict]:
+    """The words that are of no table that can be rebuilt."""
+    tables = _tables(found)
+    return [word for word in words if not any(_is_of(word, table.box) for table in tables)]
+
+
+def _tables(found: list[Piece]) -> list[Piece]:
+    """The tables, for the choice of the Reading, that can be rebuilt: a single row is none, though it may go on from the page before."""
+    return [piece for piece in found if piece.is_table and piece.rows is not None]
+
+
 def text(page: Any, rebuilt: list[Rebuilt]) -> str:
     """The text of a page with its tables rebuilt, each given with its headings and its rows, in the order of `pieces`."""
     taken = {

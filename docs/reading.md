@@ -15,10 +15,21 @@ A PDF can be read in two ways, an image and a text file in one.
 |---|---|---|---|
 | the file is an image | – | visual | there is no text to take |
 | a page has an image and no text | no visible character | visual | it is a scan |
-| a page has a ruled table | at least 2 rows and 2 columns | visual | as text, a value loses its row and its column |
+| a page has a ruled table | at least 2 rows and 2 columns | visual | as text, a value may lose its row and its column; with `IRIS_RULED_TABLES=text`, see below |
 | a page has text in columns | an empty strip at least 12 points wide, in common to 3 successive lines | visual | tables without lines, and columns whose lines the text would mix; the mark of a list is not a column, nor are the numbers that count the lines, 1, 2, 3, before words (see below) |
 | images fill part of a page | over a fifth of its area, together | visual | it may say what the text does not |
 | none of these | – | textual | looking would cost more and tell no more |
+
+### Ruled tables read for free
+
+With `IRIS_RULED_TABLES=text` (by default `visual`, and nothing changes) a ruled table does not ask for the model. In place of the rule of the ruled table, after that of the image without text and before those of columns and images:
+
+| Rule | Reading |
+|---|---|
+| a page has a ruled table that its text cannot rebuild (see *Tables with borders*) | visual |
+| a page has words beside a table: a word, or a mark of a symbol font, at the height of a table that is rebuilt and outside it, or another ruled box, table or not, that shares more than a point of height with it | visual |
+
+The rules of columns and images hold for the rest of the page, without its rebuilt tables; a single ruled row or column is no table, and its words are of the rest. When none holds on any page, the Reading is textual and the rule names the first page with a table: `page 1 has a table with borders, rebuilt from its text`. One page that does not pass makes the whole document visual. The choice does not depend on the pages already transcribed, and a Reading asked by name does not change.
 
 What stands before the words, first in its line or after the number of the line, may be the mark of a list or a column of a table. It is a column when the text would lose what its place says:
 
@@ -38,7 +49,7 @@ A list marked with a symbol font (Wingdings, Dingbats) on lines with a number in
 
 The thresholds are constants of `iris/harness/multimodal.py` and `iris/harness/pdf.py`; the tests hold them on the documents of `tests/fixtures/media`.
 
-One choice for the whole document: a long text with one table is all looked at. When only some pages matter, ask for those: the rule is applied to them alone.
+One choice for the whole document: by default a long text with one table is all looked at. When only some pages matter, ask for those: the rule is applied to them alone.
 
 ## Tables with borders
 
