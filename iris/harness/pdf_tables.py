@@ -29,7 +29,7 @@ class Piece:
     columns: tuple[float, ...]  # the vertical borders, from the left: of a table left alone too
     rows: tuple[tuple[str, ...], ...] | None  # cells joined and escaped; None: it cannot be rebuilt
     is_table: bool  # not a single row, nor a single column
-    set_apart: bool  # the font of its first row is not that of the rows under it
+    apart: tuple[bool, ...] | None  # for each column that can tell, whether the font of the first row is none of those under it; None: unknown
     above: int  # lines of words over it
     below: int  # and under it
 
@@ -64,13 +64,12 @@ def pieces(page: Any, is_drawn: Callable[[dict], bool]) -> list[Piece]:
         box = table.bbox
         alone = not any(other is not table and _overlap(box, other.bbox) for other in tables)
         clear = not any(_touch(_box(image), box) for image in page.images) and not any(_is_of(char, box) for char in drawn)
-        held = _held(page, table, words) if alone and clear else None
-        rows = _rows(held) if held else None
+        rows = _rows(page, table, words) if alone and clear else None
         around = [word for word in words if not _is_of(word, box)]
         columns = tuple(sorted({cell[0] for cell in table.cells} | {box[2]}))
         above = len(lines([word for word in around if _middle(word) < box[1]]))
         below = len(lines([word for word in around if _middle(word) > box[3]]))
-        found.append(Piece(box, columns, rows, is_table(table), bool(held and rows) and _is_set_apart(held), above, below))
+        found.append(Piece(box, columns, rows, is_table(table), _apart(table, words) if alone else None, above, below))
     return sorted(found, key=lambda piece: (round(piece.box[1], 3), piece.box[0]))  # rounded: one height may come as two sums
 
 
@@ -102,11 +101,15 @@ def headed(found: list[Piece], before: Begun | None) -> tuple[list[Rebuilt], Beg
     for piece in found:
         begun = before if before and goes_on(piece, before) else None
         rows = piece.rows
-        if rows and (not begun or piece.set_apart or rows[0] == begun.first):
+        in_part = any(piece.apart or ())
+        whole = in_part and all(piece.apart or ())
+        if rows and (not begun or whole or rows[0] == begun.first):
             headings, body = rows[0], rows[1:]
-            left = Begun(piece.columns, piece.below, headings, piece.set_apart or bool(begun and begun.set_apart))
+            left = Begun(piece.columns, piece.below, headings, in_part or bool(begun and begun.set_apart))
         else:
             first, set_apart = (begun.first, begun.set_apart) if begun else (None, False)
+            if in_part or not (rows or piece.apart):  # a value in bold, or headings; left as text, it may be another table
+                first, set_apart = None, False
             headings, body = first if first and set_apart else ("",) * (len(piece.columns) - 1), rows
             left = Begun(piece.columns, piece.below, first, set_apart)
         if rows and len(rows[0]) >= TABLE_COLUMNS and (begun or len(rows) >= TABLE_ROWS):
@@ -160,8 +163,8 @@ def _markdown(headings: tuple[str, ...], rows: tuple[tuple[str, ...], ...]) -> s
     return "\n".join([written[0], "|" + "---|" * len(headings), *written[1:]])
 
 
-def _held(page: Any, table: Any, words: list[dict]) -> list[list[list[dict]]] | None:
-    """The words of each cell of each row, or None when they cannot be told for certain."""
+def _rows(page: Any, table: Any, words: list[dict]) -> tuple[tuple[str, ...], ...] | None:
+    """What each cell says, or None when it cannot be told for certain."""
     grid = [row.cells for row in table.rows]
     if not _is_whole(grid, table.bbox) or _has_drawing(page, table):
         return None
@@ -169,39 +172,47 @@ def _held(page: Any, table: Any, words: list[dict]) -> list[list[list[dict]]] | 
     for word in words:
         if not _is_of(word, table.bbox):
             continue
-        cell = next((cell for cell in held if _has_middle(cell, word)), None)
-        if cell is None or not _is_inside(_box(word), cell, _SLACK) or any(_is_turned(char) for char in word["chars"]):
+        cell = next((cell for cell in held if _is_in(word, cell)), None)
+        if cell is None:
             return None
         held[cell].append(word)
     if not any(held.values()):
         return None
-    return [[held[cell] for cell in row] for row in grid]
-
-
-def _rows(held: list[list[list[dict]]]) -> tuple[tuple[str, ...], ...] | None:
-    """What each cell says, or None when two rows may be one."""
     rows = []
-    for row in held:
-        written = [lines(cell) for cell in row]
+    for row in grid:
+        written = [lines(held[cell]) for cell in row]
         if sum(len(cell) > 1 for cell in written) > 1:  # they may be rows with no line between them
             return None
         rows.append(tuple(_joined(cell) for cell in written))
     return tuple(rows)
 
 
-def _is_set_apart(held: list[list[list[dict]]]) -> bool:
-    """Whether in some column the first row has a font that no row under it has. The first column does not tell: the names of the
-    rows are often in bold."""
-    for first, *under in list(zip(*held))[1:]:
-        fonts, others = _fonts([first]), _fonts(under)
-        if fonts and others and not any(name == other and abs(size - its) < _SAME_SIZE for name, size in fonts for other, its in others):
-            return True
-    return False
+def _apart(table: Any, words: list[dict]) -> tuple[bool, ...] | None:
+    """For each column after the first with words both in the first row and under it, whether none of the fonts of the first is under
+    it: the names of the rows are often in bold. None when the first row cannot be told for certain. It is asked of a table left alone
+    too: under the first row, what is not in a cell of one column is passed over."""
+    box = table.bbox
+    first, *under = [row.cells for row in table.rows]
+    if first[0] is None or not _is_whole([first], (*box[:3], first[0][3])):
+        return None
+    inside = [word for word in words if _is_of(word, box)]
+    held = [[word for word in inside if _is_in(word, cell)] for cell in first]
+    if sum(map(len, held)) < sum(_middle(word) < first[0][3] for word in inside):
+        return None
+    if sum(len(lines(cell)) > 1 for cell in held) > 1:  # it may be several rows
+        return None
+    apart = []
+    for column in range(1, len(first)):
+        cells = [row[column] for row in under if row[column] and abs(row[column][2] - first[column][2]) <= _SLACK]
+        fonts, others = _fonts(held[column]), _fonts([word for word in inside if any(_is_in(word, cell) for cell in cells)])
+        if fonts and others:
+            apart.append(not any(name == other and abs(size - its) < _SAME_SIZE for name, size in fonts for other, its in others))
+    return tuple(apart)
 
 
-def _fonts(cells: list[list[dict]]) -> set[tuple[str, float]]:
+def _fonts(words: list[dict]) -> set[tuple[str, float]]:
     """The name and the size of each font of the words."""
-    return {(_SUBSET.sub("", str(char["fontname"])), char["size"]) for cell in cells for word in cell for char in word["chars"]}
+    return {(_SUBSET.sub("", str(char["fontname"])), char["size"]) for word in words for char in word["chars"]}
 
 
 def _joined(cell: list[list[dict]]) -> str:
@@ -285,6 +296,11 @@ def _has_middle(cell: Box, word: dict) -> bool:
     """Whether the word stands in the cell: a thin one near a border is within the slack of two. What starts on a border is after it."""
     x0, top, x1, bottom = _box(word)
     return cell[0] <= (x0 + x1) / 2 < cell[2] and cell[1] <= (top + bottom) / 2 < cell[3]
+
+
+def _is_in(word: dict, cell: Box) -> bool:
+    """Whether the word is of the cell for certain."""
+    return _has_middle(cell, word) and _is_inside(_box(word), cell, _SLACK) and not any(_is_turned(char) for char in word["chars"])
 
 
 def _middle(word: dict) -> float:

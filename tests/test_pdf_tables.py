@@ -278,6 +278,13 @@ def test_bold_names_of_the_rows_are_not_headings():
     assert second == written(EMPTY, MORE)
 
 
+@pytest.mark.parametrize("bold", [(0,), ()])
+def test_one_value_in_bold(bold):
+    page = grid([["Est", "", "5"], MORE[1]]).text(LEFT + ACROSS + 8, TOP + 16, "Marta", bold=True)
+    _, second, third = whole_and_alone(grid(AREA, bold=bold), page, grid(LAST))
+    assert (second, third) == (written(EMPTY, MORE), written(EMPTY, LAST))
+
+
 def test_a_size_that_comes_as_two_sums_is_one():
     """The size of a character is the distance of its top from its foot, which changes in the last decimals with its place."""
     rows, page = [*MORE, LAST[0]], grid([EMPTY] * 3, y=310)
@@ -376,6 +383,22 @@ def test_another_table_that_goes_on():
 def test_a_piece_that_cannot_be_rebuilt_in_between():
     _, second, third = whole_and_alone(grid(AREA, bold=(0,)), grid(MORE).line(190, 118, 215, 118), grid(LAST))
     assert (second, third) == ("Est Marta 5\nOvest Ugo 2", written(HEADINGS, LAST))
+
+
+PERHAPS_ANOTHER = {
+    "headings in bold": lambda: grid([["Zona", "Capo", "Addetti"], *MORE], bold=(0,)).line(190, 142, 215, 142),
+    "headings over two columns": lambda: grid([["Zona", "Persone", ""], *MORE], without=[("before", 0, 2)]),
+    "a row alone": lambda: grid(MORE[:1]).line(190, 118, 215, 118),
+    "a word over a border in the first row": lambda: grid(MORE).text(170, 116, "Rossi"),
+    "rows without lines in the first": lambda: grid([["Zona\nEst", "Capo\nMarta", "Ore\n5"], MORE[1]]),
+}
+
+
+@pytest.mark.parametrize("draw", PERHAPS_ANOTHER.values(), ids=PERHAPS_ANOTHER)
+def test_a_piece_that_may_be_of_another_table_hands_over_nothing(draw):
+    _, second, third = whole_and_alone(grid(AREA, bold=(0,)), draw(), grid(LAST))
+    assert "|" not in second
+    assert third == written(EMPTY, LAST)
 
 
 def test_a_table_that_begins_with_a_piece_that_cannot_be_rebuilt():
