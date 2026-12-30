@@ -1,4 +1,4 @@
-"""The way in to a Run: one request of the person, pursued by the agent of the framework."""
+"""The way in to a Run: one request of the person, pursued on the complete harness of the framework."""
 
 from collections.abc import Callable
 
@@ -41,11 +41,13 @@ class AgentLoop:
         self._images = images
 
     def run(self, user_message: Content) -> AgentRun:
-        from iris.harness.agent import build_agent  # the framework is slow to import
+        from iris.harness.deep_agent import build_deep_agent  # the framework is slow to import
 
-        agent = build_agent(
+        agent = build_deep_agent(
+            [],
             self._registry,
             "",  # the Context holds it
+            [],
             provider=self._provider,
             gate=self._gate,
             context=self._context,
