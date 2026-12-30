@@ -197,8 +197,9 @@ def test_different_values_of_before_are_not_laid_on_the_harness():
 def test_the_report_says_what_its_values_depend_on():
     measured_part = written(made_up(*BASE), made_up(*BASE), None).split("## What is measured")[1].split("## Tokens")[0]
     [sentence] = [line for line in measured_part.split(". ") if "the same at each run" in line]
-    for condition in ("same cases", "same identity (`SOUL.md`)", "same `IRIS_*` settings"):
+    for condition in ("same cases", "same Mode", "Identity", "Skills", "same `IRIS_*` settings"):
         assert condition in sentence
+    assert "SOUL.md" not in sentence
 
 
 def test_a_case_that_fails(monkeypatch, tmp_path, out, capsys):

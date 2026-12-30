@@ -557,7 +557,8 @@ provider and its key, as the chat does.
 - `Impostazioni` changes the Mode of the open conversation, from the next request: messages, `Archivio`,
   memory and approvals stay (see [Modes and Skills](#modes-and-skills)). The name of the Mode is at the
   top of the page, and a line in the thread marks where it changed. A change is refused while IRIS works
-  or waits for your answer, while the conversation could not be saved, or for a Mode that cannot be read.
+  or waits for your answer, while the conversation could not be saved, when the choice cannot be saved, or for
+  a Mode that cannot be read.
 - The choice is kept in `IRIS_DB` for the Owner and holds when the command starts again. `--mode` and
   `IRIS_MODE` win over it, at each start; a kept Mode that cannot be used any more gives one warning and
   the default one.

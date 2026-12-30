@@ -101,9 +101,10 @@ _MODEL = "simulato"
 _DATE_LINE = re.compile(r"\ACurrent date and time: [^\n]*\n\n")  # what the Context puts before the request
 # What a request may hold besides the longer prompt of the two Modes and the Tools added to the plain
 # ones, which are counted in `demo_live`. Measured in both Modes on random samples of the 5040 orders of
-# the seven requests: at 3700 all 800 summarise and none restarts, nor do twenty requests in a row or a
-# Skill asked again. In samples of 150, at 3300 and 3400 a Skill asked after twenty requests restarts, at
-# 4000 nothing is amiss, at 4100 some orders of the personal Mode are not summarised.
+# the seven requests, without documents, files and workspace: at 3700 all 800 summarise and none
+# restarts, nor do twenty requests in a row or a Skill asked again. In samples of 150, at 3300 and 3400 a
+# Skill asked after twenty requests restarts, at 4000 nothing is amiss, at 4100 some orders of the
+# personal Mode are not summarised.
 _BUDGET = 3700
 # A loaded Skill is long: with the usual six latest messages kept whole, asking for it again restarts.
 _KEEP_RECENT = 4
