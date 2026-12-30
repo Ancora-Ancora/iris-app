@@ -99,8 +99,9 @@ def _with_parted(found: list[Piece], boxes: list[Piece], words: list[dict]) -> l
         first = run[0]
         x0, top, x1, bottom = zip(*(piece.box for piece in run))
         columns = max((piece.columns for piece in run), key=len)  # those of the others are fewer, if merged
-        # headings under the first piece, or merged cells in it: it may be another table
-        apart = any(piece.apart for piece in run) or (first.apart if len(first.columns) == len(columns) else None)
+        # any piece may be of another table: one that cannot be told, as a single row or a band, or the first with merged cells, leaves it unknown
+        told = None not in [piece.apart for piece in run] and len(first.columns) == len(columns)
+        apart = any(piece.apart for piece in run) if told else None
         below = max(run, key=lambda piece: piece.box[3]).below
         whole.append(Piece((min(x0), min(top), max(x1), max(bottom)), columns, None, True, apart, False, first.above, below))
     return sorted(whole, key=_place)

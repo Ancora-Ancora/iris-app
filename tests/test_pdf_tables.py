@@ -370,12 +370,31 @@ def test_a_double_line_leaves_the_other_tables():
     assert text.count("|---|---|---|") == 1 and text.endswith(AREA_TEXT)
 
 
+THIRD = [["Est", "Rita", "5"], ["Ovest", "Ugo", "6"]]
+THIRD_ROWS = "|---|---|---|\n| Est | Rita | 5 |\n| Ovest | Ugo | 6 |"
+
+
 def test_headings_over_a_page_with_a_double_line():
     """The two pieces are one table that goes on, and hand over what they were given."""
-    last = [["Est", "Rita", "5"], ["Ovest", "Ugo", "6"]]
-    _, second, third = texts(grid(AREA, bold=[0]), parted(AREA[1:], [TOTAL]), grid(last))
+    _, second, third = texts(grid(AREA, bold=[0]), parted(AREA[1:], [TOTAL, ["Media", "", "5"]]), grid(THIRD))
     assert "|" not in second
-    assert third == "| Area | Capo | Persone |\n|---|---|---|\n| Est | Rita | 5 |\n| Ovest | Ugo | 6 |"
+    assert third == f"| Area | Capo | Persone |\n{THIRD_ROWS}"
+
+
+TWO_LINES = [["Zona\ngeografica", "Resp.\ndi zona", "Budget"], ["Sud", "Ada", "500"]]
+UNTOLD = {
+    "headings of two lines": lambda: grid(TWO_LINES, y=TOP + 2 * DOWN + 5, bold=[0], page=grid(AREA[1:])),
+    "a single row": lambda: parted(AREA[1:], [TOTAL]),
+    "a band": lambda: parted(AREA[1:], BAND, AREA[1:]),
+}
+
+
+@pytest.mark.parametrize("draw", UNTOLD.values(), ids=UNTOLD)
+def test_no_headings_over_a_page_with_a_part_that_cannot_be_told(draw):
+    """Under a double line it may be another table, and the headings its own."""
+    _, second, third = texts(grid(AREA, bold=[0]), draw(), grid(THIRD))
+    assert "|" not in second
+    assert third == f"|  |  |  |\n{THIRD_ROWS}"
 
 
 @pytest.mark.parametrize("parts", [(AREA[1:], SUMS), (SUMS, AREA[1:])], ids=["under", "over"])
