@@ -25,6 +25,7 @@ dependencies = [
   "reportlab>=5.2,<6",
   "python-docx>=1.2,<2",
   "markdown-it-py>=4.4,<5",
+  "pyyaml>=6,<7",
 ]
 
 [project.optional-dependencies]
@@ -35,6 +36,7 @@ include = ["iris*"]
 
 [tool.setuptools.package-data]
 "iris.web" = ["static/*"]
+"iris.skills" = ["*/SKILL.md", "*/resources/*"]
 "iris" = ["demo_files/*", "fonts/*"]
 
 [tool.pytest.ini_options]
