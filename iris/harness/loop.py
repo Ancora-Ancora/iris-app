@@ -1,4 +1,7 @@
-"""The way in to a Run: one request of the person, pursued by the agent of the framework."""
+"""The way in to a Run: one request of the person, pursued on a harness of the framework.
+
+The complete one, but where the minimal one is asked for, to compare the two.
+"""
 
 from collections.abc import Callable
 
@@ -27,6 +30,7 @@ class AgentLoop:
         budget: RunBudget | None = None,
         model: str = "",
         images: Images = open_image,
+        minimal: bool = False,
     ) -> None:
         """`budget` is charged with each request, at the price of `model`; it may be replaced
         between two Runs, since one that is used up never opens again. `images` gives the copy to send of an image."""
@@ -39,20 +43,26 @@ class AgentLoop:
         self.budget = budget
         self._model = model
         self._images = images
+        self._minimal = minimal
 
     def run(self, user_message: Content) -> AgentRun:
-        from iris.harness.agent import build_agent  # the framework is slow to import
+        given = {
+            "provider": self._provider,
+            "gate": self._gate,
+            "context": self._context,
+            "controller": self._controller,
+            "on_turn": self._on_turn,
+            "budget": self.budget,
+            "model": self._model,
+            "images": self._images,
+        }
+        # Imported here: the framework is slow to import. The system prompt is empty: the Context holds it.
+        if self._minimal:
+            from iris.harness.agent import build_agent
 
-        agent = build_agent(
-            self._registry,
-            "",  # the Context holds it
-            provider=self._provider,
-            gate=self._gate,
-            context=self._context,
-            controller=self._controller,
-            on_turn=self._on_turn,
-            budget=self.budget,
-            model=self._model,
-            images=self._images,
-        )
+            agent = build_agent(self._registry, "", **given)
+        else:
+            from iris.harness.deep_agent import build_deep_agent
+
+            agent = build_deep_agent([], self._registry, "", [], **given)
         return agent.invoke([Message("user", user_message)])

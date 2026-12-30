@@ -1,7 +1,8 @@
 """The agent of the framework behind the loop: LangChain decides when to ask again, IRIS the rest.
 
-The only module that knows the framework. The model is reached through `LLMProvider`, the tools
-through `handle_calls`, and each request is the Context built by the `ContextManager`.
+The only module that knows the framework, with `deep_agent.py`, which builds the same Agent on the
+complete harness. The model is reached through `LLMProvider`, the tools through
+`handle_calls`, and each request is the Context built by the `ContextManager`.
 """
 
 from __future__ import annotations
@@ -271,9 +272,15 @@ def _never(**arguments: Any) -> None:
 
 
 class Agent:
-    """Pursues requests of one Conversation; made by `build_agent`."""
+    """Pursues requests of one Conversation; made by `build_agent` or `build_deep_agent`.
 
-    def __init__(self, parts: _Parts, checkpointer: BaseCheckpointSaver | None, keeps: bool) -> None:
+    `make_graph` is `create_agent`, or a function that takes the same arguments.
+    """
+
+    def __init__(
+        self, make_graph: Callable[..., Any], parts: _Parts, checkpointer: BaseCheckpointSaver | None, keeps: bool
+    ) -> None:
+        self._make_graph = make_graph
         self._parts = parts
         self._checkpointer = checkpointer
         self._keeps = keeps
@@ -288,7 +295,7 @@ class Agent:
             StructuredTool(name=s.name, description=s.description, args_schema=s.parameters, func=_never)
             for s in self._parts.registry.specs()
         ]
-        graph = create_agent(
+        graph = self._make_graph(
             _Bridge(run),
             tools,
             middleware=[_RunMiddleware(run)],
@@ -312,6 +319,29 @@ class Agent:
         return run.ended
 
 
+def agent_on(
+    make_graph: Callable[..., Any],
+    tools: ToolRegistry,
+    system_prompt: str,
+    checkpointer: BaseCheckpointSaver | None,
+    provider: LLMProvider,
+    gate: ApprovalGate,
+    context: ContextManager | None,
+    controller: TurnController | None,
+    on_turn: Callable[[Turn], None] | None,
+    budget: RunBudget | None,
+    model: str,
+    images: Images,
+) -> Agent:
+    """What the builders share: they differ only in the function that makes the graph."""
+    own = context is None
+    parts = _Parts(
+        provider, tools, gate, ContextManager(system_prompt) if own else context,
+        controller or TurnController(), on_turn, budget, model, images,
+    )
+    return Agent(make_graph, parts, checkpointer, keeps=own)
+
+
 def build_agent(
     tools: ToolRegistry,
     system_prompt: str,
@@ -326,16 +356,14 @@ def build_agent(
     model: str = "",
     images: Images = open_image,
 ) -> Agent:
-    """An Agent on the framework.
+    """An Agent on the minimal harness of the framework.
 
     With a `context` the system prompt is the one it holds, and the caller keeps each finished Run
     in it; without, the Agent has its own. `checkpointer`, when given, holds the steps of
     the Run in progress: never the Conversation, which is the Context's. `images` gives the copy
     to send of an image by its name.
     """
-    own = context is None
-    parts = _Parts(
-        provider, tools, gate, ContextManager(system_prompt) if own else context,
-        controller or TurnController(), on_turn, budget, model, images,
+    return agent_on(
+        create_agent, tools, system_prompt, checkpointer,
+        provider, gate, context, controller, on_turn, budget, model, images,
     )
-    return Agent(parts, checkpointer, keeps=own)

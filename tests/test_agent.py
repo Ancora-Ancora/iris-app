@@ -121,8 +121,9 @@ def test_no_tracer_whatever_the_environment_asks(monkeypatch):
 def test_only_one_module_knows_the_framework():
     from pathlib import Path
 
-    names = {p.name for p in Path("iris").rglob("*.py") if "import lang" in p.read_text() or "from lang" in p.read_text()}
-    assert names == {"agent.py"}
+    ways = [f"{word} {package}" for word in ("import", "from") for package in ("lang", "deepagents")]
+    names = {p.name for p in Path("iris").rglob("*.py") if any(way in p.read_text() for way in ways)}
+    assert names == {"agent.py", "deep_agent.py"}
 
 
 @pytest.mark.parametrize("messages", [[], [Message("assistant", "x")], [Message("user", "a"), Message("user", "b")]])

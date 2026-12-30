@@ -64,10 +64,14 @@ On our development host Python 3.14.4 crashes at random (segmentation fault in t
 collector, with or without IRIS code); the same suite on 3.13 does not.
 
 As an alternative to the editable install, `pip install -r requirements.txt` installs the
-dependencies (`openai`, `anthropic`, `pydantic`, `jsonschema`, `fastapi`, `uvicorn`, `langchain`, `langgraph`, `chromadb`, `pdfplumber`, `pillow`, `pytest`, `httpx2`).
+dependencies (`openai`, `anthropic`, `pydantic`, `jsonschema`, `fastapi`, `uvicorn`, `langchain`, `langgraph`, `deepagents`, `chromadb`, `pdfplumber`, `pillow`, `pytest`, `httpx2`).
 
-Runtime dependencies: `openai`, `anthropic`, `pydantic`, `jsonschema`, `fastapi`, `uvicorn`, `langchain`, `langgraph` and `chromadb` (these three at exact versions, like LangChain's own `langchain-core`, `langgraph-checkpoint` and `langsmith`), `pdfplumber` (reads PDFs, with `pypdfium2`, which it brings, to draw them) and `pillow` (images). Dev
+Runtime dependencies: `openai`, `anthropic`, `pydantic`, `jsonschema`, `fastapi`, `uvicorn`, `langchain`, `langgraph`, `deepagents` and `chromadb` (these four at exact versions, like LangChain's own `langchain-core`, `langgraph-checkpoint` and `langsmith`), `pdfplumber` (reads PDFs, with `pypdfium2`, which it brings, to draw them) and `pillow` (images). Dev
 dependencies: `pytest`, `httpx2`. Nothing else.
+
+`deepagents` (0.7.56) is the frame of the agent loop. It brings the Google and Anthropic components of
+LangChain, about 27 MB, which IRIS never imports. Its own parts (files, sub-agents, summaries) are off: the model is offered
+only the tools of IRIS.
 
 ## Configuration
 
@@ -440,6 +444,7 @@ Is it done, and is it right (`06-verification-b`):
 .venv/bin/python -m iris.runtime.verification               # the cases of evals/, simulated model, no key
 .venv/bin/python -m iris.runtime.verification --dir FOLDER  # other cases
 .venv/bin/python -m iris.runtime.verification --live        # the configured model: it costs money
+.venv/bin/python -m iris.runtime.verification --minimal     # on the minimal harness instead of the complete one
 .venv/bin/python -m iris.runtime.verification --trace 3f2a  # one run of the reports, turn by turn
 .venv/bin/python -m iris.agent_hello --verify "Salva una nota: latte"   # is it done as declared?
 .venv/bin/python -m iris.demo_verifica percorso             # the right answer by the wrong path, no key
@@ -459,6 +464,19 @@ Is it done, and is it right (`06-verification-b`):
 - In the page `Valutazioni` shows the latest twenty reports, read only.
 - Every time the suite writes a new report in `reports/` (git-ignored), with the runs whole. They are not among the
   runs of `iris.runtime.telemetry`, nor is what they cost.
+
+What the complete harness costs or saves (`09-deep-agent-skills-a`):
+
+```bash
+.venv/bin/python -m iris.runtime.compare_harness             # both harnesses, simulated, no key; writes docs/harness-migration.md
+.venv/bin/python -m iris.runtime.compare_harness --out FILE  # the report elsewhere
+```
+
+- IRIS runs on the complete harness, deepagents. The minimal one, LangChain's `create_agent`, is there only for the suite and
+  for this measure.
+- For each case it compares the tokens of the largest context and of all of them together; the time is told as a cost.
+  The report is [docs/harness-migration.md](docs/harness-migration.md).
+- When a case fails or cannot be read it exits with 1, and the report there stays as it is.
 
 Which way of cutting the documents serves the tables (`08-multimodal-c`):
 
@@ -737,7 +755,7 @@ yet run.
 | 06-verification-b, page | view `Valutazioni`: the latest twenty reports, each with its cases | `iris/web/view.py`, `iris/web/server.py`, `iris/web/static/` | `tests/test_web_reports.py` |
 | 06-verification R9–R13 / AC9–AC15 | a goal declared finished is checked: evidence, checks, judge | `iris/verification/` | `tests/test_verification.py`, `tests/test_suite_command.py` |
 | 06-verification R1–R5, R8 / AC1–AC6, AC8 | cases on result and path, suite, reports | `evals/`, `iris/schemas/eval.py`, `iris/runtime/verification.py`, `iris/runtime/cases.py`, `iris/runtime/reports.py` | `tests/test_evaluation.py`, `tests/test_suite_command.py` |
-| 07-framework-rag R1–R3 / AC1, AC2, AC17, AC18 | the loop runs on LangChain's `create_agent` with the outcomes it had before; calls take effect in the order proposed; nothing is asked once the budget is used up; nothing is sent to a tracing service | `iris/harness/agent.py`, `iris/harness/loop.py` | `tests/test_loop.py` (unchanged, but for the two that read the source), `tests/test_agent.py`, `tests/test_equivalence.py` |
+| 07-framework-rag R1–R3 / AC1, AC2, AC17, AC18 | the loop runs on LangChain's agent (`create_agent` then, now inside deepagents: see 09-deep-agent-skills) with the outcomes it had before; calls take effect in the order proposed; nothing is asked once the budget is used up; nothing is sent to a tracing service | `iris/harness/agent.py`, `iris/harness/loop.py` | `tests/test_loop.py` (unchanged, but for the two that read the source), `tests/test_agent.py`, `tests/test_equivalence.py` |
 | 05-memory-a, page | view `Memoria`, what was kept before the conversation | `iris/web/view.py`, `iris/web/static/` | `tests/test_web_memory.py` |
 | 05-memory R10 / AC11 | notes, reminders, contacts and messages survive the program | `iris/mock_backend/sqlite_store.py`, `iris/kept.py` | `tests/test_store.py`, `tests/test_sqlite_store.py` |
 | 07-framework-rag R4, R5, R8, R11, R12 / AC4, AC7–AC10, AC14, AC15, AC19 | documents segmented and indexed with their date; search by meaning above a threshold, since a date | `iris/rag/`, `iris/schemas/knowledge.py`, `iris/providers/openai_embeddings.py` | `tests/test_ingest.py`, `tests/test_retriever.py` |
@@ -754,4 +772,6 @@ yet run.
 | 08-multimodal R11 / AC12, AC13 | chunkings compared on tables by answers and supporting citations, without a key or live | `iris/rag/compare_chunking.py`, `iris/rag/cell_answers.py`, `iris/rag/support.py`, `evals/chunking/` | `tests/test_compare_chunking.py`, `tests/test_cell_answers.py`, `tests/test_support.py`, `tests/test_chunking_corpus.py` |
 | 08-multimodal-a, page | `Allega`, names in the request, sources with their page | `iris/web/server.py`, `iris/web/view.py`, `iris/web/static/` | `tests/test_web_attachments.py` |
 | 08-multimodal-b, page | view `File`, documents created under an answer, their download | `iris/web/server.py`, `iris/web/view.py`, `iris/web/static/` | `tests/test_web_files.py` |
+| 09-deep-agent-skills R1, R2 / AC1, AC2, AC9, AC10, AC14 | the loop runs on `create_deep_agent` with the same behaviour, tools, approval, limits and traces; the parts of deepagents stay off; the suite can run on the minimal harness | `iris/harness/deep_agent.py`, `iris/harness/agent.py`, `iris/harness/loop.py`, `iris/runtime/verification.py` | `tests/test_deep_agent.py`, `tests/test_loop.py`, `tests/test_equivalence.py`, `tests/test_suite_command.py` |
+| 09-deep-agent-skills R15 / AC24 | the tokens of the context measured on both harnesses, with the report of the migration | `iris/runtime/compare_harness.py`, `docs/harness-migration.md`, `docs/harness-before.json` | `tests/test_compare_harness.py` |
 | 07-framework-rag-b, page | view `Conoscenza`, sources under an answer | `iris/web/view.py`, `iris/web/static/` | `tests/test_web_knowledge.py` |

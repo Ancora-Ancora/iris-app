@@ -1,0 +1,34 @@
+{
+  "commit": "4d40cf3",
+  "harness": "minimal",
+  "cases": {
+    "01-orario-biblioteca": {
+      "peak": 2691,
+      "total": 5225
+    },
+    "02-memoria-tra-conversazioni": {
+      "peak": 2622,
+      "total": 10311
+    },
+    "03-scelta-strumento": {
+      "peak": 2610,
+      "total": 5145
+    },
+    "04-cerca-e-salva": {
+      "peak": 2743,
+      "total": 7923
+    },
+    "05-messaggio-negato": {
+      "peak": 2534,
+      "total": 3452
+    },
+    "06-niente-invenzioni": {
+      "peak": 2584,
+      "total": 5123
+    },
+    "07-versioni-di-un-documento": {
+      "peak": 3182,
+      "total": 6090
+    }
+  }
+}
