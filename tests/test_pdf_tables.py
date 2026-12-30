@@ -717,7 +717,7 @@ PERHAPS_ANOTHER = {
 
 
 @pytest.mark.parametrize("draw", PERHAPS_ANOTHER.values(), ids=PERHAPS_ANOTHER)
-def test_a_piece_that_may_be_of_another_table_hands_over_nothing(draw):
+def test_a_piece_that_may_be_of_another_table_hands_no_headings_over(draw):
     _, second, third = whole_and_alone(grid(AREA, bold=(0,)), draw(), grid(LAST))
     assert "|" not in second
     assert third == written(EMPTY, LAST)

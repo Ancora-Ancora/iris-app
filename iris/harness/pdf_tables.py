@@ -45,7 +45,7 @@ class Begun:
     columns: tuple[float, ...]
     below: int  # lines of words under it
     first: tuple[str, ...] | None  # None: nothing is known of it
-    set_apart: bool
+    set_apart: bool  # whether `first` may be repeated as the headings: its font sets it apart, and no page since may be of another table
     after_table: bool  # whether the page, or one it goes on from, has a ruled table
     table: tuple[float, ...]  # the vertical borders of the last of them, whole: not those of its last rows, if merged; nothing when text parts it from the page after
 
