@@ -9,6 +9,7 @@ import argparse
 import io
 import sys
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 from iris.config import ConfigError, Settings, load_settings
@@ -21,13 +22,17 @@ from iris.runtime.verification import run_cases
 from iris.schemas.eval import EvalCase, EvalResult
 from iris.schemas.run import AgentRun
 
+# The date in the Context names the weekday, which is longer on some days than on others: every
+# measure is told the same instant, so that two of them can be compared.
+_MEASURED_AT = datetime(2026, 12, 30, 12, tzinfo=timezone.utc)
+
 
 @dataclass(frozen=True)
 class CaseMeasure:
     case_id: str
     peak: int  # the largest Context
     total: int  # the sum of all those built
-    seconds: float  # of the Run evaluated
+    seconds: float  # of its Runs, earlier Conversations included
     run_ref: str
 
 
@@ -41,7 +46,8 @@ class Measured:
 
 def measure(files: list[CaseFile], settings: Settings) -> Measured:
     """Run the cases as the suite does, its report included, and size every Context they build."""
-    runner = CaseRunner(files, load_system_prompt(str(settings.identity_path)), settings)
+    identity = load_system_prompt(str(settings.identity_path))
+    runner = CaseRunner(files, identity, settings, clock=lambda: _MEASURED_AT)
     cases: list[CaseMeasure] = []
     failed: list[str] = []
 
@@ -50,8 +56,7 @@ def measure(files: list[CaseFile], settings: Settings) -> Measured:
             failed.append(one_line(f"{case.id}: {'; '.join(result.notes)}"))
             return
         sizes = runner.contexts(case)
-        seconds = (run.ended_at - run.started_at).total_seconds()
-        cases.append(CaseMeasure(case.id, max(sizes), sum(sizes), seconds, run.run_id))
+        cases.append(CaseMeasure(case.id, max(sizes), sum(sizes), runner.seconds(case), run.run_id))
 
     report, path = run_cases(files, runner, reports.SIMULATED, on_case)
     return Measured(path, tuple(cases), tuple(failed), report.complete)
@@ -73,7 +78,7 @@ def main(argv: list[str] | None = None) -> int:
     for case in measured.cases:
         print(
             f"{one_line(case.case_id)}: peak {case.peak}, total {case.total} tokens; "
-            f"{case.seconds:.2f} s, run {case.run_ref[:8]}"
+            f"{case.seconds:.3f} s, run {case.run_ref[:8]}"
         )
     for line in measured.failed:
         print(f"FAILED  {line}")

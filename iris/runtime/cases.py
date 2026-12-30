@@ -5,9 +5,11 @@ from __future__ import annotations
 import itertools
 import json
 import tempfile
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +23,7 @@ from iris.harness.database import Database
 from iris.harness.gateway import LLMProvider
 from iris.harness.loop import AgentLoop
 from iris.harness.memory import MemoryStore
+from iris.harness.now import local_now
 from iris.harness.output_parser import parse
 from iris.harness.problems import one_line
 from iris.harness.scripted import ScriptedProvider, answer, calls
@@ -146,36 +149,52 @@ def _known_tools() -> set[str]:
     return {spec.name for spec in (*known, search_docs.SPEC)}
 
 
+@dataclass
+class _Taken:
+    """What the Runs of one case took, earlier Conversations included."""
+
+    contexts: list[int] = field(default_factory=list)  # tokens of each Context built, in order
+    seconds: float = 0.0
+
+
 class CaseRunner:
     """The function an `EvalSuite` is given: each case in a new file with a new store, then thrown away.
 
-    With a provider the model is the real one and the scripts are not read.
+    With a provider the model is the real one and the scripts are not read. `clock` tells the Runs
+    the date and time.
     """
 
-    def __init__(self, files: list[CaseFile], identity: str, settings: Settings, provider: LLMProvider | None = None):
+    def __init__(
+        self,
+        files: list[CaseFile],
+        identity: str,
+        settings: Settings,
+        provider: LLMProvider | None = None,
+        *,
+        clock: Callable[[], datetime] = local_now,
+    ):
         self._files = {file.case.id: file.content for file in files}
         self._identity = with_marker(identity)
         self._settings = settings
         self._provider = provider
         self._budgets: list[RunBudget] = []  # one for each Run, the last one last
-        self._contexts: dict[str, list[int]] = {}  # by case, of the last time it ran
+        self._clock = clock
+        self._taken: dict[str, _Taken] = {}  # by case, of the last time it ran
 
     def __call__(self, case: EvalCase) -> AgentRun:
         content = self._files[case.id]
-        sizes = self._contexts[case.id] = []
+        taken = self._taken[case.id] = _Taken()
         with tempfile.TemporaryDirectory(prefix="iris-eval-") as folder:
             path = Path(folder) / "iris.sqlite3"
             with self._indexed(content.documents, Path(folder)) as retriever:
-                return self._after_earlier(path, content, retriever, sizes)
+                return self._after_earlier(path, content, retriever, taken)
 
-    def _after_earlier(
-        self, path: Path, content: _Content, retriever: Retriever | None, sizes: list[int]
-    ) -> AgentRun:
+    def _after_earlier(self, path: Path, content: _Content, retriever: Retriever | None, taken: _Taken) -> AgentRun:
         for earlier in content.before:
-            run = self._converse(path, earlier.input, earlier.script, content.approve, retriever, sizes)
+            run = self._converse(path, earlier.input, earlier.script, content.approve, retriever, taken)
             if run.stop_reason is not StopReason.COMPLETED:
                 raise CaseError(f"the earlier conversation ended as {run.stop_reason}: {run.stop_detail}")
-        return self._converse(path, content.input, content.script, content.approve, retriever, sizes)
+        return self._converse(path, content.input, content.script, content.approve, retriever, taken)
 
     @contextmanager
     def _indexed(self, documents: dict[str, str], folder: Path) -> Iterator[Retriever | None]:
@@ -198,7 +217,11 @@ class CaseRunner:
 
     def contexts(self, case: EvalCase) -> list[int]:
         """The tokens of every Context built the last time the case ran, earlier Conversations included."""
-        return list(self._contexts.get(case.id, ()))
+        return list(self._taken.get(case.id, _Taken()).contexts)
+
+    def seconds(self, case: EvalCase) -> float:
+        """How long those same Runs lasted, together."""
+        return self._taken.get(case.id, _Taken()).seconds
 
     def judge(self, case: EvalCase) -> RubricJudge:
         """The one for the case just run: it spends the budget of that Run."""
@@ -216,11 +239,11 @@ class CaseRunner:
         script: _Script,
         approve: bool,
         retriever: Retriever | None,
-        sizes: list[int],
+        taken: _Taken,
     ) -> AgentRun:
         """One request in a program that starts now: only the file comes from the others.
 
-        The sizes of the Contexts it builds are added to `sizes`, also when the Run raises.
+        The Contexts it builds and the time of its Run are added to `taken`, also when the Run raises.
         """
         settings = self._settings
         provider = self._provider or simulated(script)
@@ -246,13 +269,17 @@ class CaseRunner:
                 registry,
                 ApprovalGate(registry, lambda description: approve),
                 context,
-                controller=TurnController(settings.max_turns, settings.max_seconds, settings.max_tokens),
+                controller=TurnController(
+                    settings.max_turns, settings.max_seconds, settings.max_tokens, clock=self._clock
+                ),
                 budget=budget,
                 model=settings.model,
             )
+            started = time.perf_counter()
             try:
                 return loop.run(request)
             finally:
-                sizes.extend(measure.tokens for measure in context.measures.requests)
+                taken.seconds += time.perf_counter() - started
+                taken.contexts.extend(measure.tokens for measure in context.measures.requests)
         finally:
             db.close()

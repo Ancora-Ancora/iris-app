@@ -1,13 +1,17 @@
 """The measure of the Context of the cases, and its command."""
 
+import itertools
 import json
+import re
+from datetime import datetime
 
 import pytest
 
 from iris.config import load_settings
+from iris.harness import now
 from iris.harness.prompt_loader import load_system_prompt
 from iris.harness.scripted import ScriptedProvider, answer, calls
-from iris.runtime import compare_harness, reports
+from iris.runtime import cases, compare_harness, reports
 from iris.runtime.cases import CASES, CaseRunner, read_cases
 from tests.test_evaluation import GOOD
 
@@ -38,6 +42,27 @@ def test_the_earlier_conversation_counts():
     assert (seen.peak, seen.total) == (max(sizes), sum(sizes))
     runner(file.case)
     assert runner.contexts(file.case) == sizes  # of the last time only
+
+
+def test_the_day_of_the_measure_does_not_count(monkeypatch):
+    def on(day):
+        class Moved(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls(*day, 12, tzinfo=tz)
+
+        monkeypatch.setattr(now, "datetime", Moved)
+        return [(c.case_id, c.peak, c.total) for c in measured().cases]
+
+    assert on((2027, 1, 4)) == on((2026, 12, 30))  # a Monday and a Wednesday
+
+
+def test_the_time_is_that_of_every_run_of_the_case(monkeypatch):
+    ticks = itertools.count()
+    monkeypatch.setattr(cases.time, "perf_counter", lambda: next(ticks) / 4)
+    files = [f for f in read_cases(CASES) if f.case.id == WITH_EARLIER]
+    [seen] = compare_harness.measure(files, load_settings()).cases
+    assert seen.seconds == 0.5  # two Conversations, a quarter of a second each
 
 
 def test_the_contexts_of_a_run_that_raises(tmp_path):
@@ -72,4 +97,5 @@ def test_the_command(capsys):
     for case in expected:
         [line] = [l for l in out.splitlines() if case.case_id in l]
         assert str(case.peak) in line and str(case.total) in line and runs[case.case_id] in line
+        assert float(re.search(r"([0-9.]+) s,", line)[1]) > 0
     assert len(expected) == 7
