@@ -28,6 +28,7 @@ COLUMN_LINES = 3  # successive lines that must have the strip in common
 _SAME_PLACE = 3  # points between the starts of two words one under the other
 _MARK = re.compile(r"[^\w\s]|o|\(?(?:\d{1,3}|[A-Za-z]|[ivx]{1,5})[.)]")  # what may mark an item of a list
 _NUMBER = re.compile(r"[0-9]{1,3}")  # that may count the lines
+_IN_BRACKETS = re.compile(r"\([0-9]+\)")  # a number that may mark an item of a list, or be a value
 _DRAWN = "\ufffc"  # stands for a mark of a symbol font, among the words
 _SYMBOLS = re.compile(r"dingbats|wingdings|webdings|D050000L", re.IGNORECASE)  # fonts of drawings, not of letters
 _GREEK = re.compile(r"(?:.*\+)?Symbol(?:MT|PS)?(?:[,-].*)?", re.IGNORECASE)  # the font of Greek letters and of signs, a code of its own
@@ -350,7 +351,11 @@ def _in_columns(words: list[dict], marks: list[dict], *, successive: bool = True
     for line, _ in both:
         line.sort(key=lambda w: w["x0"])
     listed = _listed([line for line, _ in both])
-    counted = _counted([line for line, _ in both], listed)
+    if successive:
+        counted = _counted([line for line, _ in both], listed)
+    else:  # between two borders of a table: no margin with the numbers of the lines, and what is in brackets may be a value
+        counted = set()
+        listed -= {id(word) for line, _ in both for word in line if _IN_BRACKETS.fullmatch(word["text"])}
     for line, only_marks in both:
         first = 1 if id(line[0]) in counted else 0  # the first word that may be a cell
         if first < len(line) and id(line[first]) in listed:  # it may stand on a numbered line
@@ -407,7 +412,7 @@ def _listed(lines: list[list[dict]]) -> set[int]:
         for mark in (one, after)
     }
     signs = [(mark, words["x0"]) for mark, words in found if words and (len(mark["text"]) == 1 or id(mark) in ticks)]
-    values = [(mark, words["x0"]) for mark, words in found if words and re.fullmatch(r"\([0-9]+\)", mark["text"])]
+    values = [(mark, words["x0"]) for mark, words in found if words and _IN_BRACKETS.fullmatch(mark["text"])]
     headings = [pair for line in lines for pair in _headings(line)]
     apart = {
         id(mark)

@@ -93,6 +93,9 @@ MONTHS = [["Area", "Gen", "Feb", "Mar"], ["Nord", "120", "135", "150"], ["Sud", 
 GAPS = [["Area", "Gen", "Feb"], ["Nord", "120", "135"], ["Sud", "80", ""], ["Est", "", "70"], ["Ovest", "60", "75"]]
 ALTERNATE = [["Area", "Gen", "Feb", "Mar"], ["Nord", "120", "135", ""], ["Sud", "", "110", "90"], ["Est", "70", "90", ""], ["Isole", "50", "40", ""]]
 
+IN_BRACKETS = [["Area", "Gen", "Feb"], ["Nord", "(1)", "(2)"], ["Sud", "(2)", "(1)"], ["Est", "(3)", "(5)"], ["Ovest", "", "(4)"], ["Isole", "(4)", ""]]
+COUNTING = [["Nr", "Nome", "Ore"], ["1", "Anna", "4"], ["2", "Luca", "5"], ["3", "Ugo", "6"], ["4", "", "7"], ["", "Eva", "7"]]
+
 
 def undrawn(rows, *columns):
     """The borders before these columns, for `without`."""
@@ -109,6 +112,8 @@ LEFT_ALONE = {
     "columns two by two": lambda: grid(MONTHS, without=undrawn(MONTHS, 1, 3)),
     "columns with no line between them, and a value missing": lambda: grid(GAPS, without=undrawn(GAPS, 2)),
     "columns with no line between them, and another value missing in each row": lambda: grid(ALTERNATE, width=90, without=undrawn(ALTERNATE, 2, 3)),
+    "columns with no line between them, of numbers in brackets": lambda: grid(IN_BRACKETS, without=undrawn(IN_BRACKETS, 2)),
+    "columns with no line between them, the first of numbers that count up": lambda: grid(COUNTING, without=undrawn(COUNTING, 1)),
     "no borders at the sides": lambda: grid(AREA).line(40, 124, 72, 124).text(44, 140, "1."),
     "a word over a border": lambda: grid(AREA).text(170, 140, "Rossi"),
     "a word turned": lambda: grid(AREA).text(170, 146, "Est", turned=90),

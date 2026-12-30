@@ -75,7 +75,7 @@ A table is rebuilt whole or left as plain text, as if it had no borders: a value
 
 - a cell is merged over two columns or two rows, or a place has no cell;
 - two cells of one row have more than one line: they may be rows with no line drawn between them;
-- between two of its vertical borders the words are in columns, with no line drawn between them: three lines, one after the other or not, share an empty strip at least 12 points wide; a line between them without a gap, or with its gap at another place, may be a row with a value missing. The marks of a list, or a € before its value, are no column;
+- between two of its vertical borders the words are in columns, with no line drawn between them: three lines, one after the other or not, share an empty strip at least 12 points wide; a line between them without a gap, or with its gap at another place, may be a row with a value missing. The marks of a list, as - or 1., or a € before its value, are no column; numbers alone, also when they count up, and numbers in brackets are values here, so a list marked 1, 2, 3 or (1), (2), (3), with such a gap before its words, leaves the table as text. A sign in a column without a heading over it, as a - for no value, is taken for a mark;
 - a word crosses the border of a cell by more than a point, or is turned or upside down; a line just above or below the table, which passes its border by up to 3 points, is not of the table;
 - an image touches it;
 - something is drawn in it that is neither a border nor a background, as an underline, a tick made of lines or a crossed out cell; lines within 3 points of a border are taken for the border;
