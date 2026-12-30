@@ -182,6 +182,7 @@ def test_a_name_that_is_no_skill_is_an_error_naming_the_file(tmp_path, name):
 @pytest.mark.parametrize(("front", "problem"), [
     ("name: diario", "description: missing"),
     ("name: diario\ndescription: '  '", "description: blank"),
+    ('name: diario\ndescription: "\\u200B"', "description: blank"),
     ("name: diario\ndescription: 7", "description: not a string"),
     (f"name: diario\ndescription: {'a' * 1025}", "description: longer than 1024 characters"),
     ("description: Fa.", "name: missing"),
@@ -213,6 +214,7 @@ def test_a_name_of_65_characters(tmp_path):
     (b"name: diario\n", "does not open with a line ---"),
     (b"---\nname: diario\ndescription: Fa.\n", "no line --- closes the front matter"),
     (b"---\nname: diario\ndescription: Fa.\n---\n \n", "no instructions"),
+    (b"---\nname: diario\ndescription: Fa.\n---\n\xe2\x80\x8b\n", "no instructions"),  # U+200B
     (b"---\nname: diario\ndescription: Fa\xe0\n---\nUno.", "not valid UTF-8"),
 ])
 def test_a_malformed_file(tmp_path, data, problem):

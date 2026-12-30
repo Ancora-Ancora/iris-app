@@ -13,6 +13,7 @@ from pathlib import Path
 import yaml
 
 from iris.config import ConfigError
+from iris.schemas.text import is_blank
 
 _MAX_NAME = 64
 _MAX_DESCRIPTION = 1024
@@ -107,11 +108,11 @@ def read_skill(name: str, folder: Path) -> Skill:
     if len(name) > _MAX_NAME:
         raise _refused(where, f"name: longer than {_MAX_NAME} characters")
     description = " ".join(string("description").split())
-    if not description:
+    if is_blank(description):
         raise _refused(where, "description: blank")
     if len(description) > _MAX_DESCRIPTION:
         raise _refused(where, f"description: longer than {_MAX_DESCRIPTION} characters")
-    if not instructions:
+    if is_blank(instructions):
         raise _refused(where, "no instructions")
     return Skill(name, description, instructions, _resources(folder / name / "resources", name))
 
