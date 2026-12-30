@@ -575,7 +575,7 @@ def _pending_and_waiting(state: ConversationState) -> tuple[dict | None, list[di
     )
 
 
-def _card(name: str, mode: Mode | ConfigError, in_use: bool) -> dict:
+def _card(name: str, mode: Mode | ConfigError, in_use: bool, own_identity: bool) -> dict:
     card = {"key": name, "name": visible_only(texts.mode_name(name)), "in_use": in_use}
     if isinstance(mode, ConfigError):
         return {**card, "manner": None, "skills": [], "problem": visible_only(texts.mode_unusable(str(mode)))}
@@ -586,7 +586,8 @@ def _card(name: str, mode: Mode | ConfigError, in_use: bool) -> dict:
         }
         for skill in mode.skills
     ]
-    manner = texts.MODE_MANNERS.get(name, mode.identity_label)
+    # A configured Identity replaces that of every Mode, so our words would tell of one not in use.
+    manner = mode.identity_label if own_identity else texts.MODE_MANNERS.get(name, mode.identity_label)
     return {**card, "manner": visible_only(manner), "skills": skills, "problem": None}
 
 
@@ -598,7 +599,9 @@ def settings_of(mode: Mode, modes: Mapping[str, Mode | ConfigError], settings: S
     order = sorted(every, key=lambda n: (n != mode.name, ours.index(n) if n in ours else len(ours), n))
     return {
         "mode": visible_only(texts.mode_name(mode.name)),
-        "cards": [_card(name, every[name], name == mode.name) for name in order],
+        "cards": [
+            _card(name, every[name], name == mode.name, settings.identity_path is not None) for name in order
+        ],
         "lasting": texts.lasting(None if settings.mode is None else visible_only(texts.mode_name(settings.mode))),
         "tables": texts.tables_reading(settings.ruled_tables is ExtractMode.VISUAL),
     }

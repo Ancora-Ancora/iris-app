@@ -978,6 +978,13 @@ def test_two_cards_with_the_manner_and_the_skills_of_each_mode(tmp_path):
     json.dumps(shown_)
 
 
+def test_a_configured_identity_is_the_manner_of_every_mode(tmp_path):
+    identity = tmp_path / "io.md"
+    identity.write_text("Sei IRIS.", encoding="utf-8")
+    cards = cards_of(configured(tmp_path, identity_path=identity))["cards"]
+    assert [c["manner"] for c in cards] == [str(identity)] * 2
+
+
 def test_the_card_in_use_comes_first_then_ours_then_the_others_by_name(tmp_path, monkeypatch):
     modes, _ = own_folders(monkeypatch, tmp_path)
     identity = tmp_path / "io.md"
