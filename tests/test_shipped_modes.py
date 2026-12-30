@@ -108,6 +108,14 @@ def test_a_follow_up_is_sent_as_it_was_shown():
     assert "theirs first" not in read.resources["follow-up.md"]
 
 
+def test_a_skill_asks_for_no_markup_that_is_not_drawn():
+    """The page and the terminal show an answer as it is written."""
+    notes = " ".join(skill("meeting-notes").instructions.split())
+    assert "Actions, one line each: `<owner>: <action>, by <date>`, no table." in notes
+    assert "in a table" not in notes
+    assert "**" not in skill("shopping-list").resources["departments.md"]
+
+
 def test_the_markers_of_the_test_identities_do_not_ship():
     shipped = [*PROJECT_ROOT.glob("SOUL*.md"), *MODES_FOLDER.glob("*.toml"), *_skill_files()]
     for path in shipped:

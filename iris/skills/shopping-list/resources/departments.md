@@ -19,14 +19,16 @@ own order, use that.
 
 ## Form of a line
 
+The name of each department goes on its own line, with no markup.
+
 `- <ingredient>: <what to buy> (<what the recipe needs>)`
 
 Leave out the brackets when the two are the same. Mark with "to check" what they may have at home.
 
 ## Example, for four people
 
-**Pantry**
+Pantry
 - Carnaroli rice: 1 packet of 500 g (320 g)
 
-**Milk, butter and eggs**
+Milk, butter and eggs
 - Butter: 1 pack of 125 g (60 g), to check

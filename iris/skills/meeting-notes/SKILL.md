@@ -45,7 +45,8 @@ In this order, leaving out a part that is empty:
 
 1. Meeting: subject, date and who was there, on one line, as far as the notes say.
 2. Decisions, one line each.
-3. Actions, in a table: action, owner, deadline. The nearest deadline first, those without one last.
+3. Actions, one line each: `<owner>: <action>, by <date>`, no table. The nearest deadline first, those
+   without one last.
 4. Open points.
 5. What is missing: the owners and deadlines to settle, as questions the person can answer at once.
 
