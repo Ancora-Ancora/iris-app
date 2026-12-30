@@ -31,7 +31,8 @@ python3 -m venv .venv                  # where ensurepip is missing or python3 i
 .venv/bin/python -m iris.demo_multimodale  # the two Readings of a document, no key, no network; also: cartella, documenti, citazioni
 .venv/bin/python -m iris.runtime.telemetry  # what the recorded runs did and cost, no key; --days N, or the start of a run id for its trace
 .venv/bin/python -m iris.demo_verifica budget  # run budget demo, no key, no network; also: percorso, completamento
-.venv/bin/python -m iris.runtime.verification  # the evaluation suite, simulated model, no key; --dir, --trace RUN; --live asks the real model: only on request
+.venv/bin/python -m iris.runtime.verification  # the evaluation suite, simulated model, no key; --dir, --minimal (the minimal harness), --trace RUN; --live asks the real model: only on request
+.venv/bin/python -m iris.runtime.compare_harness  # tokens of the Context on both harnesses, simulated, no key; writes docs/harness-migration.md, or --out FILE
 .venv/bin/python -m iris.mock_backend   # mock store determinism check, no key
 ```
 
@@ -53,19 +54,23 @@ an empty value counts as unset. See `README.md`.
   Conversation). To make an entry of the menu available: turn its `<span class="entry off">` into
   `<a class="entry" href="#name" data-entry="name">`, add `<section data-view="name"
   data-title="...">` with a `.scroll` inside, and draw it in `app.js`; `shell.js` finds both.
-- Tests never hit the network. Use `tests/fakes.py` (`FakeProvider`) or an injected fake client.
+- Tests never hit the network. Use `tests/fakes.py` (`FakeProvider`) or an injected fake client. But for the live ones they
+  never read the `.env` of the project, nor do the programs they start (`tests/project_env.py`).
 - Live runs only on request. Record every run in `docs/live-runs.md`, failures included; never
   retry a failed run until it passes (a new attempt is a new row).
 - Runtime dependencies are limited to `openai`, `anthropic` (ADR-0003), `pydantic` v2 (ADR-0004:
   domain schemas and output validation), `jsonschema` (ADR-0005: tool arguments), `fastapi` and
-  `uvicorn` (ADR-0009: the page of `iris.web`), `langchain` and `langgraph` (ADR-0014: the loop) and `chromadb` (ADR-0015: the index of the documents) at exact
+  `uvicorn` (ADR-0009: the page of `iris.web`), `langchain` and `langgraph` (ADR-0014: the loop), `deepagents` (ADR-0020: its frame) and `chromadb` (ADR-0015: the index of the documents) at exact
   versions, `pdfplumber`, with the `pypdfium2` it brings, and `pillow` (ADR-0017: PDFs and images), `reportlab`, `python-docx` and `markdown-it-py` (ADR-0019: the documents created); development ones to `pytest` and `httpx2`, which the
   test client of the server needs. No dotenv, no other agent framework.
-- Only `iris/harness/agent.py` imports the framework, and `AgentLoop.run` is the only way in. The model is
+- Only `iris/harness/agent.py` (the minimal harness, and the Run on both) and `iris/harness/deep_agent.py` (the complete one,
+  deepagents, on which the loop runs) import the framework, and `AgentLoop.run` is the only way in. The parts of deepagents
+  stay off until a slice needs one. The model is
   reached through `LLMProvider`, so every Provider works in the loop; calls are handled in `after_model`, in
   the thread of the caller, never in `wrap_tool_call`, which the framework runs in several threads. Its
-  tracing stays off in the code. An upgrade is a change of its own, proven by `tests/test_loop.py` and
-  `tests/test_equivalence.py`, whose recorded outcomes are never rewritten to make it pass.
+  tracing stays off in the code. An upgrade is a change of its own, proven by `tests/test_loop.py`,
+  `tests/test_deep_agent.py`, `tests/test_equivalence.py`, whose recorded outcomes are never rewritten to make it pass, and by the
+  measure of `iris.runtime.compare_harness`.
 - Documents: only `iris/rag/index.py` imports Chroma, lazily and with its telemetry off; only
   `iris/rag/citations.py` says that a Citation holds. Reading an
   index never writes on the disk, and a rebuild goes aside until `commit`. The model finds a passage of the documents with
@@ -88,7 +93,7 @@ an empty value counts as unset. See `README.md`.
   `.execute(call)` (`iris/tools/registry.py`); `ApprovalGate.requires_approval(call)`,
   `.request(call)` (`iris/gates/approval.py`); `AgentLoop.run(user_message) -> AgentRun`
   (`iris/harness/loop.py`); `build_agent(tools, system_prompt, checkpointer)`, `Agent.invoke(messages) -> AgentRun`
-  (`iris/harness/agent.py`); `TurnController.should_continue` (`iris/harness/turn_controller.py`);
+  (`iris/harness/agent.py`), `build_deep_agent(skills, tools, identity, mcp) -> Agent` (`iris/harness/deep_agent.py`); `TurnController.should_continue` (`iris/harness/turn_controller.py`);
   `StopReason`, `Turn`, `AgentRun` (`iris/schemas/run.py`); `ContextManager.build(run, extra=None)
   -> list[Message]`, `.compact(messages) -> list[Message]`, `.should_compact(messages) -> bool`,
   `.restart(goal, run) -> list[Message]` (`iris/harness/context_manager.py`); `ContextArchive.save(content, kind) -> str`
