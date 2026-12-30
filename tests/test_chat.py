@@ -21,6 +21,7 @@ from iris.harness.sample import EXCHANGES, SYSTEM, SampleProvider, simulated_sum
 from iris.harness.scripted import FakeClock, ScriptedProvider, answer, calls
 from iris.harness.turn_controller import TurnController
 from iris.workspace.workspace import Workspace
+from tests.modes import own_folders, write_mode
 
 NOTE = ("save_note", {"content": "Buy milk"})
 MESSAGE = ("send_message", {"to": "marta", "text": "Arrivo alle 8"})
@@ -524,7 +525,7 @@ def test_no_option_approves(capsys):
     assert exit_info.value.code == 0
     options = set(re.findall(r"--[a-z-]+", capsys.readouterr().out))
     assert options == {
-        "--help", "--model", "--identity", "--nega", "--verbose", "--resume",
+        "--help", "--mode", "--model", "--identity", "--nega", "--verbose", "--resume",
         "--max-turns", "--max-seconds", "--max-tokens", "--budget",
     }
 
@@ -549,13 +550,13 @@ def test_tight_budget(pipe, capsys, monkeypatch, tmp_path):
     monkeypatch.setenv("IRIS_CONTEXT_MAX_TOKENS", "90000")
     (tmp_path / "identity.md").write_text(SYSTEM)
     pipe("".join(("!" if e.protected else "") + e.request + "\n" for e in EXCHANGES))
-    assert main(["--identity", "identity.md", "--budget", "2850", "--verbose"]) == 0
+    assert main(["--identity", "identity.md", "--budget", "3250", "--verbose"]) == 0
     err = capsys.readouterr().err
     sizes = [int(n) for n in re.findall(r"^\[context \d+: about (\d+) tokens", err, re.M)]
     assert len(sizes) == len(sample.requests) == len(EXCHANGES)
-    assert max(sizes) <= 2850
+    assert max(sizes) <= 3250
     assert "[compaction: " in err
-    assert "IRIS_MAX_TOOL_RESULT_TOKENS (2000) is above half of IRIS_CONTEXT_MAX_TOKENS (2850)" in err
+    assert "IRIS_MAX_TOOL_RESULT_TOKENS (2000) is above half of IRIS_CONTEXT_MAX_TOKENS (3250)" in err
 
 
 def test_measures_after_every_answer_with_verbose(script, pipe, capsys):
@@ -577,13 +578,13 @@ def test_too_much_protected_content(script, pipe, capsys, monkeypatch):
     monkeypatch.setenv("IRIS_MAX_TOOL_RESULT_TOKENS", "500")
     provider = script(answer("ok"))
     pipe("!" + "keep this " * 250 + "\n" + "!" + "and this " * 250 + "\nTwo\n")
-    assert main(["--budget", "4294"]) == 0
+    assert main(["--budget", "4694"]) == 0
     captured = capsys.readouterr()
     assert len(provider.requests) == 1
     assert captured.out.count("the context does not fit its budget") == 2
     lines = captured.err.splitlines()
     assert lines.count(HINT) == 2
-    assert lines[lines.index(HINT) - 1].startswith("stop: error (context budget of 4294 tokens")
+    assert lines[lines.index(HINT) - 1].startswith("stop: error (context budget of 4694 tokens")
 
 
 def test_no_hint_for_another_error(script, pipe, capsys):
@@ -726,3 +727,36 @@ def test_a_saved_conversation_with_an_image_is_taken_up(script, pipe, capsys):
     pipe("E ora?\n")
     assert main(["--resume", "foto"]) == 0
     assert len(images_of(provider.requests[0])) == 1
+
+
+# The Mode of the chat
+
+
+def test_a_tool_the_mode_does_not_list_is_not_offered_in_the_chat(script, pipe, tmp_path, monkeypatch, capsys):
+    modes, _ = own_folders(monkeypatch, tmp_path)
+    write_mode(modes, "quiet", identity="SOUL.md", tools=["recall"])
+    provider = script(calls(MESSAGE), answer("Done."))
+    pipe("Tell Marta\n")
+    assert main(["--mode", "quiet"]) == 0
+    tools = provider._script.requests[0][1]
+    assert [t["function"]["name"] if "function" in t else t["name"] for t in tools] == ["recall", "read_archive"]
+    assert "[no effects]" in capsys.readouterr().err
+
+
+def test_the_chat_works_in_its_mode_and_names_it(script, pipe, capsys):
+    provider = script(answer("Done."))
+    pipe("Hi\n")
+    assert main(["--mode", "professional", "--verbose"]) == 0
+    system = provider.requests[0][0]["content"]
+    assert system.startswith((PROJECT_ROOT / "SOUL.professional.md").read_text(encoding="utf-8").strip())
+    assert "- meeting-notes: " in system
+    assert " mode=professional identity=SOUL.professional.md]" in capsys.readouterr().err.splitlines()[0]
+
+
+def test_the_chat_does_not_start_in_a_mode_that_is_not_there(script, pipe, capsys):
+    provider = script(answer("x"))
+    pipe("Hi\n")
+    assert main(["--mode", "ufficio"]) == 1
+    [line] = capsys.readouterr().err.splitlines()
+    assert line.startswith("iris: ") and "ufficio" in line
+    assert provider.requests == []

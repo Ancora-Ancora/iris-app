@@ -122,6 +122,19 @@ def test_limits_from_the_command_line(started):
     assert "limite di 1 turno" in exchange["answer"] and len(exchange["steps"]) == 1
 
 
+def test_the_page_has_the_identity_of_the_configured_mode(started, monkeypatch):
+    monkeypatch.setenv("IRIS_MODE", "professional")
+    model = ScriptedProvider([answer("ok")])
+
+    def visit(client):
+        ask(client)
+        state_at_rest(client)
+
+    assert started(provider=model, visit=visit)[0] == 0
+    soul = (PROJECT_ROOT / "SOUL.professional.md").read_text(encoding="utf-8").strip()
+    assert model.requests[0][0][0]["content"] == soul
+
+
 @pytest.mark.parametrize("end", [None, KeyboardInterrupt()])
 def test_effects_at_the_end(started, capsys, end):
     def visit(client):
@@ -175,9 +188,9 @@ def test_second_interruption_does_not_cut_the_effects(started, capsys, second_in
     assert capsys.readouterr().err == "\n[no effects]\n"
 
 
-@pytest.mark.parametrize("step", ["load_settings", "create_provider", "load_system_prompt", "open_socket"])
+@pytest.mark.parametrize("step", ["load_settings", "create_provider", "open_mode", "open_socket"])
 def test_interrupted_at_start(started, monkeypatch, capsys, second_interruption, step):
-    def interrupted(*args):
+    def interrupted(*args, **options):
         raise KeyboardInterrupt
 
     started()  # puts the scripted model in place
@@ -437,7 +450,7 @@ def test_verbose(tmp_path):
         child.interrupt()
         assert child.wait() == 0
         err = child.err()
-    assert err.startswith("[provider=openai model=gpt-6-luna identity=SOUL.md]\n")
+    assert err.startswith("[provider=openai model=gpt-6-luna mode=personal identity=SOUL.md]\n")
     assert "[call 1/1: save_note done]\n" in err
     assert "stop: completed\n[context: 2 requests, " in err
     assert "REQUEST" not in err and "ANSWER" not in err

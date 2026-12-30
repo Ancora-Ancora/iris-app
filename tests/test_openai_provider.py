@@ -15,7 +15,6 @@ def make_settings(api_key="k", model="gpt-6-luna", provider="openai"):
         api_key=api_key,
         model=model,
         identity_path=Path("SOUL.md"),
-        identity_label="SOUL.md",
         provider=provider,
     )
 

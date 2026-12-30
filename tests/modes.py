@@ -6,6 +6,20 @@ import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+import pytest
+
+from iris import config
+
+
+def own_folders(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, Path]:
+    """Folders of Modes and of Skills of the test, in place of those of the program."""
+    modes, skills = tmp_path / "modes", tmp_path / "skills"
+    modes.mkdir()
+    skills.mkdir()
+    monkeypatch.setattr(config, "MODES_FOLDER", modes)
+    monkeypatch.setattr(config, "SKILLS_FOLDER", skills)
+    return modes, skills
+
 
 def write_mode(
     folder: Path,

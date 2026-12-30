@@ -19,7 +19,6 @@ PROJECT_ROOT: Path = Path(iris.__file__).resolve().parent.parent
 DEFAULT_MODEL = "gpt-6-luna"
 DEFAULT_MODELS: dict[str, str] = {"openai": "gpt-6-luna", "anthropic": "claude-opus-5-5"}
 API_KEY_VARIABLES: dict[str, str] = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
-DEFAULT_IDENTITY = "SOUL.md"
 DEFAULT_PROVIDER = "openai"
 DEFAULT_MODE = "personal"
 # Part of the program, not settings of the person: tests replace them.
@@ -51,7 +50,6 @@ class Settings:
     api_key: str | None
     model: str
     identity_path: Path | None  # None: the Identity of the Mode
-    identity_label: str
     provider: str
     max_turns: int = DEFAULT_MAX_TURNS
     max_seconds: int | None = None
@@ -134,10 +132,6 @@ def load_settings(
         return _first(cli.get(cli_key) if cli_key else None, env.get(name), file_values.get(name))
 
     identity = pick("IRIS_IDENTITY", "identity")
-    if identity:
-        identity_path, identity_label = Path(identity), identity
-    else:
-        identity_path, identity_label = PROJECT_ROOT / DEFAULT_IDENTITY, DEFAULT_IDENTITY
 
     provider = pick("IRIS_PROVIDER") or DEFAULT_PROVIDER
 
@@ -206,8 +200,7 @@ def load_settings(
     return Settings(
         api_key=pick(API_KEY_VARIABLES.get(provider, "OPENAI_API_KEY")),
         model=pick("IRIS_MODEL", "model") or DEFAULT_MODELS.get(provider, DEFAULT_MODEL),
-        identity_path=identity_path,
-        identity_label=identity_label,
+        identity_path=Path(identity) if identity else None,
         provider=provider,
         max_turns=DEFAULT_MAX_TURNS if max_turns is None else max_turns,
         max_seconds=max_seconds,

@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from iris.config import load_settings
+from iris.config import PROJECT_ROOT, load_settings
 from iris.harness import gateway
 from iris.harness.gateway import LLMProvider, ProviderError
 from iris.harness.multimodal import Readings, choose, media_ref, reading_keys
@@ -18,6 +18,7 @@ from iris.rag.embeddings import EmbeddingError
 from iris.rag.scripted import WordEmbeddings
 from iris.runtime import reports
 from iris.schemas.llm import LLMResponse, Usage
+from iris.verification.goal import with_marker
 from tests.draw_chunking import CORPUS
 from tests.test_cell_answers import LINE, SHEET, TOUR, lines
 
@@ -486,6 +487,23 @@ def test_the_runs_are_those_of_iris(live, monkeypatch):
     assert system["role"] == "system" and "You are IRIS" in system["content"] and "[GOAL_COMPLETE]" in system["content"]
     [report] = written()
     assert all("spending limit" in r["stopped"] for r in report["runs"])
+
+
+def test_the_runs_take_only_the_identity_of_the_mode(live, monkeypatch):
+    monkeypatch.setenv("IRIS_MODE", "professional")
+    assert live.run(*SMALL) == 0
+    system = live.asked[0][0]["content"]
+    soul = (PROJECT_ROOT / "SOUL.professional.md").read_text(encoding="utf-8").strip()
+    assert system.startswith(with_marker(soul))
+    assert "## Skills" not in system
+
+
+def test_a_mode_that_is_not_there(monkeypatch, capsys):
+    monkeypatch.setenv("IRIS_MODE", "ufficio")
+    assert simulated() == 1
+    seen = capsys.readouterr()
+    [line] = seen.err.splitlines()
+    assert line.startswith("iris: ") and "ufficio" in line and not seen.out
 
 
 def test_citations_of_a_result_put_aside(live, monkeypatch, capsys):

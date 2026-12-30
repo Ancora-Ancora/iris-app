@@ -8,13 +8,17 @@ import pytest
 
 import iris.agent_hello
 from iris.agent_hello import main
-from iris.config import PROJECT_ROOT
+from iris.config import PROJECT_ROOT, SKILLS_FOLDER
 from iris.harness.database import DatabaseError
-from iris.harness.gateway import ProviderError
+from iris.harness.gateway import LLMProvider, ProviderError
 from iris.harness.prompt_loader import load_system_prompt
 from iris.harness.scripted import ScriptedProvider, answer, calls
 from iris.kept import Kept
+from iris.skills import read_skill, with_skills
+from iris.tools.remember import KINDS
+from iris.verification.goal import with_marker
 from iris.workspace.workspace import Workspace
+from tests.modes import own_folders, write_mode, write_skill
 
 SEARCH = ("search_web", {"query": "python"})
 NOTE = ("save_note", {"content": "Buy milk"})
@@ -46,6 +50,19 @@ def ask(monkeypatch):
 
     monkeypatch.setattr(iris.agent_hello, "ask_on_terminal", fake)
     return asked
+
+
+def offered(provider, request=0):
+    return [t["function"]["name"] if "function" in t else t["name"] for t in provider.requests[request][1]]
+
+
+def soul(name="SOUL.md"):
+    return load_system_prompt(str(PROJECT_ROOT / name))
+
+
+def personal_prompt():
+    skills = [read_skill(name, SKILLS_FOLDER) for name in ("journal", "shopping-list")]
+    return with_skills(soul(), skills)
 
 
 def two_steps():
@@ -169,12 +186,12 @@ def test_call_proposed_after_a_denial_is_shown_as_not_run(script, ask, capsys):
 READ = ("read_archive", {"ref": "arc-9"})
 
 
-def test_first_request_offers_ten_tools_and_reading_asks_nobody(script, ask):
+def test_first_request_offers_eleven_tools_and_reading_asks_nobody(script, ask):
     provider = script(calls(READ), answer("Done."))
     assert main(["Read it"]) == 0
-    names = [t["function"]["name"] if "function" in t else t["name"] for t in provider.requests[0][1]]
-    assert len(names) == 10
-    assert names[-5:] == ["read_archive", "read_document", "crea_documento", "remember", "update_profile"]
+    names = offered(provider)
+    assert len(names) == 11
+    assert names[-6:] == ["read_archive", "read_document", "crea_documento", "remember", "update_profile", "load_skill"]
     assert ask == []
 
 
@@ -197,7 +214,7 @@ def test_first_request_is_the_identity_then_the_dated_request(script, ask):
     provider = script(answer("Done."))
     assert main(["Search"]) == 0
     identity, request = provider.requests[0][0]
-    assert identity == {"role": "system", "content": load_system_prompt(str(PROJECT_ROOT / "SOUL.md"))}
+    assert identity == {"role": "system", "content": personal_prompt()}
     assert request["role"] == "user"
     assert re.fullmatch(
         r"Current date and time: [A-Z][a-z]+day \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d\n\nSearch",
@@ -316,7 +333,7 @@ def test_compaction_is_shown_only_with_verbose(context, ask, capsys):
 
 
 def test_restart_is_shown_once_by_default(context, ask, capsys):
-    context(5341, 1, *searches(5))
+    context(5741, 1, *searches(5))
     assert main(["Search"]) == 0
     err = capsys.readouterr().err
     lines = [line for line in err.splitlines() if "restart:" in line]
@@ -330,7 +347,7 @@ def test_restart_is_shown_once_by_default(context, ask, capsys):
 
 
 def test_restart_in_the_measures_and_the_trace(context, ask, capsys):
-    context(5341, 1, *searches(5))
+    context(5741, 1, *searches(5))
     assert main(["--verbose", "--trace", "Search"]) == 0
     err = capsys.readouterr().err
     assert re.search(r"; 0 compactions, 1 restarts, summaries", err)
@@ -348,14 +365,14 @@ def test_failed_summary_is_one_line_and_the_run_goes_on(context, ask, capsys):
 
 
 def test_limits_warning_when_the_threshold_is_above_half_the_budget(script, ask, capsys, monkeypatch, tmp_path):
-    monkeypatch.setenv("IRIS_CONTEXT_MAX_TOKENS", "2714")
+    monkeypatch.setenv("IRIS_CONTEXT_MAX_TOKENS", "3114")
     (tmp_path / "identity.md").write_text("You are IRIS.")  # the real one does not fit with the Tools
     script(answer("Done."))
     assert main(["--identity", str(tmp_path / "identity.md"), "Search"]) == 0
     err = capsys.readouterr().err
     warning = (
         "iris: warning: IRIS_MAX_TOOL_RESULT_TOKENS (2000) is above half of "
-        "IRIS_CONTEXT_MAX_TOKENS (2714): one result may fill the context"
+        "IRIS_CONTEXT_MAX_TOKENS (3114): one result may fill the context"
     )
     assert err.splitlines().count(warning) == 1
     assert err.index(warning) < err.index("turn 1")
@@ -374,7 +391,7 @@ def test_no_limits_warning_at_4000_or_by_default(script, ask, capsys, monkeypatc
 def test_handlers_and_levels_are_restored_without_verbose(context, ask):
     names = ["iris.harness.tool_turn", "iris.harness.context_manager"]
     before = [(logging.getLogger(n).handlers[:], logging.getLogger(n).level) for n in names]
-    context(4900, 1, *searches(5))
+    context(5300, 1, *searches(5))
     main(["Search"])
     after = [(logging.getLogger(n).handlers[:], logging.getLogger(n).level) for n in names]
     assert after == before
@@ -402,7 +419,7 @@ def root_handler():
 def test_restart_and_failed_summary_lines_are_printed_once_with_a_root_handler(
     context, ask, capsys, root_handler, verbose
 ):
-    context(5341, 1, *searches(5))
+    context(5741, 1, *searches(5))
     assert main([*verbose, "Search"]) == 0
     err = capsys.readouterr().err
     assert err.count("restart: the conversation goes on") == 1
@@ -532,3 +549,159 @@ def test_a_document_is_told_when_the_effects_are_not_known(script, ask, capsys, 
     assert main(["Prepara il riepilogo"]) == 0
     err = capsys.readouterr().err
     assert f"iris: the effects are not known: locked\n{CREATED}\n  {document()}\n" in err
+
+
+# The Mode of the command
+
+SHIPPED = ["personal", "professional"]
+
+
+def said(provider):
+    """Every text of every request."""
+    return "\n".join(str(m["content"]) for messages, _ in provider.requests for m in messages)
+
+
+def test_a_skill_is_loaded_only_when_asked_for(script, ask, capsys):  # AC3, AC4
+    instructions = read_skill("shopping-list", SKILLS_FOLDER).instructions
+    provider = script(calls(("load_skill", {"name": "shopping-list"})), answer("Done."))
+    assert main(["Fammi la lista della spesa"]) == 0
+    assert "load_skill done" in capsys.readouterr().err
+    first, second = provider.requests
+    assert not any(instructions in m["content"] for m in first[0])
+    assert second[0][-1]["content"].startswith(instructions)
+    assert ask == []
+
+
+def test_a_request_that_needs_no_skill_holds_no_instructions(script, ask, tmp_path, monkeypatch):  # AC4
+    modes, skills = own_folders(monkeypatch, tmp_path)
+    lines = ["Prima riga del metodo.", "Seconda riga del metodo."]
+    write_skill(skills, "packing", instructions="\n".join(lines))
+    write_mode(modes, "personal", identity="SOUL.md", skills=["packing"], tools=["search_web"])
+    provider = script(calls(SEARCH), answer("Done."))
+    assert main(["Search"]) == 0
+    assert "- packing: " in provider.requests[0][0][0]["content"]
+    assert len(provider.requests) == 2
+    assert not any(line in said(provider) for line in lines)
+
+
+def test_a_tool_the_mode_does_not_list_is_not_offered(script, ask, tmp_path, monkeypatch, capsys):
+    modes, _ = own_folders(monkeypatch, tmp_path)
+    write_mode(modes, "quiet", identity="SOUL.md", tools=["recall"])
+    provider = script(calls(MESSAGE), answer("Done."))
+    assert main(["--mode", "quiet", "Tell Marta"]) == 0
+    assert offered(provider) == ["recall", "read_archive"]
+    assert ask == []
+    assert "[no effects]" in capsys.readouterr().err
+
+
+class Marked(LLMProvider):
+    """A model that does what the Identity says: its answer holds the marker found in it."""
+
+    def __init__(self):
+        self.systems = []
+
+    def complete(self, messages, tools=None):
+        self.systems.append(messages[0]["content"])
+        return answer(f"{re.search('PERSONALE|UFFICIO', messages[0]['content'])[0]} done")
+
+
+def test_two_modes_two_answers(tmp_path, monkeypatch, capsys):  # AC5
+    modes, _ = own_folders(monkeypatch, tmp_path)
+    write_mode(modes, "home", identity="tests/fixtures/identity_a.md")
+    write_mode(modes, "office", identity="tests/fixtures/identity_b.md")
+    model = Marked()
+    monkeypatch.setattr(iris.agent_hello, "create_provider", lambda settings: model)
+    for mode, marker in (("home", "PERSONALE"), ("office", "UFFICIO")):
+        assert main(["--mode", mode, "Ciao"]) == 0
+        assert capsys.readouterr().out == f"{marker} done\n"
+    home, office = model.systems
+    assert "PERSONALE" in home and "UFFICIO" not in home
+    assert "UFFICIO" in office and "PERSONALE" not in office
+
+
+@pytest.mark.parametrize("mode", SHIPPED)
+def test_a_message_is_approved_in_both_modes(script, ask, mode):
+    script(calls(MESSAGE), answer("Sent."))
+    assert main(["--mode", mode, "Tell Marta"]) == 0
+    assert len(ask) == 1
+
+
+def keep(script, mode, memory, fact):
+    script(
+        calls(("remember", {"content": memory, "kind": KINDS[0]}), ("update_profile", {"stable_facts": [fact]})),
+        answer("Kept."),
+    )
+    assert main(["--mode", mode, "Remember"]) == 0
+
+
+def look_up(script, mode):
+    provider = script(calls(("recall", {"query": "Marta"})), answer("Found."))
+    assert main(["--mode", mode, "What do you know?"]) == 0
+    return provider
+
+
+@pytest.mark.parametrize("written, asked", [SHIPPED, SHIPPED[::-1]])
+def test_the_memory_is_the_same_in_both_modes(script, ask, written, asked):  # AC9
+    keep(script, written, "Marta prefers tea", "Lives in Valencia")
+    provider = look_up(script, asked)
+    assert any("Lives in Valencia" in m["content"] for m in provider.requests[0][0])
+    assert "Marta prefers tea" in provider.requests[1][0][-1]["content"]
+
+
+@pytest.mark.parametrize("first, second", [SHIPPED, SHIPPED[::-1]])
+def test_owners_stay_apart_in_both_modes(script, ask, monkeypatch, first, second):  # AC9
+    kept = {"anna": ("Marta prefers tea", "Lives in Valencia"), "bruno": ("Marta owes a book", "Lives in Torino")}
+    for (owner, facts), mode in zip(kept.items(), (first, second)):
+        monkeypatch.setenv("IRIS_USER", owner)
+        keep(script, mode, *facts)
+    for owner, other in (("anna", "bruno"), ("bruno", "anna")):
+        monkeypatch.setenv("IRIS_USER", owner)
+        for mode in SHIPPED:
+            seen = said(look_up(script, mode))
+            assert all(text in seen for text in kept[owner])
+            assert not any(text in seen for text in kept[other])
+
+
+def test_the_mode_comes_from_the_env_file(script, ask, tmp_path, capsys):  # AC6
+    (tmp_path / ".env").write_text("IRIS_MODE=professional\n", encoding="utf-8")
+    provider = script(answer("Done."))
+    assert main(["--verbose", "Hi"]) == 0
+    assert provider.requests[0][0][0]["content"].startswith(soul("SOUL.professional.md"))
+    assert " mode=professional identity=SOUL.professional.md]" in capsys.readouterr().err.splitlines()[0]
+
+
+def test_the_option_wins_over_the_environment(script, ask, monkeypatch, capsys):
+    monkeypatch.setenv("IRIS_MODE", "professional")
+    provider = script(answer("Done."))
+    assert main(["--mode", "personal", "--verbose", "Hi"]) == 0
+    assert provider.requests[0][0][0]["content"] == personal_prompt()
+    assert " mode=personal identity=SOUL.md]" in capsys.readouterr().err.splitlines()[0]
+
+
+def test_the_marker_of_the_verification_comes_after_the_skills(script, ask):
+    provider = script(answer("Done."))
+    assert main(["--verify", "Hi"]) == 0
+    assert provider.requests[0][0][0]["content"] == with_marker(personal_prompt())
+
+
+@pytest.mark.parametrize("name", ["ufficio", "../segreti"])
+def test_a_mode_that_is_not_there(script, ask, capsys, name):
+    provider = script(answer("x"))
+    assert main(["--mode", name, "Hi"]) == 1
+    captured = capsys.readouterr()
+    [line] = captured.err.splitlines()
+    assert line.startswith("iris: ") and name in line and captured.out == ""
+    if name == "ufficio":
+        assert "personal" in line and "professional" in line
+    assert provider.requests == []
+
+
+def test_a_mode_with_a_skill_that_cannot_be_read(script, ask, tmp_path, monkeypatch, capsys):
+    modes, skills = own_folders(monkeypatch, tmp_path)
+    write_skill(skills, "packing", front="name: packing")
+    write_mode(modes, "personal", identity="SOUL.md", skills=["packing"])
+    provider = script(answer("x"))
+    assert main(["Hi"]) == 1
+    [line] = capsys.readouterr().err.splitlines()
+    assert line == "iris: skills/packing/SKILL.md: description: missing"
+    assert provider.requests == []

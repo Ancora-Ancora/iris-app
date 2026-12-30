@@ -10,7 +10,7 @@ import pytest
 
 from iris.config import load_settings
 from iris.harness import deep_agent, now
-from iris.harness.prompt_loader import load_system_prompt
+from iris.modes import open_mode
 from iris.harness.scripted import ScriptedProvider, answer, calls
 from iris.runtime import cases, compare_harness, reports, verification
 from iris.runtime.cases import CASES, CaseRunner, read_cases
@@ -37,7 +37,7 @@ def test_the_earlier_conversation_counts():
     files = read_cases(CASES)
     [file] = [f for f in files if f.case.id == WITH_EARLIER]
     settings = load_settings()
-    runner = CaseRunner(files, load_system_prompt(str(settings.identity_path)), settings)
+    runner = CaseRunner(files, open_mode(settings, skills=False).prompt, settings)
     run = runner(file.case)
     sizes = runner.contexts(file.case)
     assert len(sizes) > len(run.turns)

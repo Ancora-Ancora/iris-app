@@ -18,10 +18,10 @@ from iris.harness.loop import AgentLoop
 from iris.harness.context_archive import ContextArchive
 from iris.harness.context_manager import ContextManager
 from iris.harness.problems import one_line
-from iris.harness.prompt_loader import load_system_prompt
 from iris.harness.turn_controller import TurnController
 from iris.harness.multimodal import Readings
 from iris.kept import open_kept, print_kept_effects
+from iris.modes import open_mode
 from iris.rag.citations import source_lines
 from iris.rag.documents import Documents
 from iris.real.pages import page_lines
@@ -46,6 +46,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         action="store_true",
         help="print provider, model, identity, each call and the run id to stderr",
     )
+    parser.add_argument("--mode", help="Mode to work in (overrides IRIS_MODE)")
     parser.add_argument("--model", help="model name (overrides IRIS_MODEL)")
     parser.add_argument("--identity", help="identity file (overrides IRIS_IDENTITY)")
     parser.add_argument(
@@ -74,6 +75,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         settings = load_settings(
             {
+                "mode": args.mode,
                 "model": args.model,
                 "identity": args.identity,
                 "max_turns": args.max_turns,
@@ -82,9 +84,7 @@ def main(argv: list[str] | None = None) -> int:
             }
         )
         provider = create_provider(settings)
-        identity = load_system_prompt(str(settings.identity_path))
-        if args.verify:
-            identity = with_marker(identity)
+        mode = open_mode(settings)
         kept = open_kept(settings)
         before = kept.snapshot()
         accounts = open_accounts(settings, kept)
@@ -98,12 +98,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         created: list[Path] = []
         writer = documents.make(Workspace.for_user(settings.user, root=settings.files_path), created.append)
-        registry = build_registry(
+        registry = mode.equip(build_registry(
             kept.store, archive, kept.memory, indexed.retriever, web and web(meter), reader, writer
-        )
+        ))
         gate = ApprovalGate(registry, deny_all if args.nega else ask_on_terminal)
         context = ContextManager(
-            identity,
+            with_marker(mode.prompt) if args.verify else mode.prompt,
             context_policy(settings),
             archive,
             complete=meter.complete,
@@ -130,7 +130,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.verbose:
         print(
             f"[provider={settings.provider} model={settings.model} "
-            f"identity={settings.identity_label}]",
+            f"mode={mode.name} identity={mode.identity_label}]",
             file=sys.stderr,
         )
     for warning in (limits_warning(settings), documents_warning(indexed)):

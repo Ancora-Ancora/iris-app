@@ -22,11 +22,11 @@ from iris.harness.multimodal import Readings
 from iris.harness.database import DatabaseError
 from iris.harness.gateway import ProviderError, create_provider
 from iris.harness.problems import one_line
-from iris.harness.prompt_loader import load_system_prompt
 from iris.harness.turn_controller import TurnController
 from iris.kept import open_kept
 from iris.live_conversation import LiveConversation
 from iris.mock_backend.store import Store
+from iris.modes import open_mode
 from iris.rag.documents import Documents
 from iris.real.web_search import web_search
 from iris.run_output import context_log, documents_warning, limits_warning, measures_line, stop_line
@@ -145,7 +145,7 @@ def _run(args: argparse.Namespace) -> int:
             }
         )
         provider = create_provider(settings)
-        identity = load_system_prompt(str(settings.identity_path))
+        mode = open_mode(settings, skills=False)  # its Identity only, for now
         port = parse_port(args.port)
         kept = open_kept(settings)
         documents = Documents(settings)
@@ -154,7 +154,7 @@ def _run(args: argparse.Namespace) -> int:
         workspace = Workspace.for_user(settings.user, root=settings.files_path)
         live = LiveConversation(
             provider,
-            identity,
+            mode.prompt,
             policy=context_policy(settings),
             controller=TurnController(
                 settings.max_turns, settings.max_seconds, settings.max_tokens
@@ -185,7 +185,7 @@ def _run(args: argparse.Namespace) -> int:
                 if args.verbose:
                     print(
                         f"[provider={settings.provider} model={settings.model} "
-                        f"identity={settings.identity_label}]",
+                        f"mode={mode.name} identity={mode.identity_label}]",
                         file=sys.stderr,
                     )
                 for warning in (limits_warning(settings), documents_warning(indexed)):

@@ -10,6 +10,7 @@ from iris.harness.gateway import ProviderError
 from iris.harness.now import date_line
 from iris.schemas.llm import LLMResponse, ToolCall, Usage
 from iris.tools_hello import build_messages, main
+from tests.modes import own_folders, write_mode
 
 SOUL = (PROJECT_ROOT / "SOUL.md").read_text(encoding="utf-8").strip()
 NOW = datetime(2026, 12, 17, 22, 0, tzinfo=timezone(timedelta(hours=1)))
@@ -160,7 +161,7 @@ def test_verbose(fake_provider, ask, capsys):
     assert captured.out == "Done.\n"
     lines = captured.err.splitlines()
     assert lines[0].startswith("[provider=fake model=")
-    assert "identity=" in lines[0]
+    assert " mode=personal identity=SOUL.md]" in lines[0]
     assert lines[1] == "[call 1/1: set_reminder done]"
     assert lines[2] == "[effects, simulated and not kept]"
 
@@ -256,3 +257,34 @@ def test_first_request_offers_the_five_tools_without_read_archive(fake_provider,
     assert main(["Hello"]) == 0
     names = [tool["name"] for tool in fake_provider.tools_seen[0]]
     assert names == ["recall", "search_web", "save_note", "set_reminder", "send_message"]
+
+
+def offered(fake_provider):
+    return [t["function"]["name"] if "function" in t else t["name"] for t in fake_provider.tools_seen[0]]
+
+
+def test_the_identity_and_the_tools_of_the_mode_and_no_skill(fake_provider, ask, monkeypatch):
+    monkeypatch.setenv("IRIS_MODE", "professional")
+    fake_provider.responses = [reply("ok")]
+    assert main(["Hi"]) == 0
+    soul = (PROJECT_ROOT / "SOUL.professional.md").read_text(encoding="utf-8").strip()
+    assert fake_provider.calls[0][0]["content"] == f"{soul}\n\n{date_line(NOW)}"
+    assert sorted(offered(fake_provider)) == ["recall", "save_note", "search_web", "send_message", "set_reminder"]
+
+
+def test_a_tool_the_mode_does_not_list_is_not_offered(fake_provider, ask, tmp_path, monkeypatch, capsys):
+    modes, _ = own_folders(monkeypatch, tmp_path)
+    write_mode(modes, "personal", identity="SOUL.md", tools=["recall"])
+    fake_provider.responses = [asking("send_message", MESSAGE), reply("ok")]
+    assert main(["Tell Marta"]) == 0
+    assert offered(fake_provider) == ["recall"]
+    assert ask.asked == []
+    assert capsys.readouterr().err == "[no effects]\n"
+
+
+def test_a_mode_that_is_not_there(fake_provider, ask, monkeypatch, capsys):
+    monkeypatch.setenv("IRIS_MODE", "ufficio")
+    assert main(["Hi"]) == 1
+    [line] = capsys.readouterr().err.splitlines()
+    assert line.startswith("iris: ") and "ufficio" in line
+    assert fake_provider.calls == []

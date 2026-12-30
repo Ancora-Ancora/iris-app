@@ -31,10 +31,10 @@ from iris.harness.gateway import ProviderError, create_provider
 from iris.harness.loop import AgentLoop
 from iris.harness.multimodal import Readings
 from iris.harness.problems import one_line
-from iris.harness.prompt_loader import load_system_prompt
 from iris.harness.state_manager import Changed, Checkpoint, StateManager
 from iris.harness.turn_controller import TurnController
 from iris.kept import Kept, checkpoint, memory_lines, open_kept, print_kept_effects
+from iris.modes import Mode, open_mode
 from iris.rag.citations import source_lines
 from iris.rag.documents import Documents, Indexed
 from iris.real.pages import page_lines
@@ -72,6 +72,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         f"{_MEASURES} shows the measures of the context, {_MEMORY} what IRIS remembers; "
         f"{_SAVE} name saves the conversation, {_SAVED} lists the saved ones; {_EXIT} or Ctrl-C ends.",
     )
+    parser.add_argument("--mode", help="Mode to work in (overrides IRIS_MODE)")
     parser.add_argument("--model", help="model name (overrides IRIS_MODEL)")
     parser.add_argument("--identity", help="identity file (overrides IRIS_IDENTITY)")
     parser.add_argument(
@@ -168,10 +169,11 @@ def _resumed(kept: Kept, name: str, max_read_tokens: int) -> Checkpoint:
 
 def _open(
     args: argparse.Namespace, created: list[Path]
-) -> tuple[Settings, Kept, ContextManager, _Pursue, _Conversation, Indexed, Files]:
+) -> tuple[Settings, Mode, Kept, ContextManager, _Pursue, _Conversation, Indexed, Files]:
     """What the whole chat shares, from the options and the environment; `created` gets each document."""
     settings = load_settings(
         {
+            "mode": args.mode,
             "model": args.model,
             "identity": args.identity,
             "max_turns": args.max_turns,
@@ -181,7 +183,7 @@ def _open(
         }
     )
     provider = create_provider(settings)
-    identity = load_system_prompt(str(settings.identity_path))
+    mode = open_mode(settings)
     kept = open_kept(settings)
     limit = settings.max_tool_result_tokens
     found = None if args.resume is None else _resumed(kept, args.resume, limit)
@@ -200,12 +202,12 @@ def _open(
         print(f"[document created: {path_shown(path)}]", file=sys.stderr)
 
     writer = documents.make(Workspace.for_user(settings.user, root=settings.files_path), said)
-    registry = build_registry(
+    registry = mode.equip(build_registry(
         kept.store, archive, kept.memory, indexed.retriever, web and web(meter), reader, writer
-    )
+    ))
     gate = ApprovalGate(registry, deny_all if args.nega else ask_on_terminal)
     context = ContextManager(
-        identity,
+        mode.prompt,
         context_policy(settings),
         archive,
         complete=meter.complete,
@@ -223,7 +225,7 @@ def _open(
     def pursue(content: Content) -> AgentRun:
         return accounts.pursue(loop, meter, content)
 
-    return settings, kept, context, pursue, conversation, indexed, files
+    return settings, mode, kept, context, pursue, conversation, indexed, files
 
 
 def _ask_line() -> str:
@@ -349,7 +351,7 @@ def _discard_output() -> None:
 def _chat(args: argparse.Namespace) -> int:
     created: list[Path] = []
     try:
-        settings, kept, context, pursue, conversation, indexed, files = _open(args, created)
+        settings, mode, kept, context, pursue, conversation, indexed, files = _open(args, created)
         before = kept.snapshot()
     except (ConfigError, FileNotFoundError, ValueError, ProviderError, DatabaseError) as error:
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
@@ -366,7 +368,7 @@ def _chat(args: argparse.Namespace) -> int:
             if args.verbose:
                 print(
                     f"[provider={settings.provider} model={settings.model} "
-                    f"identity={settings.identity_label}]",
+                    f"mode={mode.name} identity={mode.identity_label}]",
                     file=sys.stderr,
                 )
             if args.resume is not None:

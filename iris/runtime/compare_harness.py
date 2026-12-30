@@ -19,7 +19,7 @@ from iris.harness.folders import write_whole
 from iris.harness.gateway import ProviderError
 from iris.harness.now import local_now
 from iris.harness.problems import one_line
-from iris.harness.prompt_loader import load_system_prompt
+from iris.modes import open_mode
 from iris.runtime import reports
 from iris.runtime.cases import CASES, CaseError, CaseFile, CaseRunner, read_cases
 from iris.runtime.verification import EvalSuite, run_cases
@@ -52,7 +52,7 @@ class Measured:
 
 
 def _runner(files: list[CaseFile], settings: Settings, minimal: bool) -> CaseRunner:
-    identity = load_system_prompt(str(settings.identity_path))
+    identity = open_mode(settings, skills=False).prompt
     return CaseRunner(files, identity, settings, clock=lambda: _MEASURED_AT, minimal=minimal)
 
 

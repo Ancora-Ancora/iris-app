@@ -17,7 +17,6 @@ def make_settings(api_key="k", model="claude-opus-5-5"):
         api_key=api_key,
         model=model,
         identity_path=Path("SOUL.md"),
-        identity_label="SOUL.md",
         provider="anthropic",
     )
 

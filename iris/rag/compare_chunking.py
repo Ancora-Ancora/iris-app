@@ -35,11 +35,11 @@ from iris.harness.loop import AgentLoop
 from iris.harness.multimodal import Readings, UnreadableDocument, choose, media_ref, reading_keys
 from iris.harness.now import local_now
 from iris.harness.problems import one_line
-from iris.harness.prompt_loader import load_system_prompt
 from iris.harness.scripted import ScriptedProvider, answer, calls
 from iris.harness.tokens import estimate, tools_tokens
 from iris.harness.turn_controller import TurnController
 from iris.kept import kept_in
+from iris.modes import open_mode
 from iris.rag.cell_answers import Answered, CompareError, Numbers, Question, judged, read_questions, text_of_file
 from iris.rag.citations import TOOL, contains
 from iris.rag.embeddings import EmbeddingError, Embeddings, embedding_name, embeddings_from_config
@@ -432,7 +432,7 @@ def _compare(given: argparse.Namespace, policies: list[ChunkPolicy], place: Path
 
     settings = load_settings()
     size = settings.max_tool_result_tokens
-    identity = with_marker(load_system_prompt(str(settings.identity_path)))
+    identity = with_marker(open_mode(settings, skills=False).prompt)
     if given.live:
         means = _Means(
             settings, identity, embeddings_from_config(settings), Readings(settings.readings_path),

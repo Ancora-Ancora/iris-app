@@ -19,8 +19,7 @@ def test_defaults_apply_when_unset(tmp_path):
     s = load(tmp_path, {"OPENAI_API_KEY": "k"})
     assert s.model == "gpt-6-luna"
     assert s.provider == "openai"
-    assert s.identity_label == "SOUL.md"
-    assert s.identity_path == PROJECT_ROOT / "SOUL.md"
+    assert (s.mode, s.identity_path) == (None, None)  # the Mode `personal` and its Identity
     assert s.api_key == "k"
 
 
@@ -74,20 +73,11 @@ def test_env_file_does_not_touch_os_environ(tmp_path, monkeypatch):
     assert "IRIS_MODEL" not in os.environ
 
 
-def test_default_identity_from_another_directory(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    s = load_settings(environ={}, env_file=tmp_path / ".env")
-    assert s.identity_path == PROJECT_ROOT / "SOUL.md"
-    assert (s.identity_path.parent / "pyproject.toml").exists()
-
-
 def test_explicit_relative_identity(tmp_path):
     s = load(tmp_path, {}, cli={"identity": "ids/me.md"})
     assert s.identity_path == Path("ids/me.md")
-    assert s.identity_label == "ids/me.md"
     s = load(tmp_path, {"IRIS_IDENTITY": "ids/me.md"})
     assert s.identity_path == Path("ids/me.md")
-    assert s.identity_label == "ids/me.md"
 
 
 def test_require_api_key_names_both_places(tmp_path):
