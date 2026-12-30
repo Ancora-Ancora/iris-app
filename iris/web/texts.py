@@ -78,11 +78,11 @@ def mode_unusable(problem: str) -> str:
 
 
 def lasting(next_start: str | None) -> str:
-    """Until when a choice holds; `next_start` names the Mode the configuration starts in, if any."""
+    """Until when a choice holds; `next_start` names the Mode that the options or the configuration start in, if any."""
     if next_start is not None:
         return (
-            f"Alla prossima apertura IRIS parte in modalità {next_start}: "
-            "lo dice la configurazione, che vale più di questa scelta."
+            f"Se riapri IRIS allo stesso modo, parte in modalità {next_start}: "
+            "lo dicono le opzioni o la configurazione, che valgono più di questa scelta."
         )
     return (
         "La scelta vale dalla prossima richiesta, anche in questa conversazione, e resta quando riapri IRIS. "

@@ -1031,8 +1031,8 @@ def test_the_card_in_use_stays_when_its_file_is_broken_or_gone(tmp_path, monkeyp
     [
         (None, "La scelta vale dalla prossima richiesta, anche in questa conversazione, e resta quando riapri IRIS. "
                "Memoria, note e conferme non cambiano."),
-        ("personal", "Alla prossima apertura IRIS parte in modalità Personale: lo dice la configurazione, "
-                     "che vale più di questa scelta."),
+        ("personal", "Se riapri IRIS allo stesso modo, parte in modalità Personale: lo dicono le opzioni o la "
+                     "configurazione, che valgono più di questa scelta."),
     ],
 )  # fmt: skip
 def test_the_settings_say_until_when_the_choice_holds(tmp_path, configured_mode, sentence):
