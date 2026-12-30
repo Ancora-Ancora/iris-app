@@ -95,11 +95,29 @@ ALTERNATE = [["Area", "Gen", "Feb", "Mar"], ["Nord", "120", "135", ""], ["Sud", 
 
 IN_BRACKETS = [["Area", "Gen", "Feb"], ["Nord", "(1)", "(2)"], ["Sud", "(2)", "(1)"], ["Est", "(3)", "(5)"], ["Ovest", "", "(4)"], ["Isole", "(4)", ""]]
 COUNTING = [["Nr", "Nome", "Ore"], ["1", "Anna", "4"], ["2", "Luca", "5"], ["3", "Ugo", "6"], ["4", "", "7"], ["", "Eva", "7"]]
+SHIFTS = [["Nome", "Turno", "Ore"], ["Anna", "(M)", "34"], ["Luca", "(P)", "28"], ["Ugo", "(N)", "51"], ["Eva", "(M)", "41"], ["Pia", "", "39"]]
 
 
 def undrawn(rows, *columns):
     """The borders before these columns, for `without`."""
     return [("before", row, column) for row in range(len(rows)) for column in columns]
+
+
+def signs_in_a_cell(*signs):
+    """A cell a row with a sign, then a word 30 points after its start."""
+    page = grid([["Voce", "Nota"], ["Porta", ""], ["Vetro", ""], ["Muro", ""]])
+    for number, sign in enumerate(signs):
+        page.text(190, 140 + number * DOWN, sign).text(220, 140 + number * DOWN, "legno")
+    return page
+
+
+def dashes_before_numbers():
+    """Two columns with no line between them, their numbers aligned to the right, and a - for no value."""
+    rows = [["Area", "Gennaio", "Febbraio"], ["Nord", "", ""], ["Sud", "", ""], ["Est", "", ""], ["Isole", "", ""]]
+    page = grid(rows, without=undrawn(rows, 2))
+    for number, (first, second) in enumerate([("-", "34"), ("-", "28"), ("-", "51"), ("", "39")]):
+        page.text(222, 140 + number * DOWN, first).text(333, 140 + number * DOWN, second)
+    return page
 
 
 LEFT_ALONE = {
@@ -114,6 +132,10 @@ LEFT_ALONE = {
     "columns with no line between them, and another value missing in each row": lambda: grid(ALTERNATE, width=90, without=undrawn(ALTERNATE, 2, 3)),
     "columns with no line between them, of numbers in brackets": lambda: grid(IN_BRACKETS, without=undrawn(IN_BRACKETS, 2)),
     "columns with no line between them, the first of numbers that count up": lambda: grid(COUNTING, without=undrawn(COUNTING, 1)),
+    "columns with no line between them, the first of letters in brackets": lambda: grid(SHIFTS, without=undrawn(SHIFTS, 2)),
+    "columns with no line between them, the first of dashes": dashes_before_numbers,
+    "a list with a wide gap after its numbers": lambda: signs_in_a_cell("1.", "2.", "3."),
+    "a list with a wide gap after its marks": lambda: signs_in_a_cell("-", "-", "-"),
     "no borders at the sides": lambda: grid(AREA).line(40, 124, 72, 124).text(44, 140, "1."),
     "a word over a border": lambda: grid(AREA).text(170, 140, "Rossi"),
     "a word turned": lambda: grid(AREA).text(170, 146, "Est", turned=90),
@@ -133,19 +155,8 @@ def test_a_table_left_as_plain_text(draw):
     assert "|" not in text and "---" not in text
 
 
-APART_IN_A_CELL = {
-    "a sign far from its value": ["€", "€", "€"],
-    "the numbers of a list": ["1.", "2.", "3."],
-    "the marks of a list": ["-", "-", "-"],
-}
-
-
-@pytest.mark.parametrize("signs", APART_IN_A_CELL.values(), ids=APART_IN_A_CELL)
-def test_signs_before_the_words_of_a_cell_are_no_column(signs):
-    page = grid([["Voce", "Nota"], ["Porta", ""], ["Vetro", ""], ["Muro", ""]])
-    for number, sign in enumerate(signs):
-        page.text(190, 140 + number * DOWN, sign).text(220, 140 + number * DOWN, "legno")
-    assert f"| Vetro | {signs[1]} legno |" in texts(page)[0]
+def test_a_currency_far_from_its_value_is_no_column():
+    assert "| Vetro | € legno |" in texts(signs_in_a_cell("€", "€", "€"))[0]
 
 
 def test_two_lines_with_a_gap_are_no_columns():

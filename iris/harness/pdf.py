@@ -7,6 +7,7 @@ import logging
 import math
 import re
 import threading
+import unicodedata
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -28,7 +29,6 @@ COLUMN_LINES = 3  # lines that must have the strip in common: successive on a pa
 _SAME_PLACE = 3  # points between the starts of two words one under the other
 _MARK = re.compile(r"[^\w\s]|o|\(?(?:\d{1,3}|[A-Za-z]|[ivx]{1,5})[.)]")  # what may mark an item of a list
 _NUMBER = re.compile(r"[0-9]{1,3}")  # that may count the lines
-_IN_BRACKETS = re.compile(r"\([0-9]+\)")  # a number that may mark an item of a list, or be a value
 _DRAWN = "\ufffc"  # stands for a mark of a symbol font, among the words
 _SYMBOLS = re.compile(r"dingbats|wingdings|webdings|D050000L", re.IGNORECASE)  # fonts of drawings, not of letters
 _GREEK = re.compile(r"(?:.*\+)?Symbol(?:MT|PS)?(?:[,-].*)?", re.IGNORECASE)  # the font of Greek letters and of signs, a code of its own
@@ -342,7 +342,11 @@ def _points(start: float, end: float, side: float) -> range:
 
 
 def _in_columns(words: list[dict], marks: list[dict], *, successive: bool = True) -> bool:
-    """Whether lines have an empty strip in common, with words or marks on both its sides; `successive`, one after the other."""
+    """Whether lines have an empty strip in common, with words or marks on both its sides.
+
+    `successive` is for the lines of a page: they have it one after the other, and the numbers of the lines and the marks of a list
+    are no column. Without it they are the lines between two borders of a table: others may be between them, as rows with a value
+    missing, and whatever comes before the gap may be a value, but a currency, which is of the one after it."""
     lines = _lines(words)
     apart = _join(marks, lines)
     open_strips: list[tuple[float, float, int]] = []  # from, to, and how many lines have it
@@ -353,9 +357,9 @@ def _in_columns(words: list[dict], marks: list[dict], *, successive: bool = True
     listed = _listed([line for line, _ in both])
     if successive:
         counted = _counted([line for line, _ in both], listed)
-    else:  # between two borders of a table: no margin with the numbers of the lines, and what is in brackets may be a value
+    else:
         counted = set()
-        listed -= {id(word) for line, _ in both for word in line if _IN_BRACKETS.fullmatch(word["text"])}
+        listed &= {id(word) for line, _ in both for word in line if unicodedata.category(word["text"][0]) == "Sc"}
     for line, only_marks in both:
         first = 1 if id(line[0]) in counted else 0  # the first word that may be a cell
         if first < len(line) and id(line[first]) in listed:  # it may stand on a numbered line
@@ -412,7 +416,7 @@ def _listed(lines: list[list[dict]]) -> set[int]:
         for mark in (one, after)
     }
     signs = [(mark, words["x0"]) for mark, words in found if words and (len(mark["text"]) == 1 or id(mark) in ticks)]
-    values = [(mark, words["x0"]) for mark, words in found if words and _IN_BRACKETS.fullmatch(mark["text"])]
+    values = [(mark, words["x0"]) for mark, words in found if words and re.fullmatch(r"\([0-9]+\)", mark["text"])]
     headings = [pair for line in lines for pair in _headings(line)]
     apart = {
         id(mark)
