@@ -120,6 +120,17 @@ def dashes_before_numbers():
     return page
 
 
+def framed(thick):
+    """A table whose outer borders are filled rectangles, centred on its edge and full at the corners."""
+    outer = [("before", row, column) for row in range(3) for column in (0, 3)] + [("over", row, column) for row in (0, 3) for column in range(3)]
+    page, half = grid(AREA, without=outer), thick / 2
+    for y in (TOP, TOP + 3 * DOWN):
+        page.box(LEFT - half, y - half, 3 * ACROSS + thick, thick)
+    for x in (LEFT, LEFT + 3 * ACROSS):
+        page.box(x - half, TOP - half, thick, 3 * DOWN + thick)
+    return page
+
+
 LEFT_ALONE = {
     "merged over two columns": lambda: grid([AREA[0], ["Nord e Sud", "", "4"], AREA[2]], without=[("before", 1, 1)]),
     "merged over two rows": lambda: grid(AREA, without=[("over", 2, 1)]),
@@ -136,6 +147,8 @@ LEFT_ALONE = {
     "columns with no line between them, the first of dashes": dashes_before_numbers,
     "a list with a wide gap after its numbers": lambda: signs_in_a_cell("1.", "2.", "3."),
     "a list with a wide gap after its marks": lambda: signs_in_a_cell("-", "-", "-"),
+    "a thick outer frame": lambda: framed(4.5),
+    "a double line under the headings": lambda: grid(AREA).line(72, 128, 402, 128),
     "no borders at the sides": lambda: grid(AREA).line(40, 124, 72, 124).text(44, 140, "1."),
     "a word over a border": lambda: grid(AREA).text(170, 140, "Rossi"),
     "a word turned": lambda: grid(AREA).text(170, 146, "Est", turned=90),
@@ -240,6 +253,15 @@ def test_borders_of_thin_rectangles():
     for column in range(4):
         page.box(72 + column * 110, 100, 0.5, 72.5)
     assert texts(page) == [AREA_TEXT]
+
+
+def test_an_outer_frame_within_what_is_one_border():
+    assert texts(framed(3)) == [AREA_TEXT]
+
+
+def test_an_empty_row_and_an_empty_column_stay():
+    [text] = texts(grid([["Area", "", "Ore"], ["", "", ""], ["Nord", "", "4"]], width=42, height=20))
+    assert text == "| Area |  | Ore |\n|---|---|---|\n|  |  |  |\n| Nord |  | 4 |"
 
 
 @pytest.mark.parametrize("size", [12, 16])

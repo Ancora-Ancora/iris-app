@@ -14,6 +14,7 @@ TABLES_VERSION = 1  # of the rebuilding: raised when it writes another text, so 
 _SAME_LINE = 3  # points between the tops, or the feet, of two words of one line
 _SLACK = 1  # points by which a word may pass a border, and two borders differ
 _JOINED = 3  # points within which `pdfplumber` takes two lines for one border
+_THIN = 8  # points: an empty row or column no larger is the inside of a border, as no words could stand in it
 _SAME_COLUMN = 3  # points by which a border may move from a page to the next
 _BETWEEN = 1  # lines of words that may be over a table that goes on, as a header, and under it on the page before, as a footer
 _SAME_SIZE = 0.1  # points: the size of a character is measured, and its last decimals change with its place
@@ -278,6 +279,9 @@ def _rows(
             return None
         held[cell].append(word)
     if not any(held.values()):
+        return None
+    strips = [(row, row[0][3] - row[0][1]) for row in grid] + [(column, column[0][2] - column[0][0]) for column in zip(*grid)]
+    if any(size <= _THIN and not any(held[cell] for cell in strip) for strip, size in strips):  # the first would be the headings
         return None
     if any(in_columns([word for cell in column for word in held[cell]]) for column in zip(*grid)):  # with no line between them
         return None
