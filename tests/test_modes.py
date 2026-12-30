@@ -310,3 +310,13 @@ def test_list_modes_gives_every_mode_and_a_broken_one_as_its_error(settings):
     assert "send_mail" in str(found["broken"])
     assert [found[name].name for name in ("personal", "work")] == ["personal", "work"]
     assert all(isinstance(found[name], Mode) for name in ("personal", "work"))
+
+
+def test_a_mode_file_nested_too_deeply_hides_no_other(settings):
+    mode_file(settings)
+    (settings.modes_path / "deep.toml").write_text(f"tools = {'[' * 3000}{']' * 3000}\n", encoding="utf-8")
+
+    found = list_modes(settings)
+
+    assert str(found["deep"]) == "modes/deep.toml: cannot be read: nested too deeply"
+    assert isinstance(found["personal"], Mode)

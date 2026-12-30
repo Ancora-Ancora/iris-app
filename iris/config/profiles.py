@@ -46,6 +46,8 @@ def load_profile(name: str, folder: Path | None = None) -> Profile:
         raise ConfigError(f"{shown}: cannot be read: {exc.strerror or exc}") from None
     except ValueError as exc:  # TOMLDecodeError, and a number too long to convert
         raise ConfigError(f"{shown}: not valid TOML: {exc}") from None
+    except RecursionError:  # arrays or tables inside one another, thousands deep
+        raise ConfigError(f"{shown}: cannot be read: nested too deeply") from None
 
     def refused(key: str, problem: str) -> ConfigError:
         # A quoted key may hold a line break, and an error is one line.
