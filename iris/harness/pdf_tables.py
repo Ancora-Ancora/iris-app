@@ -40,7 +40,8 @@ class Piece:
 
 @dataclass(frozen=True)
 class Begun:
-    """What a page leaves to the next: its last piece, and the first row of the page where that table begins."""
+    """What a page leaves to the next: its last piece, and the first row of the page where that table begins: a page whose own first row is
+    its headings begins it anew."""
 
     columns: tuple[float, ...]
     below: int  # lines of words under it
