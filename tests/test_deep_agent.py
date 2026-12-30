@@ -11,6 +11,7 @@ import pytest
 
 from iris.gates.approval import ApprovalGate
 from iris.harness import deep_agent as module
+from iris.harness.agent import build_agent
 from iris.harness.context_manager import ContextManager
 from iris.harness.deep_agent import build_deep_agent
 from iris.harness.loop import AgentLoop
@@ -20,6 +21,8 @@ from iris.runtime import verification
 from iris.schemas.context import ContextPolicy
 from iris.schemas.llm import LLMResponse, Usage
 from iris.schemas.run import StopReason
+from iris.skills import Skill, with_skills
+from iris.tools import load_skill
 from tests import test_agent
 from tests.test_agent import ask, registry
 
@@ -78,12 +81,67 @@ def test_the_same_messages_on_both():
     assert len(complete) == 2 and complete == requests(test_agent.built)
 
 
-@pytest.mark.parametrize(("skills", "mcp", "named"), [(["x"], [], "skills"), ([], ["x"], "external servers")])
-def test_what_is_not_supported_yet(skills, mcp, named):
+def test_an_external_server_is_not_supported_yet():
     provider, tools = ScriptedProvider([answer("mai")]), registry([])
-    with pytest.raises(ValueError, match=named):
-        ask(build_deep_agent(skills, tools, "Sei IRIS.", mcp, provider=provider, gate=ApprovalGate(tools, lambda _: False)))
-    assert provider.requests == []
+    before = tools.specs()
+    with pytest.raises(ValueError, match="external servers"):
+        build_deep_agent([SKILL], tools, "Sei IRIS.", ["x"], provider=provider, gate=ApprovalGate(tools, lambda _: False))
+    assert provider.requests == [] and tools.specs() == before
+
+
+SKILL = Skill("verbale", "Scrive il verbale di una riunione.", "Passo uno: elenca le decisioni.", {})
+
+
+def loading():
+    return ScriptedProvider([calls((load_skill.NAME, {"name": SKILL.name})), answer("Fatto.")])
+
+
+def with_a_skill(provider, tools, **more):
+    return build_deep_agent([SKILL], tools, "Sei IRIS.", [], provider=provider, gate=ApprovalGate(tools, lambda _: False), **more)
+
+
+def test_an_agent_with_a_skill_names_it_and_loads_it():
+    provider = loading()
+    run = ask(with_a_skill(provider, registry([])))
+    first, second = (messages for messages, _ in provider.requests)
+    system = first[0]["content"]
+    assert system.startswith("Sei IRIS.")
+    assert f"- {SKILL.name}: {SKILL.description}" in system
+    assert SKILL.instructions not in str(first)
+    assert second[-1]["content"] == SKILL.instructions
+    assert run.stop_reason is StopReason.COMPLETED
+
+
+def test_a_skill_is_loaded_with_the_same_messages_on_both():
+    def minimal(provider, tools, **more):
+        tools.register(load_skill.SPEC, load_skill.make([SKILL]))
+        prompt = with_skills("Sei IRIS.", [SKILL])
+        return build_agent(tools, prompt, provider=provider, gate=ApprovalGate(tools, lambda _: False), **more)
+
+    steps = [calls((load_skill.NAME, {"name": SKILL.name})), answer("Fatto.")]  # one id for both
+
+    def requests(build):
+        provider, clock = ScriptedProvider(steps), FakeClock(datetime(2026, 12, 30, tzinfo=timezone.utc))
+        ask(build(provider, registry([]), controller=TurnController(clock=clock)))
+        return provider.requests
+
+    complete = requests(with_a_skill)
+    assert len(complete) == 2 and complete == requests(minimal)
+
+
+def test_skills_are_refused_with_a_context_already_made():
+    provider, tools = ScriptedProvider([answer("mai")]), registry([])
+    before = tools.specs()
+    with pytest.raises(ValueError, match="context"):
+        with_a_skill(provider, tools, context=ContextManager("Sei IRIS."))
+    assert provider.requests == [] and tools.specs() == before
+
+
+def test_a_second_agent_on_the_same_registry_is_refused():
+    tools = registry([])
+    with_a_skill(loading(), tools)
+    with pytest.raises(ValueError, match="name already taken"):
+        with_a_skill(loading(), tools)
 
 
 def test_claude_in_the_loop(monkeypatch):
