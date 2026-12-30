@@ -93,7 +93,9 @@ def main(argv: list[str] | None = None) -> int:
         archive = ContextArchive(settings.max_tool_result_tokens)
         indexed = Documents(settings).now()
         files = open_files(settings)
-        reader = read_document.make(files, meter, settings.model, Readings(settings.readings_path))
+        reader = read_document.make(
+            files, meter, settings.model, Readings(settings.readings_path), settings.ruled_tables
+        )
         created: list[Path] = []
         writer = documents.make(Workspace.for_user(settings.user, root=settings.files_path), created.append)
         registry = build_registry(

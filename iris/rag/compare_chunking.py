@@ -51,6 +51,7 @@ from iris.rag.support import citation_supports
 from iris.runtime import reports
 from iris.schemas.knowledge import Chunk, ChunkPolicy, Citation
 from iris.schemas.llm import LLMResponse, Usage
+from iris.schemas.media import ExtractMode
 from iris.schemas.run import AgentRun, StopReason, run_as_dict
 from iris.schemas.text import writable
 from iris.tools import build_registry, search_web
@@ -193,6 +194,7 @@ def _indexed(
             errors = ingest(
                 paths, index=index, embeddings=means.embeddings, policy=policy, root=folder,
                 provider=reader, model=means.settings.model, readings=means.readings,
+                ruled_tables=ExtractMode.VISUAL,  # the comparison does not follow the setting
             ).errors  # fmt: skip
             for path, why in errors.items():
                 raise CompareError(f"{Path(path).name} cannot be indexed with {_name(policy)}: {why}")

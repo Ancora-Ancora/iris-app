@@ -34,6 +34,7 @@ from iris.harness.multimodal import (
     extract,
     media_ref,
 )
+from iris.harness.pdf_tables import TABLES_VERSION
 from iris.harness.problems import one_line
 from iris.rag.embeddings import EmbeddingError, Embeddings, embedding_name, embeddings_from_config
 from iris.rag.index import DocumentIndex, IndexUnusable, writer
@@ -218,7 +219,8 @@ class _File:
 
 
 def _look(
-    paths: list[str], root: Path, known: dict[str, tuple[str, int]], policy: ChunkPolicy, readings: Readings, model: str
+    paths: list[str], root: Path, known: dict[str, tuple[str, int]], policy: ChunkPolicy, readings: Readings, model: str,
+    ruled_tables: ExtractMode,
 ) -> tuple[list[_File], dict[str, str]]:
     """The files, each once, and the paths that name none. Nothing is sent, and nothing changes."""
     files: dict[str, _File] = {}
@@ -235,7 +237,9 @@ def _look(
             continue
         try:
             if path.suffix.lower() in MEDIA_SUFFIXES:
-                files[source] = _look_at_media(_File(given, source, path), known, policy, readings, model)
+                files[source] = _look_at_media(
+                    _File(given, source, path), known, policy, readings, model, ruled_tables
+                )
             else:
                 text, declared = _read(path)
                 digest = hashlib.sha256(repr((text, declared, policy)).encode()).hexdigest()
@@ -246,7 +250,8 @@ def _look(
 
 
 def _look_at_media(
-    file: _File, known: dict[str, tuple[str, int]], policy: ChunkPolicy, readings: Readings, model: str
+    file: _File, known: dict[str, tuple[str, int]], policy: ChunkPolicy, readings: Readings, model: str,
+    ruled_tables: ExtractMode,
 ) -> _File:
     """One that did not change is not even opened as what it is."""
     ref = media_ref(file.path)
@@ -255,9 +260,13 @@ def _look_at_media(
             content = hashlib.file_digest(data, "sha256").hexdigest()
     except OSError as exc:
         raise _BadFile(exc.strerror or "cannot be read") from None
-    digest = hashlib.sha256(repr((content, policy, model, INSTRUCTION_VERSION)).encode()).hexdigest()
+    how = (content, policy, model, INSTRUCTION_VERSION)
+    # Added only where the setting can change the text: the other digests stay, and nothing is embedded again.
+    if ref.mime_type == PDF_TYPE and ruled_tables is ExtractMode.TEXT:
+        how += ("text", TABLES_VERSION)
+    digest = hashlib.sha256(repr(how).encode()).hexdigest()
     same = known.get(file.source, ("", 0))[0] == digest
-    choice = None if same else choose(ref, readings=readings, model=model)
+    choice = None if same else choose(ref, readings=readings, model=model, ruled_tables=ruled_tables)
     return replace(file, digest=digest, date=date_in(Path(file.source).name), choice=choice)
 
 
@@ -381,6 +390,7 @@ def ingest(
     provider: LLMProvider | None = None,
     model: str | None = None,
     readings: Readings | None = None,
+    ruled_tables: ExtractMode | None = None,
 ) -> IngestReport:
     """Index these files, each whole or not at all; the rest of the index stays as it is.
 
@@ -388,6 +398,7 @@ def ingest(
     One whose embeddings fail stays as it was, and is an error; after two in a row the others are not tried.
     The same for the pages of PDFs and images that `provider`, of name `model`, is shown; those in
     `readings` are not sent again. Without a `policy` the chunking is `CHUNKING`.
+    `ruled_tables` is that of `choose`; None is that of the settings when they are read, else `VISUAL`.
     """
     if not paths:
         return IngestReport()
@@ -400,7 +411,9 @@ def ingest(
             index = DocumentIndex(settings.index_path, embedding_name(embeddings))
         model = settings.model if model is None else model
         readings = Readings(settings.readings_path) if readings is None else readings
-    files, errors = _look(paths, root, index.digests(), policy, readings, model)
+        ruled_tables = settings.ruled_tables if ruled_tables is None else ruled_tables
+    ruled_tables = ExtractMode(ruled_tables or ExtractMode.VISUAL)
+    files, errors = _look(paths, root, index.digests(), policy, readings, model, ruled_tables)
     if provider is None and _to_send(files):
         provider = create_provider(settings)
     return _ingest(files, errors, index, embeddings, policy, provider, model, readings)[0]
@@ -498,7 +511,9 @@ def _run(paths: list[str], settings: Settings, anew: bool, most_pages: int) -> I
                 raise
         index = DocumentIndex(settings.index_path, model, anew=True) if anew or good is None else good
         try:
-            files, errors = _look(paths, folder, index.digests(), policy, readings, settings.model)
+            files, errors = _look(
+                paths, folder, index.digests(), policy, readings, settings.model, settings.ruled_tables
+            )
             pages = _to_send(files)
             if pages > most_pages:
                 raise ConfigError(

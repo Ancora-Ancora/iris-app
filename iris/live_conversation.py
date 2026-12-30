@@ -45,7 +45,7 @@ from iris.schemas.context import ContextMeasures, ContextPolicy
 from iris.schemas.domain import Message, Note, Reminder
 from iris.schemas.llm import LLMResponse, ToolCall
 from iris.schemas.memory import MemoryEntry, UserProfile
-from iris.schemas.media import Content, text_of
+from iris.schemas.media import Content, ExtractMode, text_of
 from iris.schemas.run import AgentRun, Turn
 from iris.schemas.text import is_blank, writable
 from iris.schemas.tools import RiskLevel, ToolResult, ToolSpec
@@ -263,6 +263,7 @@ class _Conversation:
         files: Files | None = None,
         readings: Readings | None = None,
         writer: Callable[..., str] | None = None,
+        ruled_tables: ExtractMode = ExtractMode.VISUAL,
     ) -> None:
         controller = self.controller = _PausingController(shared)
         memory = None if kept is None else kept.memory
@@ -282,7 +283,7 @@ class _Conversation:
                 memory,
                 None if documents is None else documents.now().retriever,
                 web and web(self.meter),
-                files and read_document.make(files, self.meter, model, readings),
+                files and read_document.make(files, self.meter, model, readings, ruled_tables),
                 writer,
             ),
             lambda outcome: on_step(self, outcome),
@@ -371,6 +372,7 @@ class LiveConversation:
         workspace: Workspace | None = None,
         on_run: Callable[[AgentRun, ContextMeasures], None] | None = None,
         spawn: Callable[[Callable[[], None]], None] = _start_thread,
+        ruled_tables: ExtractMode = ExtractMode.VISUAL,
     ) -> None:
         self._on_run = on_run
         self._spawn = spawn
@@ -402,6 +404,7 @@ class LiveConversation:
             files,
             readings,
             writer,
+            ruled_tables,
         )
         self._open = self._new()
         self._at_start = None if kept is None else self._open.at_start  # what is kept outlives each one

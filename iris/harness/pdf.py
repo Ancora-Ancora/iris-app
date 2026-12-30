@@ -7,6 +7,7 @@ import logging
 import math
 import re
 import threading
+import unicodedata
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -17,13 +18,14 @@ import pypdfium2
 import pypdfium2.raw
 from pdfplumber.utils import resolve, resolve_and_decode
 
+from iris.harness import pdf_tables
 from iris.harness.images import LONGEST, Prepared, encoded
+from iris.harness.pdf_tables import Begun, Piece, Rebuilt
+from iris.harness.pdf_tables import lines as _lines
 
 DPI = 150
 STRIP = 12  # points: an empty strip this wide, between words, parts two columns
-COLUMN_LINES = 3  # successive lines that must have the strip in common
-TABLE_ROWS = TABLE_COLUMNS = 2
-_SAME_LINE = 3  # points between the tops, or the feet, of two words of one line
+COLUMN_LINES = 3  # lines that must have the strip in common: successive on a page, not between two borders of a table
 _SAME_PLACE = 3  # points between the starts of two words one under the other
 _MARK = re.compile(r"[^\w\s]|o|\(?(?:\d{1,3}|[A-Za-z]|[ivx]{1,5})[.)]")  # what may mark an item of a list
 _NUMBER = re.compile(r"[0-9]{1,3}")  # that may count the lines
@@ -56,6 +58,8 @@ class PageLook:
     table: bool  # ruled
     columns: bool
     image_share: float  # of its area
+    loses: str = ""  # what its text would lose of a page with ruled tables, or with the last row of one, when asked
+    left: Begun | None = None  # what its ruled tables leave to the page after, when asked
 
 
 class Pdf:
@@ -70,11 +74,28 @@ class Pdf:
             raise BadPdf("the PDF is damaged or cannot be read")
 
     def texts(self, numbers: list[int]) -> Iterator[str]:
-        return self._pages(numbers, lambda page: _without_marks(page).extract_text() or "")
+        """The text of each page, its ruled tables as Markdown; one that goes on from the page before has its headings."""
+        with self._opened() as pdf:
+            ruled = _Ruled(pdf)
+            for number in numbers:
+                rebuilt = ruled.rebuilt(number)
+                yield _look_at(pdf, number, lambda page: _text(page, rebuilt))
 
-    def looks(self, numbers: list[int]) -> Iterator[PageLook]:
-        """Each page when it is asked: whoever has seen enough stops."""
-        return self._pages(numbers, _look)
+    def looks(self, numbers: list[int], *, rebuilt: bool = False) -> Iterator[PageLook]:
+        """Each page when it is asked: whoever has seen enough stops. With `rebuilt`, a page with ruled tables says what its text
+        would lose, and its columns are those of what is outside the tables it can rebuild; so does, after such a page, one that
+        begins with what may be the last rows of the table: a row that cannot be rebuilt, has something beside it, has another
+        ruled row near it, as a total under a double line, or has no border above it, or, when it directly follows in the file,
+        rows with merged cells."""
+        after_table, before, last = False, None, 0
+
+        def look(page: Any) -> PageLook:
+            nonlocal after_table, before, last
+            found = _look(page, rebuilt, after_table, before if page.page_number == last + 1 else None)
+            after_table, before, last = after_table or found.table, found.left, page.page_number
+            return found
+
+        return self._pages(numbers, look)
 
     def draw(self, number: int) -> Prepared:
         """The page as an image."""
@@ -88,19 +109,72 @@ class Pdf:
                 pdf.close()
 
     def _pages(self, numbers: list[int], look: Callable[[Any], _T]) -> Iterator[_T]:
-        """What `look` finds in each page; a page can be damaged in a file that opens."""
+        """What `look` finds in each page."""
+        with self._opened() as pdf:
+            for number in numbers:
+                yield _look_at(pdf, number, look)
+
+    @contextmanager
+    def _opened(self) -> Iterator[Any]:
         with _reading():
             pdf = pdfplumber.open(io.BytesIO(self._data))
             _read_greek(pdf.rsrcmgr)
         try:
-            for number in numbers:
-                with _reading():
-                    page = pdf.pages[number - 1]
-                    found = look(_visible(page))
-                    page.close()
-                yield found
+            yield pdf
         finally:
             pdf.close()
+
+
+def _look_at(pdf: Any, number: int, look: Callable[[Any], _T]) -> _T:
+    """What `look` finds in a page; one can be damaged in a file that opens."""
+    with _reading():
+        page = pdf.pages[number - 1]
+        found = look(_visible(page))
+        page.close()
+    return found
+
+
+class _Ruled:
+    """What is ruled in the pages of an open PDF; what a page was found to hold is kept."""
+
+    def __init__(self, pdf: Any) -> None:
+        self._pdf = pdf
+        self._pieces: dict[int, list[Piece]] = {}
+        self._left: dict[int, Begun | None] = {}  # to the page after
+
+    def rebuilt(self, number: int) -> list[Rebuilt]:
+        """The tables to rebuild in a page, with their headings and rows."""
+        found, self._left[number] = pdf_tables.headed(self._of(number), self._before(number))
+        return found
+
+    def _of(self, number: int) -> list[Piece]:
+        if number not in self._pieces:
+            self._pieces[number] = _look_at(self._pdf, number, lambda page: pdf_tables.pieces(page, _is_drawn, _in_hidden_columns))
+        return self._pieces[number]
+
+    def _before(self, number: int) -> Begun | None:
+        """What the page before leaves to this one. It looks back a page at a time, as far as the table may have begun."""
+        passed: list[int] = []  # the pages before whose own headings, or what they leave, depend on one before them
+        begun = None
+        while number > 1 and len(found := self._of(number)) and pdf_tables.may_go_on(found[0]):
+            if passed and len(found) > 1:  # its last piece, the one that goes on, begins on it
+                break
+            number -= 1
+            if number in self._left:
+                begun = self._left[number]
+                break
+            try:
+                last = self._of(number)
+            except BadPdf:  # a page that was not asked
+                begun = pdf_tables.unknown_before(found[0])
+                break
+            if not pdf_tables.depends(found[0], last):
+                break
+            passed.append(number)
+        for number in reversed(passed):
+            _, begun = pdf_tables.headed(self._of(number), begun)
+            self._left[number] = begun
+        return begun
 
 
 def _read_greek(fonts: Any) -> None:
@@ -204,6 +278,12 @@ def _without_marks(page: Any) -> Any:
     return page.filter(lambda thing: not _is_drawn(thing))
 
 
+def _text(page: Any, rebuilt: list[Rebuilt]) -> str:
+    if rebuilt:
+        return pdf_tables.text(_without_marks(page), rebuilt)
+    return _without_marks(page).extract_text() or ""
+
+
 def _is_mark(thing: dict) -> bool:
     """Whether it is a character of a symbol font, which has a size of its own beside the text."""
     return thing["object_type"] == "char" and bool(_SYMBOLS.search(str(thing["fontname"])))
@@ -225,20 +305,25 @@ def _ordered(box: Any) -> tuple[float, float, float, float]:
     return min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
 
 
-def _look(page: Any) -> PageLook:
+def _look(page: Any, rebuilt: bool, after_table: bool, before: Begun | None) -> PageLook:
     words = page.filter(lambda thing: not _is_mark(thing)).extract_words()
     marks = [{**word, "text": _DRAWN} for word in page.filter(_is_mark).extract_words()]  # not words, but they have their place
+    table = any(pdf_tables.is_table(found) for found in page.find_tables())
+    loses, left = "", None
+    if rebuilt and (table or after_table):
+        pieces = pdf_tables.pieces(page, _is_drawn, _in_hidden_columns)
+        loses = pdf_tables.loses(page, pieces, [*words, *marks], after_table=after_table, before=before)
+        _, left = pdf_tables.headed(pieces, before)
+        words, marks = pdf_tables.rest(pieces, words), pdf_tables.rest(pieces, marks)
     return PageLook(
         _without_marks(page).extract_text() or "",
         bool(page.images),
-        any(_is_table(table) for table in page.find_tables()),
+        table,
         _in_columns(words, marks),
-        _image_share(page),
+        _image_share(page),  # no image touches a table that can be rebuilt
+        loses,
+        left,
     )
-
-
-def _is_table(table: Any) -> bool:
-    return len(table.rows) >= TABLE_ROWS and max(len(row.cells) for row in table.rows) >= TABLE_COLUMNS
 
 
 def _image_share(page: Any) -> float:
@@ -257,8 +342,13 @@ def _points(start: float, end: float, side: float) -> range:
     return range(max(math.ceil(start / step - 0.5), 0), min(math.ceil(end / step - 0.5), _GRID))
 
 
-def _in_columns(words: list[dict], marks: list[dict]) -> bool:
-    """Whether successive lines have an empty strip in common, with words or marks on both its sides."""
+def _in_columns(words: list[dict], marks: list[dict], *, successive: bool = True) -> bool:
+    """Whether lines have an empty strip in common, with words or marks on both its sides.
+
+    `successive` is for the lines of a page: they have it one after the other, and the numbers of the lines and the marks of a list
+    are no column. Without it they are the lines between two borders of a table: others may be between them, as rows with a value
+    missing, and whatever comes before the gap may be a value, but a currency of one sign, as €, that `_listed` takes for a mark: it is
+    of the amount after it. Under a heading of its own, at two places, or of more signs, as EUR or -€, it is a value too."""
     lines = _lines(words)
     apart = _join(marks, lines)
     open_strips: list[tuple[float, float, int]] = []  # from, to, and how many lines have it
@@ -267,14 +357,18 @@ def _in_columns(words: list[dict], marks: list[dict]) -> bool:
     for line, _ in both:
         line.sort(key=lambda w: w["x0"])
     listed = _listed([line for line, _ in both])
-    counted = _counted([line for line, _ in both], listed)
+    if successive:
+        counted = _counted([line for line, _ in both], listed)
+    else:
+        counted = set()
+        listed &= {id(word) for line, _ in both for word in line if unicodedata.category(word["text"][0]) == "Sc"}
     for line, only_marks in both:
         first = 1 if id(line[0]) in counted else 0  # the first word that may be a cell
         if first < len(line) and id(line[first]) in listed:  # it may stand on a numbered line
             first += 1
         gaps = [(left["x1"], right["x0"]) for left, right in zip(line[first:], line[first + 1:])]
         strips = [(start, end, 1) for start, end in gaps if end - start >= STRIP]
-        if only_marks:  # a dot between two lines does not part them
+        if only_marks or not successive:  # a dot between two lines does not part them, nor, in a table, a row with its gap elsewhere
             strips += open_strips
         for start, end, count in open_strips:
             for left, right in gaps:
@@ -285,6 +379,19 @@ def _in_columns(words: list[dict], marks: list[dict]) -> bool:
             return True
         open_strips = list({(low, high): (low, high, count) for low, high, count in sorted(strips, key=lambda s: s[2])}.values())
     return False
+
+
+def _in_hidden_columns(words: list[dict]) -> bool:
+    """Whether the words between two borders of a table are in columns with no line between them. The lines with a strip in common
+    need not be successive: one with nothing to part, or with its gap elsewhere, may be a row with a value missing, which is where
+    the text would lose the column."""
+    parted = []
+    for line in _lines(words):
+        line.sort(key=lambda w: w["x0"])
+        if any(right["x0"] - left["x1"] >= STRIP for left, right in zip(line, line[1:])):
+            parted += line
+    marks = [{**word, "text": _DRAWN} for word in parted if _is_mark(word["chars"][0])]
+    return _in_columns([word for word in parted if not _is_mark(word["chars"][0])], marks, successive=False)
 
 
 def _listed(lines: list[list[dict]]) -> set[int]:
@@ -367,26 +474,6 @@ def _opens_with_words(line: list[dict], listed: set[int]) -> bool:
         line = line[1:]
     first = next((sign for word in line for sign in word["text"] if sign.isalnum() or sign == _DRAWN), "")
     return first.isalpha()
-
-
-def _lines(words: list[dict]) -> list[list[dict]]:
-    lines: list[list[dict]] = []
-    for word in sorted(words, key=lambda w: w["top"]):
-        # a tall word may come before the line above it
-        line = next((line for line in reversed(lines) if any(_beside(word, other) for other in line)), None)
-        if line:
-            line.append(word)
-        else:
-            lines.append([word])
-    return lines
-
-
-def _beside(word: dict, other: dict) -> bool:
-    """Whether two words are of one line: they share the top, the foot, as two sizes do, or most of the taller one, as a superscript does."""
-    if any(abs(word[side] - other[side]) <= _SAME_LINE for side in ("top", "bottom")):
-        return True
-    shared = min(word["bottom"], other["bottom"]) - max(word["top"], other["top"])
-    return shared > max(word["bottom"] - word["top"], other["bottom"] - other["top"]) / 2
 
 
 def _join(marks: list[dict], lines: list[list[dict]]) -> list[dict]:

@@ -211,6 +211,15 @@ def test_a_file_indexed_again_leaves_no_earlier_segment(index, docs):
     assert len(index) == 1
 
 
+def test_a_date_taken_away_leaves_the_index(index, docs):
+    vector, after = WordEmbeddings().embed_query("Ciao"), date(2024, 1, 1)
+    run(index, docs, write(docs, "a.md", "Ciao", "2025-01-01"))
+    assert len(index.nearest(vector, 5, after=after)) == 1
+    run(index, docs, write(docs, "a.md", "Ciao"))
+    assert [(d.source_ref, d.date) for d in index.documents()] == [("a.md", None)]
+    assert len(index.nearest(vector, 5)) == 1 and index.nearest(vector, 5, after=after) == []
+
+
 def test_a_file_that_became_bad_leaves_no_segment(index, docs):
     run(index, docs, write(docs, "a.md", "Ciao", "2025-01-01"))
     assert run(index, docs, write(docs, "a.md", "Ciao", "ieri")).indexed_files == 0

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import json
+import math
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -39,9 +40,14 @@ class Page:
         self.images: list[bytes] = []  # JPEG
         self.typed: list[tuple[str, float, float, str, bool, bool]] = []
 
-    def text(self, x: float, y: float, words: str, size: float = 12) -> Page:
+    def text(self, x: float, y: float, words: str, size: float = 12, *, bold: bool = False, turned: float = 0) -> Page:
+        """`turned` in degrees, counterclockwise, around where the words begin."""
         escaped = words.replace("\\", r"\\").replace("(", r"\(").replace(")", r"\)").encode("cp1252")
-        self.marks.append(b"BT /F1 %g Tf %g %g Td (%s) Tj ET" % (size, x, HEIGHT - y, escaped))
+        place = b"%g %g Td" % (x, HEIGHT - y)
+        if turned:
+            across, up = (round(part(math.radians(turned)), 6) for part in (math.cos, math.sin))
+            place = b"%g %g %g %g %g %g Tm" % (across, up, -up, across, x, HEIGHT - y)
+        self.marks.append(b"BT /F%d %g Tf %s (%s) Tj ET" % (3 if bold else 1, size, place, escaped))
         return self
 
     def mark(self, x: float, y: float, code: str, size: float = 12) -> Page:
@@ -51,6 +57,12 @@ class Page:
 
     def line(self, x0: float, y0: float, x1: float, y1: float) -> Page:
         self.marks.append(b"%g %g m %g %g l S" % (x0, HEIGHT - y0, x1, HEIGHT - y1))
+        return self
+
+    def box(self, x: float, y: float, width: float, height: float, grey: float | None = None) -> Page:
+        """A filled rectangle, black without a `grey`, which goes from 0, black, to 1."""
+        colour = b"" if grey is None else b"%g g " % grey
+        self.marks.append(b"q %s%g %g %g %g re f Q" % (colour, x, HEIGHT - y - height, width, height))
         return self
 
     def image(self, picture: Image.Image, x: float, y: float, width: float, height: float) -> Page:
@@ -76,6 +88,7 @@ def pdf(pages: list[Page], *, locked: bool = False, corner: tuple[int, int] = (0
         objects.append(b"<</Length %d/Length1 %d>>stream\n%s\nendstream" % (len(font), len(font), font))
     kids, fields = [], []
     marking = b"/F2<</Type/Font/Subtype/Type1%s>>" % symbols.encode()
+    bold = b"/F3<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold/Encoding/WinAnsiEncoding>>"
     box = b"/MediaBox[%d %d %d %d]" % (*corner, corner[0] + WIDTH, corner[1] + HEIGHT)
     for page in pages:
         named, added = [], b""
@@ -103,7 +116,7 @@ def pdf(pages: list[Page], *, locked: bool = False, corner: tuple[int, int] = (0
         objects.append(b"<</Length %d>>stream\n%s\nendstream" % (len(marks), marks))
         objects.append(
             b"<</Type/Page/Parent 2 0 R%s%s/Contents %d 0 R/Resources<</Font<</F1 3 0 R%s>>/XObject<<%s>>>>"
-            % (b"" if inherited else box, b"/CropBox[%s]" % crop.encode() if crop else b"", len(objects), marking if b"/F2 " in marks else b"", b"".join(named))
+            % (b"" if inherited else box, b"/CropBox[%s]" % crop.encode() if crop else b"", len(objects), (marking if b"/F2 " in marks else b"") + (bold if b"/F3 " in marks else b""), b"".join(named))
             + (b"/Annots[%s]" % added if added else b"")
             + (b"/Rotate %d>>" % rotate if rotate else b">>")
         )

@@ -83,8 +83,16 @@ class _Reader(LLMProvider):
         return LLMResponse(text, [], Usage(asked, estimate(text)), "stop")
 
 
-def _read(name: str, mode: ExtractMode = ExtractMode.AUTO, readings: Readings | None = None) -> ExtractResult:
-    return extract(media_ref(FILES / name), mode, provider=_Reader(name), model="simulated", readings=readings)
+def _read(
+    name: str,
+    mode: ExtractMode = ExtractMode.AUTO,
+    readings: Readings | None = None,
+    ruled_tables: ExtractMode = ExtractMode.VISUAL,
+) -> ExtractResult:
+    ref = media_ref(FILES / name)
+    return extract(
+        ref, mode, provider=_Reader(name), model="simulated", readings=readings, ruled_tables=ruled_tables
+    )
 
 
 def _cost(cost: Cost) -> str:
@@ -101,11 +109,13 @@ def _readings() -> None:
         print()
     print("=== the reading chosen for each file, why, and its cost (tokens estimated)")
     with tempfile.TemporaryDirectory(prefix="iris-demo-") as folder:
-        readings = Readings(Path(folder) / "readings")
-        for name in _PAGES:
-            result = _read(name, readings=readings)
-            print(f"{name}: {result.mode_used.value}, {result.rule}; {_cost(result.cost_hint)}")
-        print()
+        for ruled_tables, note in ((ExtractMode.VISUAL, " (the default)"), (ExtractMode.TEXT, "")):
+            print(f"IRIS_RULED_TABLES={ruled_tables.value}{note}")
+            readings = Readings(Path(folder) / ruled_tables.value)  # its own, so that each block shows its cost
+            for name in _PAGES:
+                result = _read(name, readings=readings, ruled_tables=ruled_tables)
+                print(f"{name}: {result.mode_used.value}, {result.rule}; {_cost(result.cost_hint)}")
+            print()
         print("=== a page is paid once: scansione.pdf")
         print(f"again: {_cost(_read('scansione.pdf', readings=readings).cost_hint)}")
 

@@ -42,7 +42,7 @@ Configuration: `OPENAI_API_KEY` (or `ANTHROPIC_API_KEY`, or an `ant auth login` 
 limits of an agent run (whole numbers above 0, else `ConfigError`); `IRIS_CONTEXT_MAX_TOKENS` (default 100000, the budget of one request) and
 `IRIS_MAX_TOOL_RESULT_TOKENS` (default 2000, at least 500, the size above which a Tool result is archived); `IRIS_COMPACT_THRESHOLD` (default 0.8, a number from 0 to 1: the share of the budget above which the older conversation is to be summarised; 1 = off) and
 `IRIS_KEEP_RECENT` (default 6, a whole number 0 or more: the latest messages kept as they are); `load_settings` takes the override key `context_max_tokens`, and
-`context_policy(settings)` builds the `ContextPolicy`; `IRIS_DB` (default `data/iris.sqlite3` in the project) and `IRIS_USER` (default `local`): the file and the Owner of what is kept; `IRIS_BUDGET_MAX_TOKENS`, `IRIS_BUDGET_MAX_COST` (dollars) and `IRIS_PRICES` (`model=input/output,...`, dollars per million tokens), all unset by default: the budget of each run; `IRIS_DOCS` (default `documenti/`), `IRIS_INDEX` (default `data/knowledge/`), `IRIS_EMBEDDING_MODEL` (default `text-embedding-3-small`) and `IRIS_RETRIEVAL_MIN_SCORE` (default 0.3, from -1 to 1): the documents; `IRIS_FILES` (default `data/files/`) and `IRIS_READINGS` (default `data/readings/`): the Attachments and the Created documents, and the pages transcribed; `IRIS_WEB_SEARCH` (`simulated` by default, or `openai`): the search of `search_web`; precedence CLI > environment > `.env` > default;
+`context_policy(settings)` builds the `ContextPolicy`; `IRIS_DB` (default `data/iris.sqlite3` in the project) and `IRIS_USER` (default `local`): the file and the Owner of what is kept; `IRIS_BUDGET_MAX_TOKENS`, `IRIS_BUDGET_MAX_COST` (dollars) and `IRIS_PRICES` (`model=input/output,...`, dollars per million tokens), all unset by default: the budget of each run; `IRIS_DOCS` (default `documenti/`), `IRIS_INDEX` (default `data/knowledge/`), `IRIS_EMBEDDING_MODEL` (default `text-embedding-3-small`) and `IRIS_RETRIEVAL_MIN_SCORE` (default 0.3, from -1 to 1): the documents; `IRIS_FILES` (default `data/files/`) and `IRIS_READINGS` (default `data/readings/`): the Attachments and the Created documents, and the pages transcribed; `IRIS_WEB_SEARCH` (`simulated` by default, or `openai`): the search of `search_web`; `IRIS_RULED_TABLES` (`visual` by default, or `text`): how the automatic choice of the Reading takes a PDF with ruled tables; precedence CLI > environment > `.env` > default;
 an empty value counts as unset. See `README.md`.
 
 ## Rules
@@ -71,6 +71,8 @@ an empty value counts as unset. See `README.md`.
   index never writes on the disk, and a rebuild goes aside until `commit`. The model finds a passage of the documents with
   `search_docs`, offered when something is indexed, and opens a file with `read_document`, indexed or not; no other Tool reaches them. Tests, demos and simulated cases use `WordEmbeddings` (`iris/rag/scripted.py`).
   The course's example documents are never copied here.
+- PDFs (ADR-0017): only `iris/harness/pdf.py` imports `pdfplumber`; `iris/harness/pdf_tables.py` rebuilds the
+  ruled tables from the page objects it hands over.
 - Created documents (ADR-0019): only `iris/harness/typeset.py` imports the libraries that read Markdown and write
   PDF and DOCX, when first used; nothing the text names is opened.
 - Fixed course contracts, never rename or change signatures: `LLMProvider.complete(messages,
@@ -122,7 +124,8 @@ an empty value counts as unset. See `README.md`.
   `as_provider_dict` loads when a request leaves, by the `images` it is given (`Files.image` in the commands).
 - Reading (ADR-0017, `docs/reading.md`): only `iris/harness/pdf.py` imports the PDF libraries, behind one lock, and only
   `iris/harness/images.py` imports Pillow. `choose` sends nothing, `extract` asks the model a page at a time; the
-  thresholds are proven on `tests/fixtures/media`, drawn by `python -m tests.draw_fixtures`, never copied from the course.
+  thresholds are proven on `tests/fixtures/media`, drawn by `python -m tests.draw_fixtures`, never copied from the course;
+  those of the ruled tables on documents drawn in `tests/test_pdf_tables.py` and `tests/test_multimodal.py`.
 - A path that comes from the model or from the page becomes a file only through `Files` (`iris/files.py`, ADR-0018) or,
   for what IRIS produces, `Workspace` (`iris/workspace/workspace.py`), each of one Owner, whom the program names.
   The page gives a file of the `Workspace` only as a download (`GET /api/files/`), one answer for every path that is not one.

@@ -167,6 +167,7 @@ def _run(args: argparse.Namespace) -> int:
             readings=Readings(settings.readings_path),
             workspace=workspace,
             on_run=report.run_ended if args.verbose else None,
+            ruled_tables=settings.ruled_tables,
         )
         listener = open_socket(port)
     except (ConfigError, FileNotFoundError, ValueError, ProviderError, DatabaseError) as error:

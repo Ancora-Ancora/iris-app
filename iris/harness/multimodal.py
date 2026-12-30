@@ -165,22 +165,26 @@ class _Document:
                 raise UnreadableDocument("not valid UTF-8") from None
         return tuple(map(PageText, self.numbers, _told(list, self._pdf.texts(self.numbers))))
 
-    def rule(self) -> Choice:
+    def rule(self, ruled_tables: ExtractMode) -> Choice:
         """The Reading that suits it, by what can be seen without a model."""
         if self.is_image:
             return Choice(ExtractMode.VISUAL, "it is an image", 1)
         if self.is_text:
             return Choice(ExtractMode.TEXT, "it is a text file")
-        return _told(self._rule_of_pages)
+        return _told(self._rule_of_pages, ruled_tables)
 
-    def _rule_of_pages(self) -> Choice:
-        empty = True
-        for number, look in zip(self.numbers, self._pdf.looks(self.numbers)):
+    def _rule_of_pages(self, ruled_tables: ExtractMode) -> Choice:
+        free = ruled_tables is ExtractMode.TEXT  # a table that can be rebuilt does not ask for the model
+        empty, tabled = True, None  # the first page with a table
+        for number, look in zip(self.numbers, self._pdf.looks(self.numbers, rebuilt=free)):
             blank = is_blank(look.text)
             empty = empty and blank
+            if look.table and tabled is None:
+                tabled = number
             for holds, why in (
                 (look.has_image and blank, f"page {number} is an image without text"),
-                (look.table, f"page {number} has a table"),
+                (look.table and not free, f"page {number} has a table"),
+                (bool(look.loses), f"page {number} has {look.loses}"),
                 (look.columns, f"page {number} has text in columns"),
                 (look.image_share > IMAGE_SHARE, f"images fill over a fifth of page {number}"),
             ):
@@ -188,6 +192,8 @@ class _Document:
                     return Choice(ExtractMode.VISUAL, why, number)
         if empty:
             raise UnreadableDocument("there is nothing to read in it by its text: ask the visual reading")
+        if tabled is not None:
+            return Choice(ExtractMode.TEXT, f"page {tabled} has a table with borders, rebuilt from its text", tabled)
         return Choice(ExtractMode.TEXT, "only running text")
 
     def picture(self, number: int) -> Prepared:
@@ -208,9 +214,10 @@ def choose(
     *,
     readings: Readings | None = None,
     model: str | None = None,
+    ruled_tables: ExtractMode = ExtractMode.VISUAL,
 ) -> Choice:
     """The Reading that `extract` would do, and the pages it would send; nothing is sent."""
-    return _chosen(_Document(ref), ExtractMode(mode), readings, model)
+    return _chosen(_Document(ref), ExtractMode(mode), readings, model, ExtractMode(ruled_tables))
 
 
 def reading_keys(ref: MediaRef, model: str) -> dict[int, str]:
@@ -219,12 +226,14 @@ def reading_keys(ref: MediaRef, model: str) -> dict[int, str]:
     return {number: document.key(number, model) for number in document.numbers}
 
 
-def _chosen(document: _Document, mode: ExtractMode, readings: Readings | None, model: str | None) -> Choice:
+def _chosen(
+    document: _Document, mode: ExtractMode, readings: Readings | None, model: str | None, ruled_tables: ExtractMode
+) -> Choice:
     if mode is ExtractMode.TEXT and document.is_image:
         raise UnreadableDocument("an image has no text to take: ask the visual reading")
     if mode is ExtractMode.VISUAL and document.is_text:
         raise UnreadableDocument("a text file is not looked at: ask the text reading")
-    choice = document.rule() if mode is ExtractMode.AUTO else Choice(mode, "as asked")
+    choice = document.rule(ruled_tables) if mode is ExtractMode.AUTO else Choice(mode, "as asked")
     if choice.mode is ExtractMode.TEXT:
         return choice
     missing = [n for n in document.numbers if _kept(document, n, readings, model) is None]
@@ -243,8 +252,10 @@ def extract(
     model: str | None = None,
     readings: Readings | None = None,
     source_ref: str | None = None,
+    ruled_tables: ExtractMode = ExtractMode.VISUAL,
 ) -> ExtractResult:
-    """What the document says, page by page, with the Reading used, why and what it cost.
+    """What the document says, page by page, with the Reading used, why and what it cost. `ruled_tables` says how the
+    automatic choice reads a PDF with ruled tables, `visual` or `text`.
 
     Only the visual Reading asks the model, once for each page not in `readings`; without a
     provider, that of the configuration, made only when a page is missing. `ref.path` is trusted: a path from outside goes through
@@ -252,7 +263,7 @@ def extract(
     """
     started = time.monotonic()
     document = _Document(ref)
-    choice = _chosen(document, ExtractMode(mode), readings, model)
+    choice = _chosen(document, ExtractMode(mode), readings, model, ExtractMode(ruled_tables))
     if choice.mode is ExtractMode.TEXT:
         pages, usages, kept = document.texts(), [], False
         if all(is_blank(page.text) for page in pages):

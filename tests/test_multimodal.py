@@ -6,6 +6,7 @@ import stat
 import pypdfium2
 import pytest
 
+from iris.harness import pdf_tables
 from iris.harness.gateway import ProviderError
 from iris.harness.multimodal import Choice, Readings, UnreadableDocument, choose, extract, media_ref
 from iris.harness.pdf import Pdf
@@ -13,6 +14,7 @@ from iris.harness.scripted import ScriptedProvider, answer
 from iris.schemas.llm import LLMResponse, Usage
 from iris.schemas.media import ExtractMode, PageText
 from tests.draw_fixtures import MEDIA, PROSE, Page, jpeg, pdf, picture, prose
+from tests.test_pdf_tables import AREA, AREA_TEXT, grid
 from PIL import Image
 
 EXPECTED = json.loads((MEDIA / "expected.json").read_text(encoding="utf-8"))
@@ -708,3 +710,360 @@ def test_what_is_typed_out_of_sight_is_not_read(corner, rotate):
     data = pdf([form], corner=corner, crop=f"{50 + left} {300 + low} {500 + left} {600 + low}", rotate=rotate)
     [text] = Pdf(data).texts([1])
     assert sorted("".join(text.split())) == sorted("DentroANNA")  # of a turned page the letters come in another order
+
+
+# The setting `text`: the automatic choice prefers the free Reading of ruled tables.
+
+REBUILT = "a table with borders, rebuilt from its text"
+NOT_REBUILT = "a table that its text cannot rebuild"
+BESIDE = "words beside a table"
+
+
+def merged(**options):
+    return grid([AREA[0], ["Nord e Sud", "", "4"], AREA[2]], without=[("before", 1, 1)], **options)
+
+
+def preferred(tmp_path, *pages):
+    return choose(made(tmp_path, pdf(list(pages))), ruled_tables=TEXT)
+
+
+def in_columns(page, y):
+    for number in range(6):
+        page.text(72, y + number * 14, "colonna di sinistra con testo", 10)
+        page.text(330, y + number * 14, "colonna di destra con testo", 10)
+    return page
+
+
+def test_the_structured_document_is_read_for_free():
+    provider = pages_answered("no")
+    result = extract(fixture("tabella.pdf"), provider=provider, ruled_tables=TEXT)
+    assert (result.mode_used, result.rule) == (TEXT, f"page 1 has {REBUILT}")
+    assert TABLE in result.content and provider.requests == []
+    assert result.cost_hint.requests == 0
+    assert choose(fixture("tabella.pdf"), ruled_tables=TEXT) == Choice(TEXT, f"page 1 has {REBUILT}", 1)
+
+
+def test_the_textual_choice_names_the_first_page_with_a_table(tmp_path):
+    choice = preferred(tmp_path, prose(PROSE), grid(AREA), grid(AREA))
+    assert choice == Choice(TEXT, f"page 2 has {REBUILT}", 2)
+
+
+def test_a_table_that_cannot_be_rebuilt(tmp_path):
+    choice = preferred(tmp_path, prose(PROSE), merged())
+    assert choice == Choice(VISUAL, f"page 2 has {NOT_REBUILT}", 2, (1, 2))
+
+
+def test_a_double_line_that_the_upright_borders_do_not_cross(tmp_path):
+    page = grid(AREA[1:], y=129, page=grid(AREA[:1]))  # the row of the headings ends at 124
+    assert preferred(tmp_path, page) == Choice(VISUAL, f"page 1 has {NOT_REBUILT}", 1, (1,))
+
+
+def test_a_double_line_beside_merged_cells(tmp_path):
+    page = grid([["Totale", "", "11"], ["Media", "", "5"]], y=177, page=grid(AREA), without=[("before", 0, 1), ("before", 1, 1)])
+    assert preferred(tmp_path, page) == Choice(VISUAL, f"page 1 has {NOT_REBUILT}", 1, (1,))
+
+
+def test_two_single_rows_near_each_other_are_no_table(tmp_path):
+    assert preferred(tmp_path, grid(AREA[1:2], y=129, page=grid(AREA[:1]))).mode is TEXT
+
+
+def test_columns_with_no_line_between_them(tmp_path):
+    rows = [["Area", "Gen", "Feb"], ["Nord", "120", "135"], ["Sud", "", "110"], ["Est", "70", "90"]]
+    choice = preferred(tmp_path, grid(rows, without=[("before", row, 2) for row in range(len(rows))]))
+    assert choice == Choice(VISUAL, f"page 1 has {NOT_REBUILT}", 1, (1,))
+
+
+def test_one_page_that_does_not_pass_makes_all_visual(tmp_path):
+    provider = pages_answered("uno", "due", "tre")
+    ref = made(tmp_path, pdf([grid(AREA), merged(), grid(AREA)]))
+    result = extract(ref, provider=provider, ruled_tables=TEXT)
+    assert (result.mode_used, result.rule) == (VISUAL, f"page 2 has {NOT_REBUILT}")
+    assert len(provider.requests) == 3
+
+
+BESIDES = {
+    "words": lambda: grid(AREA).text(420, 140, "vedi nota"),
+    "a mark": lambda: grid(AREA).mark(420, 140, "4"),
+    "another table": lambda: grid([["a", "b"], ["c", "d"]], x=420, width=50, page=grid(AREA)),
+    "a single row": lambda: grid([["a", "b"]], x=420, width=50, page=grid(AREA)),
+}
+
+
+@pytest.mark.parametrize("draw", BESIDES.values(), ids=BESIDES)
+def test_something_beside_a_table(tmp_path, draw):
+    choice = preferred(tmp_path, draw())
+    assert (choice.mode, choice.rule) == (VISUAL, f"page 1 has {BESIDE}")
+
+
+def test_a_table_not_rebuilt_is_said_before_what_is_beside_one(tmp_path):
+    page = merged(y=300, page=grid(AREA).text(420, 140, "nota"))
+    assert preferred(tmp_path, page).rule == f"page 1 has {NOT_REBUILT}"
+
+
+NOT_BESIDE = {
+    "a line close over and under": lambda: grid(AREA).text(420, 91, "Sopra").text(420, 184, "Sotto"),
+    "a line that grazes the border": lambda: grid(AREA).text(100, 99, "Sopra"),
+    "a single row away": lambda: grid([["a", "b"]], y=300, page=grid(AREA)),
+}
+
+
+@pytest.mark.parametrize("draw", NOT_BESIDE.values(), ids=NOT_BESIDE)
+def test_what_is_over_or_under_a_table_is_not_beside_it(tmp_path, draw):
+    assert preferred(tmp_path, draw()).rule == f"page 1 has {REBUILT}"
+
+
+@pytest.mark.parametrize(
+    ("draw", "why"),
+    [
+        (lambda: in_columns(grid(AREA), 300), "page 1 has text in columns"),
+        (lambda: grid(AREA).image(picture(["x"]), 72, 300, 450, 350), "images fill over a fifth of page 1"),
+    ],
+    ids=["columns", "images"],
+)
+def test_the_rest_of_the_page(tmp_path, draw, why):
+    choice = preferred(tmp_path, draw())
+    assert (choice.mode, choice.rule) == (VISUAL, why)
+
+
+def test_with_the_default_nothing_more_is_looked_at(tmp_path, monkeypatch):
+    def looked(*args):
+        raise AssertionError("the tables were looked at")
+
+    monkeypatch.setattr(pdf_tables, "pieces", looked)
+    for page in (grid(AREA), merged()):
+        assert choose(made(tmp_path, pdf([page]))).rule == "page 1 has a table"
+
+
+@pytest.mark.parametrize(
+    ("name", "mode", "why"),
+    [
+        ("lineare.pdf", TEXT, "only running text"),
+        ("appunti.png", VISUAL, "it is an image"),
+        ("scansione.pdf", VISUAL, "page 1 is an image without text"),
+        ("tabella.pdf", TEXT, f"page 1 has {REBUILT}"),
+        ("senza-bordi.pdf", VISUAL, "page 1 has text in columns"),
+        ("figura.pdf", VISUAL, "images fill over a fifth of page 1"),
+    ],
+)
+def test_the_automatic_choice_that_prefers_the_free_reading(name, mode, why):
+    choice = choose(fixture(name), ruled_tables=TEXT)
+    assert (choice.mode, choice.rule) == (mode, why)
+
+
+def test_pages_already_paid(tmp_path):
+    readings = Readings(tmp_path / "r")
+    extract(fixture("tabella.pdf"), provider=pages_answered(TABLE), model="m", readings=readings)
+    provider = pages_answered("no")
+    options = {"provider": provider, "model": "m", "readings": readings}
+    free = extract(fixture("tabella.pdf"), ruled_tables=TEXT, **options)
+    assert (free.mode_used, free.content) == (TEXT, f"Vendite per area\n\n{TABLE}")
+    paid = extract(fixture("tabella.pdf"), ruled_tables=VISUAL, **options)
+    assert (paid.mode_used, paid.content, paid.cost_hint.kept) == (VISUAL, TABLE, True)
+    assert provider.requests == []
+
+
+def test_asked_by_name(tmp_path):
+    provider = pages_answered("letto")
+    ref = made(tmp_path, pdf([grid(AREA)]))
+    result = extract(ref, VISUAL, provider=provider, ruled_tables=TEXT)
+    assert (result.mode_used, result.rule, len(provider.requests)) == (VISUAL, "as asked", 1)
+    for setting in (VISUAL, TEXT):
+        assert extract(ref, TEXT, ruled_tables=setting).content == AREA_TEXT
+
+
+def test_an_empty_box_beside_a_table(tmp_path):
+    assert preferred(tmp_path, grid([["", ""]], x=420, width=50, page=grid(AREA))).rule == f"page 1 has {BESIDE}"
+
+
+def left_over(page=None, *, y=100):
+    """The last row of a table, alone, with a tick where the third value was."""
+    return grid([["Est", "Ugo", ""]], y=y, page=page).mark(300, y + 16, "4")
+
+
+@pytest.mark.parametrize("page", [left_over(), grid(AREA, y=300, page=left_over())], ids=["alone", "over another table"])
+def test_a_last_row_that_cannot_be_rebuilt(tmp_path, page):
+    choice = preferred(tmp_path, grid(AREA), page)
+    assert choice == Choice(VISUAL, f"page 2 has {NOT_REBUILT}", 2, (1, 2))
+
+
+@pytest.mark.parametrize(
+    ("pages", "why"),
+    [
+        ([left_over()], "only running text"),
+        ([prose(PROSE), left_over()], "only running text"),
+        ([grid([["a", "b", "c"]]), left_over()], "only running text"),
+        ([grid(AREA), grid([["Est", "Ugo", "3"]])], f"page 1 has {REBUILT}"),
+        ([grid(AREA), grid([[""]]).mark(100, 116, "4")], f"page 1 has {REBUILT}"),
+        ([grid(AREA), left_over(prose(PROSE[:2]), y=300)], f"page 1 has {REBUILT}"),
+        ([grid(AREA), left_over(grid([["a", "b", "c"]]), y=300)], f"page 1 has {REBUILT}"),
+    ],
+    ids=["no table before", "prose before", "only single rows", "a row rebuilt", "one column", "lines over it", "not first"],
+)
+def test_a_single_row_that_changes_nothing(tmp_path, pages, why):
+    assert preferred(tmp_path, *pages).rule == why
+
+
+BESIDE_LEFT_OVER = {
+    "a word": lambda page: page.text(430, 116, "provvisorio"),
+    "a mark": lambda page: page.mark(430, 116, "4"),
+    "a box": lambda page: grid([["x", "y"]], x=430, width=50, page=page),
+}
+
+
+@pytest.mark.parametrize("beside", BESIDE_LEFT_OVER.values(), ids=BESIDE_LEFT_OVER)
+def test_something_beside_a_last_row(tmp_path, beside):
+    choice = preferred(tmp_path, grid(AREA), beside(grid([["Est", "Ugo", "3"]])))
+    assert choice == Choice(VISUAL, f"page 2 has {BESIDE}", 2, (1, 2))
+    assert preferred(tmp_path, prose(PROSE), beside(grid([["Est", "Ugo", "3"]]))).rule == "only running text"
+
+
+def boxed(cells, *, over=("Est", "Ugo", "3"), gap=5, without=()):
+    """A last row, alone, and a row with borders of its own under it."""
+    return grid([cells], y=124 + gap, page=grid([list(over)]), without=without)
+
+
+BOXED = {
+    "the same columns": lambda: boxed(["Totale", "", "11"]),
+    "merged cells": lambda: boxed(["Totale", "", "11"], without=[("before", 0, 1)]),
+    "two totals": lambda: grid([["Media", "", "5"]], y=158, page=boxed(["Totale", "", "11"])),
+}
+
+
+@pytest.mark.parametrize("draw", BOXED.values(), ids=BOXED)
+def test_a_total_boxed_under_a_last_row(tmp_path, draw):
+    choice = preferred(tmp_path, grid(AREA), draw())
+    assert choice == Choice(VISUAL, f"page 2 has {NOT_REBUILT}", 2, (1, 2))
+
+
+def test_a_total_boxed_under_a_last_row_asked_by_name(tmp_path):
+    ref = made(tmp_path, pdf([grid(AREA, bold=(0,)), boxed(["Totale", "", "11"])]))
+    [_, second] = extract(ref, TEXT, ruled_tables=TEXT).pages
+    assert second.text == "| Area | Capo | Persone |\n|---|---|---|\n| Est | Ugo | 3 |\n\nTotale 11"
+
+
+@pytest.mark.parametrize(
+    "pages",
+    [
+        lambda: [prose(PROSE), boxed(["Totale", "", "11"])],
+        lambda: [grid(AREA), boxed(["Totale", "", "11"], gap=9)],
+        lambda: [grid(AREA), boxed(["Fine", "", ""], without=[("before", 0, 1), ("before", 0, 2)])],
+        lambda: [grid(AREA), grid([["Totale", "", "11"]], y=329, page=grid([["Est", "Ugo", "3"]], y=300, page=prose(PROSE[:2])))],
+    ],
+    ids=["no table before", "further away", "a box of one cell", "lines over them"],
+)
+def test_a_box_under_a_single_row_that_changes_nothing(tmp_path, pages):
+    assert preferred(tmp_path, *pages()).mode is TEXT
+
+
+def merged_row(cells, before, *, page=None, x=72):
+    """The last row of a table, alone, with the border before column `before` left out."""
+    return grid([cells], x=x, page=page, without=[("before", 0, before)])
+
+
+MERGED_ROWS = {
+    "the first two": lambda: [grid(AREA), merged_row(["Totale", "", "11"], 1)],
+    "the last two": lambda: [grid(AREA), merged_row(["Totale", "undici", ""], 2)],
+    "under a header, moved by 2 points": lambda: [grid(AREA), merged_row(["Totale", "", "11"], 1, page=Page().text(72, 60, "Elenco"), x=74)],
+    "after another row left over": lambda: [grid(AREA), grid([["Est", "Ugo", "3"]]), merged_row(["Totale", "", "11"], 1)],
+    "two of them": lambda: [grid(AREA), grid([["Totale", "", "11"], ["Media", "", "5"]], without=[("before", 0, 1), ("before", 1, 1)])],
+}
+
+
+@pytest.mark.parametrize("draw", MERGED_ROWS.values(), ids=MERGED_ROWS)
+def test_a_last_row_with_merged_cells(tmp_path, draw):
+    pages = draw()
+    choice = preferred(tmp_path, *pages)
+    assert (choice.mode, choice.rule) == (VISUAL, f"page {len(pages)} has {NOT_REBUILT}")
+
+
+def under(page):
+    """The page with two lines of text under what it has."""
+    return page.text(72, 300, PROSE[0]).text(72, 318, PROSE[1])
+
+
+def narrower():
+    """Another table, whose borders all fall on those of the first."""
+    return grid([["Voce", "", "Ore"], ["Porta", "", "3"]], without=[("before", 0, 1), ("before", 1, 1)])
+
+
+NOT_MERGED = {
+    "a header with borders of its own": lambda: [grid(AREA), grid([["Rev 3", "Pag. 2"]], width=165)],
+    "another table, with borders of its own": lambda: [grid(AREA), grid([["Voce", "Ore"], ["Porta", "3"]], width=165)],
+    "one cell as wide as the table": lambda: [grid(AREA), grid([["Fine dell'elenco"]], width=330)],
+    "another table, with text between the two": lambda: [under(grid(AREA)), narrower()],
+    "another table, after a page of text": lambda: [grid(AREA), prose(PROSE), narrower()],
+    "another table, with text under a row left over": lambda: [grid(AREA), under(grid([["Est", "Ugo", "3"]])), narrower()],
+    "no table before": lambda: [prose(PROSE), merged_row(["Totale", "", "11"], 1), grid(AREA)],
+    "lines over it": lambda: [grid(AREA), grid([["Totale", "", "11"]], y=300, page=prose(PROSE[:2]), without=[("before", 0, 1)])],
+}
+
+
+@pytest.mark.parametrize("draw", NOT_MERGED.values(), ids=NOT_MERGED)
+def test_a_single_row_that_is_no_merged_last_row(tmp_path, draw):
+    assert preferred(tmp_path, *draw()).mode is TEXT
+
+
+def test_a_page_that_is_not_asked_parts_two_tables(tmp_path):
+    ref = made(tmp_path, pdf([grid(AREA), prose(PROSE), narrower()]), pages=[1, 3])
+    assert choose(ref, ruled_tables=TEXT) == Choice(TEXT, f"page 1 has {REBUILT}", 1)
+    assert "| Voce | Ore |" in extract(ref, ruled_tables=TEXT).content
+
+
+def open_above(page=None, *, y=100, sides=(0, 1, 2, 3), cells=("Est", "Ugo", "3")):
+    """The last row of a table, with borders under it and at its sides, but none above."""
+    without = [("over", 0, column) for column in range(3)] + [("before", 0, column) for column in range(4) if column not in sides]
+    return grid([list(cells)], y=y, page=page, without=without)
+
+
+def drawn_as_rectangles():
+    page = Page()
+    for column, words in enumerate(["Est", "Ugo", "3"]):
+        page.text(80 + column * 110, 116, words).box(72 + column * 110, 100, 0.5, 24)
+    return page.box(402, 100, 0.5, 24).box(72, 124, 330.5, 0.5)
+
+
+OPEN_ROWS = {
+    "alone": open_above,
+    "under a header": lambda: open_above(Page().text(72, 60, "Elenco")),
+    "one value": lambda: open_above(cells=("", "", "3")),
+    "no outer borders": lambda: open_above(sides=(1, 2)),
+    "thin rectangles": drawn_as_rectangles,
+    "over another table": lambda: grid(AREA, y=300, page=open_above()),
+    "on a background": lambda: open_above(Page().box(0, 0, 595, 842, 1)),
+}
+
+
+@pytest.mark.parametrize("draw", OPEN_ROWS.values(), ids=OPEN_ROWS)
+def test_a_last_row_with_no_border_above(tmp_path, draw):
+    choice = preferred(tmp_path, grid(AREA), draw())
+    assert choice == Choice(VISUAL, f"page 2 has {NOT_REBUILT}", 2, (1, 2))
+
+
+def framed(lines):
+    """A page of text with a frame around it, of four lines."""
+    return lines.line(50, 50, 545, 50).line(50, 800, 545, 800).line(50, 50, 50, 800).line(545, 50, 545, 800)
+
+
+def on_white(lines):
+    page = prose(lines)
+    page.marks.insert(0, Page().box(0, 0, 595, 842, 1).marks[0])
+    return page
+
+
+NO_OPEN_ROW = {
+    "a rule in the margin": lambda: prose(PROSE).line(60, 50, 60, 800),
+    "a rule on a background": lambda: on_white(PROSE).line(60, 50, 60, 800),
+    "a frame": lambda: framed(prose(PROSE)),
+    "words struck out": lambda: prose(PROSE).box(100, 85, 60, 1),
+    "lines over it": lambda: open_above(prose(PROSE[:2]), y=300),
+    "a table lower on the page": lambda: grid(AREA, y=300, page=prose(PROSE)),
+}
+
+
+@pytest.mark.parametrize("draw", NO_OPEN_ROW.values(), ids=NO_OPEN_ROW)
+def test_upright_lines_that_are_no_last_row(tmp_path, draw):
+    assert preferred(tmp_path, grid(AREA), draw()).rule == f"page 1 has {REBUILT}"
+
+
+def test_a_row_with_no_border_above_without_a_table_before(tmp_path):
+    assert preferred(tmp_path, prose(PROSE), open_above()).rule == "only running text"

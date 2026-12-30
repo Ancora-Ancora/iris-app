@@ -12,6 +12,7 @@ from pathlib import Path
 import iris
 from iris.schemas.llm import Price
 from iris.schemas.context import MIN_TOOL_RESULT_TOKENS, ContextPolicy
+from iris.schemas.media import ExtractMode
 
 PROJECT_ROOT: Path = Path(iris.__file__).resolve().parent.parent
 
@@ -68,6 +69,7 @@ class Settings:
     files_path: Path = PROJECT_ROOT / DEFAULT_FILES
     readings_path: Path = PROJECT_ROOT / DEFAULT_READINGS
     web_search: str = SIMULATED_WEB_SEARCH
+    ruled_tables: ExtractMode = ExtractMode.VISUAL
 
 
 def parse_env_file(path: Path) -> dict[str, str]:
@@ -177,6 +179,10 @@ def load_settings(
     if search not in (SIMULATED_WEB_SEARCH, REAL_WEB_SEARCH):
         raise ConfigError(f"IRIS_WEB_SEARCH must be {SIMULATED_WEB_SEARCH} or {REAL_WEB_SEARCH}")
 
+    ruled = pick("IRIS_RULED_TABLES") or ExtractMode.VISUAL
+    if ruled not in (ExtractMode.VISUAL, ExtractMode.TEXT):
+        raise ConfigError(f"IRIS_RULED_TABLES must be {ExtractMode.VISUAL} or {ExtractMode.TEXT}")
+
     def folder(name: str, default: Path) -> Path:
         raw = pick(name)
         try:
@@ -220,6 +226,7 @@ def load_settings(
         files_path=folder("IRIS_FILES", DEFAULT_FILES),
         readings_path=folder("IRIS_READINGS", DEFAULT_READINGS),
         web_search=search,
+        ruled_tables=ExtractMode(ruled),
     )
 
 

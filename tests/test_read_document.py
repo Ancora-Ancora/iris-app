@@ -3,6 +3,8 @@ from datetime import datetime, timezone
 
 import pytest
 
+import iris.web.__main__ as web_command
+from iris import agent_hello, chat
 from iris.config import load_settings
 from iris.files import Files
 from iris.gates.approval import ApprovalGate
@@ -16,10 +18,11 @@ from iris.harness.scripted import ScriptedProvider, answer, calls
 from iris.mock_backend.store import Store
 from iris.rag.citations import Segment, check, found_segments, source_lines
 from iris.schemas.llm import ToolCall, Usage
+from iris.schemas.media import ExtractMode
 from iris.schemas.run import AgentRun, StopReason, Turn
 from iris.schemas.tools import RiskLevel, ToolResult
 from iris.tools import build_registry, read_document
-from tests.draw_fixtures import MEDIA, PROSE, pdf, prose, scanned
+from tests.draw_fixtures import MEDIA, PROSE, pdf, prose, scanned, table_page
 
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 PAGE = "Distanza: 115 km\nDurata: 2 ore"
@@ -42,8 +45,10 @@ def desk(tmp_path):
         def model(self, *steps):
             self.meter = Meter(ScriptedProvider(steps), "m")
 
+        setting: dict = {}  # `ruled_tables`, when a test names it
+
         def registry(self):
-            reader = read_document.make(self.files, self.meter, "m", self.readings)
+            reader = read_document.make(self.files, self.meter, "m", self.readings, **self.setting)
             return build_registry(Store(), ContextArchive(), reader=reader)
 
         def read(self, path, **more):
@@ -281,6 +286,62 @@ def test_it_asks_for_the_whole_row_of_a_table(desk):
     assert "For a value of a table copy its whole row as it is written, bars included." in said["read_document"]
 
 
+def test_the_description_says_what_each_reading_is_good_for(desk):
+    (spec,) = [s for s in desk.registry().specs() if s.name == "read_document"]
+    assert spec.parameters["properties"]["mode"]["description"] == (
+        "auto chooses by itself: leave it so. text takes the text of the file: free, right for running text and for "
+        "tables with drawn borders, which it rebuilds. visual looks at each page: slower and paid, right for scans, "
+        "photos, and tables without borders or with merged cells."
+    )
+
+
+def test_a_ruled_table_is_read_by_its_text_when_the_setting_says_so(desk):
+    (desk.docs / "tabella.pdf").write_bytes((MEDIA / "tabella.pdf").read_bytes())
+    desk.setting = {"ruled_tables": ExtractMode.TEXT}
+    given = json.loads(desk.read("tabella.pdf").content)
+    assert (given["mode"], given["rule"]) == ("text", "page 1 has a table with borders, rebuilt from its text")
+    assert given["cost"]["requests"] == 0 and desk.sent == []
+    assert "| Nord | 120 | 135 | 150 |" in given["pages"][0]["text"]
+
+
+def test_a_ruled_table_is_looked_at_by_default(desk):
+    (desk.docs / "tabella.pdf").write_bytes((MEDIA / "tabella.pdf").read_bytes())
+    assert json.loads(desk.read("tabella.pdf").content)["mode"] == "visual"
+
+
+def test_ruled_tables_read_by_their_text_are_not_pages_looked_at(desk):
+    (desk.docs / "tabelle.pdf").write_bytes(pdf([table_page(ruled=True) for _ in range(11)]))
+    refused = desk.read("tabelle.pdf")
+    assert "at most 10" in refused.error and "11" in refused.error
+    desk.setting = {"ruled_tables": ExtractMode.TEXT}
+    read = desk.read("tabelle.pdf")
+    assert read.error is None
+    given = json.loads(read.content)
+    assert (given["mode"], len(given["pages"])) == ("text", 11)
+    assert desk.sent == []
+
+
+@pytest.mark.parametrize("setting, expected", [("text", ExtractMode.TEXT), (None, ExtractMode.VISUAL)])
+@pytest.mark.parametrize("command", [agent_hello, chat, web_command])
+def test_the_commands_follow_the_setting(command, setting, expected, fake_provider, monkeypatch):
+    if setting is not None:
+        monkeypatch.setenv("IRIS_RULED_TABLES", setting)
+
+    class Made(Exception):
+        pass
+
+    given = []
+
+    def make(files, provider, model, readings=None, ruled_tables=ExtractMode.VISUAL):
+        given.append(ruled_tables)
+        raise Made  # before the command reads a line or opens a port
+
+    monkeypatch.setattr(read_document, "make", make)
+    with pytest.raises(Made):
+        command.main([] if command is not agent_hello else ["ciao"])
+    assert given == [expected]
+
+
 def test_an_archived_reading_can_still_be_cited(desk):
     long = "\n".join(f"riga {n} della pagina con molte parole" for n in range(900)) + "\nDistanza: 115 km"
     (desk.docs / "lungo.txt").write_text(long)
@@ -292,7 +353,7 @@ def test_an_archived_reading_can_still_be_cited(desk):
 
 
 def test_the_commands_offer_it(fake_provider, capsys):
-    from iris import agent_hello, tools_hello
+    from iris import tools_hello
 
     agent_hello.main(["ciao"])
     offered = [t["name"] for t in fake_provider.tools_seen[-1]]
