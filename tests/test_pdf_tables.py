@@ -260,10 +260,12 @@ def test_an_outer_frame_within_what_is_one_border():
 
 
 def parted(*parts, gap=5, shift=0, **options):
-    """Ruled pieces one under the other, each with borders of its own, as when the upright ones stop at a double line."""
+    """Ruled pieces one under the other, each with borders of its own, as when the upright ones stop at a double line; a cell that is
+    None is merged with the one before."""
     page, y = Page(), TOP
     for number, rows in enumerate(parts):
-        grid(rows, x=LEFT + number * shift, y=y, page=page, **options)
+        without = [("before", row, column) for row, cells in enumerate(rows) for column, cell in enumerate(cells) if cell is None]
+        grid([[cell or "" for cell in cells] for cells in rows], x=LEFT + number * shift, y=y, page=page, without=without, **options)
         y += len(rows) * DOWN + gap
     return page
 
@@ -294,6 +296,64 @@ def test_two_tables_near_each_other(options):
     assert texts(parted(AREA, AREA, **options)) == [f"{AREA_TEXT}\n\n{AREA_TEXT}"]
 
 
+BAND = [["Sede di Roma", None, None]]
+SUMS = [["Totale", None, "11"], ["Media", None, "5"]]  # the names over two columns
+PARTED_MERGED = {
+    "totals": [AREA, SUMS],
+    "one total": [AREA, SUMS[:1]],
+    "headings": [[["Area", "2024", None]], AREA[1:]],
+    "a band under the headings": [AREA[:1], BAND, AREA[1:]],
+    "a band over the totals": [AREA, BAND, SUMS],
+    "two bands": [AREA[:1], BAND, BAND, AREA[1:]],
+    "totals merged in two ways": [AREA, SUMS, [["Sconto", "2", None], ["Resto", "9", None]]],
+}
+
+
+@pytest.mark.parametrize("gap", [3.5, 8])
+@pytest.mark.parametrize("parts", PARTED_MERGED.values(), ids=PARTED_MERGED)
+def test_a_double_line_beside_merged_cells(parts, gap):
+    data = pdf([parted(*parts, gap=gap)])
+    assert list(Pdf(data).texts([1])) == [as_before(data)]
+
+
+SMALL = [["Totale", "11"], ["Media", "5"]]
+UNDER = TOP + 3 * DOWN + 5
+
+
+def side_by_side(y, small):
+    """A table of five columns, and two small ones over or under it, with a column between them."""
+    page = grid([[*row, "x", "y"] for row in AREA], y=y, width=90)
+    return grid(SMALL, x=LEFT + 3 * 90, y=small, width=90, page=grid(SMALL, y=small, width=90, page=page))
+
+
+NARROWER = {
+    "at the right": lambda: grid(SMALL, x=LEFT + ACROSS, y=UNDER, page=grid(AREA)),
+    "two side by side": lambda: side_by_side(TOP, UNDER),
+    "two side by side over it": lambda: side_by_side(TOP + 2 * DOWN + 5, TOP),
+}
+
+
+@pytest.mark.parametrize("draw", NARROWER.values(), ids=NARROWER)
+def test_a_narrower_piece_near_a_table(draw):
+    data = pdf([draw()])
+    assert list(Pdf(data).texts([1])) == [as_before(data)]
+
+
+def test_a_band_that_is_not_between_two_pieces():
+    """A title, or a note, of one cell as wide as the table."""
+    assert texts(parted(BAND, AREA)) == [f"Sede di Roma\n\n{AREA_TEXT}"]
+    assert texts(parted(AREA, BAND)) == [f"{AREA_TEXT}\n\nSede di Roma"]
+    assert texts(parted(BAND, AREA, BAND)) == [f"Sede di Roma\n\n{AREA_TEXT}\n\nSede di Roma"]
+
+
+SUMS_TEXT = "| Totale | 11 |\n|---|---|\n| Media | 5 |"
+
+
+def test_a_table_with_fewer_columns_that_is_another():
+    assert texts(parted(AREA, SUMS, gap=9)) == [f"{AREA_TEXT}\n\n{SUMS_TEXT}"]
+    assert texts(grid(SMALL, width=165, y=UNDER, page=grid(AREA))) == [f"{AREA_TEXT}\n\n{SUMS_TEXT}"]
+
+
 def test_two_tables_with_words_between_them():
     page = parted(AREA, AREA, gap=8).text(80, TOP + 3 * DOWN + 6, "Seconda sede", 6)
     assert texts(page) == [f"{AREA_TEXT}\n\nSeconda sede\n\n{AREA_TEXT}"]
@@ -316,6 +376,15 @@ def test_headings_over_a_page_with_a_double_line():
     _, second, third = texts(grid(AREA, bold=[0]), parted(AREA[1:], [TOTAL]), grid(last))
     assert "|" not in second
     assert third == "| Area | Capo | Persone |\n|---|---|---|\n| Est | Rita | 5 |\n| Ovest | Ugo | 6 |"
+
+
+@pytest.mark.parametrize("parts", [(AREA[1:], SUMS), (SUMS, AREA[1:])], ids=["under", "over"])
+def test_headings_over_a_page_with_merged_cells_near_a_double_line(parts):
+    """Merged cells over the rows may be the headings of another table: nothing is handed over."""
+    _, second, third = texts(grid(AREA, bold=[0]), parted(*parts), grid(AREA[1:]))
+    headings = "| Area | Capo | Persone |" if parts[1] is SUMS else "|  |  |  |"
+    assert "|" not in second
+    assert third == f"{headings}\n|---|---|---|\n| Nord | Anna | 4 |\n| Sud | Luca | 7 |"
 
 
 def test_an_empty_row_and_an_empty_column_stay():

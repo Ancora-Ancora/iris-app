@@ -758,6 +758,11 @@ def test_a_double_line_that_the_upright_borders_do_not_cross(tmp_path):
     assert preferred(tmp_path, page) == Choice(VISUAL, f"page 1 has {NOT_REBUILT}", 1, (1,))
 
 
+def test_a_double_line_beside_merged_cells(tmp_path):
+    page = grid([["Totale", "", "11"], ["Media", "", "5"]], y=177, page=grid(AREA), without=[("before", 0, 1), ("before", 1, 1)])
+    assert preferred(tmp_path, page) == Choice(VISUAL, f"page 1 has {NOT_REBUILT}", 1, (1,))
+
+
 def test_two_single_rows_near_each_other_are_no_table(tmp_path):
     assert preferred(tmp_path, grid(AREA[1:2], y=129, page=grid(AREA[:1]))).mode is TEXT
 

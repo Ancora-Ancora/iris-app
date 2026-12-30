@@ -60,7 +60,8 @@ def is_table(found: Any) -> bool:
 def pieces(page: Any, is_drawn: Callable[[dict], bool], in_columns: Callable[[list[dict]], bool]) -> list[Piece]:
     """What is ruled in a page, from the top, then from the left; `is_drawn` tells the characters that the text leaves out, and
     `in_columns` whether the words between two borders are in columns of their own."""
-    tables = page.find_tables()
+    finder = page.debug_tablefinder()
+    tables = finder.tables
     if not tables:
         return []
     words = page.filter(lambda thing: not is_drawn(thing)).extract_words(return_chars=True)
@@ -77,46 +78,84 @@ def pieces(page: Any, is_drawn: Callable[[dict], bool], in_columns: Callable[[li
         below = len(lines([word for word in around if _middle(word) > box[3]]))
         apart, whole = _apart(table, words) if alone else (None, False)
         found.append(Piece(box, columns, rows, is_table(table), apart, whole, above, below))
-    return _with_parted(sorted(found, key=_place), words)
+    in_tables = {cell for table in tables for cell in table.cells}
+    boxes = [Piece(cell, (cell[0], cell[2]), None, False, None, False, 0, 0) for cell in finder.cells if cell not in in_tables]
+    return _with_parted(found, boxes, words)
 
 
 def _place(piece: Piece) -> tuple[float, float]:
     return round(piece.box[1], 3), piece.box[0]  # rounded: one height may come as two sums
 
 
-def _with_parted(found: list[Piece], words: list[dict]) -> list[Piece]:
-    """The pieces, with those of a table parted by a double line, that the upright borders do not cross, as one that cannot be rebuilt."""
-    runs: list[list[Piece]] = []  # pieces that follow one another so
-    for piece in found:
-        run = next((run for run in runs if _is_parted(run[-1], piece, words)), None)
-        if run:
-            run.append(piece)
-        else:
-            runs.append([piece])
+def _with_parted(found: list[Piece], boxes: list[Piece], words: list[dict]) -> list[Piece]:
+    """The pieces, with those of a table parted by a double line, that the upright borders do not cross, as one that cannot be rebuilt.
+    `boxes` are those of one cell, that are no pieces: they count only as a band between two."""
     whole = []
-    for run in runs:
+    for run in _runs(sorted([*found, *boxes], key=_place), words):
         if len(run) == 1 or not any(piece.is_table for piece in run):  # single rows alone are text
             whole += run
             continue
-        first, last = run[0], run[-1]
-        box = (min(piece.box[0] for piece in run), first.box[1], max(piece.box[2] for piece in run), last.box[3])
-        apart = any(piece.apart for piece in run) or first.apart  # headings under the first piece: it may be another table
-        whole.append(Piece(box, first.columns, None, True, apart, False, first.above, last.below))
-    return sorted(whole, key=_place)
+        first = run[0]
+        x0, top, x1, bottom = zip(*(piece.box for piece in run))
+        columns = max((piece.columns for piece in run), key=len)  # those of the others are fewer, if merged
+        # headings under the first piece, or merged cells in it: it may be another table
+        apart = any(piece.apart for piece in run) or (first.apart if len(first.columns) == len(columns) else None)
+        below = max(run, key=lambda piece: piece.box[3]).below
+        whole.append(Piece((min(x0), min(top), max(x1), max(bottom)), columns, None, True, apart, False, first.above, below))
+    return sorted((piece for piece in whole if piece not in boxes), key=_place)
 
 
-def _is_parted(over: Piece, under: Piece, words: list[dict]) -> bool:
-    """Whether only the inside of a double line is between two pieces."""
-    gap = (over.box[0], over.box[3], over.box[2], under.box[1])
+def _runs(found: list[Piece], words: list[dict]) -> list[list[Piece]]:
+    """The pieces, given from the top, with those parted only by double lines together."""
+    runs: list[list[Piece]] = []
+    for piece in found:
+        near = [run for run in runs if _is_parted(run, piece, words)]
+        joined = sorted([piece, *(one for run in near for one in run)], key=_place)
+        runs = [run for run in runs if run not in near] + [joined]
+    parted = []
+    for run in runs:
+        while len(run) > 1 and _is_band(run[-1]):  # nothing under it: a note, not a band between two pieces
+            parted.append([run.pop()])
+        parted.append(run)
+    return parted
+
+
+def _is_parted(run: list[Piece], under: Piece, words: list[dict]) -> bool:
+    """Whether only the inside of a double line is between some piece of a run and one under it, with the same columns or with some
+    of them merged. One of a single column counts only after another: over a whole table it is a title."""
+    others = [piece.columns for piece in run if not _is_band(piece)]
+    if _is_band(under):
+        fits = any(_all_on(under.columns, columns) for columns in others)
+    else:
+        fits = any(_same_columns(under.columns, columns) or _is_merged(under.columns, columns) or _is_merged(columns, under.columns) for columns in others)
+    return fits and any(_is_near(over, under, words) for over in run)
+
+
+def _is_near(over: Piece, under: Piece, words: list[dict]) -> bool:
+    gap = (max(over.box[0], under.box[0]), over.box[3], min(over.box[2], under.box[2]), under.box[1])
     return (
-        0 <= round(gap[3] - gap[1], 3) <= _THIN
-        and _same_columns(over.columns, under.columns)
+        gap[0] < gap[2]
+        and 0 <= round(gap[3] - gap[1], 3) <= _THIN
         and not any(_is_of(word, gap) and not _is_of(word, over.box) and not _is_of(word, under.box) for word in words)
     )
 
 
+def _is_band(piece: Piece) -> bool:
+    return len(piece.columns) <= TABLE_COLUMNS
+
+
 def _same_columns(some: tuple[float, ...], others: tuple[float, ...]) -> bool:
     return len(some) == len(others) and all(abs(one - other) <= _SAME_COLUMN for one, other in zip(some, others))
+
+
+def _is_merged(some: tuple[float, ...], table: tuple[float, ...]) -> bool:
+    """Whether the first borders may be those of rows of a table with the others, with some cells merged: fewer, but of more than one
+    column."""
+    return TABLE_COLUMNS < len(some) < len(table) and _all_on(some, table)
+
+
+def _all_on(some: tuple[float, ...], others: tuple[float, ...]) -> bool:
+    return all(any(abs(one - other) <= _SAME_COLUMN for other in others) for one in some)
 
 
 def may_go_on(piece: Piece) -> bool:
@@ -142,11 +181,7 @@ def unknown_before(piece: Piece) -> Begun:
 def is_merged(piece: Piece, table: tuple[float, ...]) -> bool:
     """Whether the first piece of a page may be the last rows of a table with these vertical borders, with some cells merged: it has
     fewer columns, but not one alone, and each border on one of the table."""
-    return (
-        may_go_on(piece)
-        and TABLE_COLUMNS < len(piece.columns) < len(table)
-        and all(any(abs(one - other) <= _SAME_COLUMN for other in table) for one in piece.columns)
-    )
+    return may_go_on(piece) and _is_merged(piece.columns, table)
 
 
 def depends(piece: Piece, before: list[Piece]) -> bool:
