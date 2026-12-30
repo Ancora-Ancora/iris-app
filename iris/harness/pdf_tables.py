@@ -14,8 +14,8 @@ TABLES_VERSION = 1  # of the rebuilding: raised when it writes another text, so 
 _SAME_LINE = 3  # points between the tops, or the feet, of two words of one line
 _SLACK = 1  # points by which a word may pass a border, and two borders differ
 _JOINED = 3  # points within which `pdfplumber` takes two lines for one border
-_THIN = 8  # points: an empty row or column no larger is taken for the inside of a border
-_SAME_COLUMN = 3  # points by which a border may move from a page to the next
+_THIN = 8  # points: an empty row or column no larger is taken for the inside of a border, and so is what parts two pieces
+_SAME_COLUMN = 3  # points by which a border may move from a page to the next, or over a double line
 _BETWEEN = 1  # lines of words that may be over a table that goes on, as a header, and under it on the page before, as a footer
 _SAME_SIZE = 0.1  # points: the size of a character is measured, and its last decimals change with its place
 _SUBSET = re.compile(r"[A-Z]{6}\+")  # before the name of a font held in part: two parts of one font have two
@@ -77,7 +77,46 @@ def pieces(page: Any, is_drawn: Callable[[dict], bool], in_columns: Callable[[li
         below = len(lines([word for word in around if _middle(word) > box[3]]))
         apart, whole = _apart(table, words) if alone else (None, False)
         found.append(Piece(box, columns, rows, is_table(table), apart, whole, above, below))
-    return sorted(found, key=lambda piece: (round(piece.box[1], 3), piece.box[0]))  # rounded: one height may come as two sums
+    return _with_parted(sorted(found, key=_place), words)
+
+
+def _place(piece: Piece) -> tuple[float, float]:
+    return round(piece.box[1], 3), piece.box[0]  # rounded: one height may come as two sums
+
+
+def _with_parted(found: list[Piece], words: list[dict]) -> list[Piece]:
+    """The pieces, with those of a table parted by a double line, that the upright borders do not cross, as one that cannot be rebuilt."""
+    runs: list[list[Piece]] = []  # pieces that follow one another so
+    for piece in found:
+        run = next((run for run in runs if _is_parted(run[-1], piece, words)), None)
+        if run:
+            run.append(piece)
+        else:
+            runs.append([piece])
+    whole = []
+    for run in runs:
+        if len(run) == 1 or not any(piece.is_table for piece in run):  # single rows alone are text
+            whole += run
+            continue
+        first, last = run[0], run[-1]
+        box = (min(piece.box[0] for piece in run), first.box[1], max(piece.box[2] for piece in run), last.box[3])
+        apart = any(piece.apart for piece in run) or first.apart  # headings under the first piece: it may be another table
+        whole.append(Piece(box, first.columns, None, True, apart, False, first.above, last.below))
+    return sorted(whole, key=_place)
+
+
+def _is_parted(over: Piece, under: Piece, words: list[dict]) -> bool:
+    """Whether only the inside of a double line is between two pieces."""
+    gap = (over.box[0], over.box[3], over.box[2], under.box[1])
+    return (
+        0 <= round(gap[3] - gap[1], 3) <= _THIN
+        and _same_columns(over.columns, under.columns)
+        and not any(_is_of(word, gap) and not _is_of(word, over.box) and not _is_of(word, under.box) for word in words)
+    )
+
+
+def _same_columns(some: tuple[float, ...], others: tuple[float, ...]) -> bool:
+    return len(some) == len(others) and all(abs(one - other) <= _SAME_COLUMN for one, other in zip(some, others))
 
 
 def may_go_on(piece: Piece) -> bool:
@@ -90,8 +129,7 @@ def goes_on(piece: Piece, before: Piece | Begun) -> bool:
     return (
         may_go_on(piece)
         and before.below <= _BETWEEN
-        and len(piece.columns) == len(before.columns)
-        and all(abs(one - other) <= _SAME_COLUMN for one, other in zip(piece.columns, before.columns))
+        and _same_columns(piece.columns, before.columns)
     )
 
 

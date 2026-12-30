@@ -259,6 +259,65 @@ def test_an_outer_frame_within_what_is_one_border():
     assert texts(framed(3)) == [AREA_TEXT]
 
 
+def parted(*parts, gap=5, shift=0, **options):
+    """Ruled pieces one under the other, each with borders of its own, as when the upright ones stop at a double line."""
+    page, y = Page(), TOP
+    for number, rows in enumerate(parts):
+        grid(rows, x=LEFT + number * shift, y=y, page=page, **options)
+        y += len(rows) * DOWN + gap
+    return page
+
+
+TOTAL = ["Totale", "", "11"]
+PARTED = {
+    "the headings": [AREA[:1], AREA[1:]],
+    "a total": [AREA, [TOTAL]],
+    "two tables": [AREA, AREA],
+    "two single rows over a table": [AREA[:1], AREA[1:2], [*AREA[1:], TOTAL]],
+}
+
+
+@pytest.mark.parametrize("gap", [3.5, 8])
+@pytest.mark.parametrize("parts", PARTED.values(), ids=PARTED)
+def test_a_double_line_that_the_upright_borders_do_not_cross(parts, gap):
+    data = pdf([parted(*parts, gap=gap)])
+    assert list(Pdf(data).texts([1])) == [as_before(data)]
+
+
+def test_a_double_line_with_the_borders_a_little_moved():
+    data = pdf([parted(AREA[:1], AREA[1:], shift=2.5)])
+    assert list(Pdf(data).texts([1])) == [as_before(data)]
+
+
+@pytest.mark.parametrize("options", [{"gap": 9}, {"shift": 4}], ids=str)
+def test_two_tables_near_each_other(options):
+    assert texts(parted(AREA, AREA, **options)) == [f"{AREA_TEXT}\n\n{AREA_TEXT}"]
+
+
+def test_two_tables_with_words_between_them():
+    page = parted(AREA, AREA, gap=8).text(80, TOP + 3 * DOWN + 6, "Seconda sede", 6)
+    assert texts(page) == [f"{AREA_TEXT}\n\nSeconda sede\n\n{AREA_TEXT}"]
+
+
+def test_a_word_beside_a_double_line_is_not_between():
+    data = pdf([parted(AREA, AREA, gap=8).text(420, TOP + 3 * DOWN + 6, "nota", 6)])
+    assert list(Pdf(data).texts([1])) == [as_before(data)]
+
+
+def test_a_double_line_leaves_the_other_tables():
+    page = grid(AREA, y=400, page=parted(AREA[:1], AREA[1:]))
+    [text] = texts(page)
+    assert text.count("|---|---|---|") == 1 and text.endswith(AREA_TEXT)
+
+
+def test_headings_over_a_page_with_a_double_line():
+    """The two pieces are one table that goes on, and hand over what they were given."""
+    last = [["Est", "Rita", "5"], ["Ovest", "Ugo", "6"]]
+    _, second, third = texts(grid(AREA, bold=[0]), parted(AREA[1:], [TOTAL]), grid(last))
+    assert "|" not in second
+    assert third == "| Area | Capo | Persone |\n|---|---|---|\n| Est | Rita | 5 |\n| Ovest | Ugo | 6 |"
+
+
 def test_an_empty_row_and_an_empty_column_stay():
     [text] = texts(grid([["Area", "", "Ore"], ["", "", ""], ["Nord", "", "4"]], width=42, height=20))
     assert text == "| Area |  | Ore |\n|---|---|---|\n|  |  |  |\n| Nord |  | 4 |"

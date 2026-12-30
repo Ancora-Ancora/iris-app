@@ -753,6 +753,15 @@ def test_a_table_that_cannot_be_rebuilt(tmp_path):
     assert choice == Choice(VISUAL, f"page 2 has {NOT_REBUILT}", 2, (1, 2))
 
 
+def test_a_double_line_that_the_upright_borders_do_not_cross(tmp_path):
+    page = grid(AREA[1:], y=129, page=grid(AREA[:1]))  # the row of the headings ends at 124
+    assert preferred(tmp_path, page) == Choice(VISUAL, f"page 1 has {NOT_REBUILT}", 1, (1,))
+
+
+def test_two_single_rows_near_each_other_are_no_table(tmp_path):
+    assert preferred(tmp_path, grid(AREA[1:2], y=129, page=grid(AREA[:1]))).mode is TEXT
+
+
 def test_columns_with_no_line_between_them(tmp_path):
     rows = [["Area", "Gen", "Feb"], ["Nord", "120", "135"], ["Sud", "", "110"], ["Est", "70", "90"]]
     choice = preferred(tmp_path, grid(rows, without=[("before", row, 2) for row in range(len(rows))]))
