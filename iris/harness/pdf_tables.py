@@ -220,7 +220,7 @@ def headed(found: list[Piece], before: Begun | None) -> tuple[list[Rebuilt], Beg
         else:
             first, set_apart = (begun.first, begun.set_apart) if begun else (None, False)
             if piece.apart or not rows and piece.apart is None:  # a value in bold, or headings; left as text, it may be another table
-                first, set_apart = None, False
+                set_apart = False  # the first row is still compared with those of the pages after, but not repeated
             headings, body = first if first and set_apart else ("",) * (len(piece.columns) - 1), rows
             left = Begun(piece.columns, piece.below, first, set_apart, has_table or after_table, table)
         if rows and len(rows[0]) >= TABLE_COLUMNS and (after_table or len(rows) >= TABLE_ROWS):

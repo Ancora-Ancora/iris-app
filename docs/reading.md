@@ -107,7 +107,7 @@ Last rows with merged cells, as Subtotale, IVA and Totale over three of four col
 
 The text of a page is the same when it is asked alone: the pages before are looked at, one at a time, as far back as the table goes. One that cannot be read ends the search, with the headings unknown.
 
-A page whose table is left as plain text hands over to the next the headings it was given, but not when its own first row is set apart in some column, or when its fonts cannot be told: it may be another table, and the headings after it are then empty. Of a table parted by a double line this holds for the first row of each part, not of the first part alone, and also when its first part has merged cells. A part of a single row, or a band of one cell between two parts, cannot be told: so a page that ends with a total under a double line hands no headings over, and those of the pages after are empty.
+A page whose table is left as plain text hands over to the next the headings it was given, but not when its own first row is set apart in some column, or when its fonts cannot be told: it may be another table, and the headings after it are then empty. Even so, and after a first row set apart only in part, the first row of the page where the table begins is handed over, only to be compared: a page after that begins with an equal one has it as headings. Of a table parted by a double line this holds for the first row of each part, not of the first part alone, and also when its first part has merged cells. A part of a single row, or a band of one cell between two parts, cannot be told: so a page that ends with a total under a double line hands no headings over, and those of the pages after are empty.
 
 The limits. In the first three a value may get wrong headings:
 

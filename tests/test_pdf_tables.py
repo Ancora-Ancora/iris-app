@@ -723,6 +723,21 @@ def test_a_piece_that_may_be_of_another_table_hands_over_nothing(draw):
     assert third == written(EMPTY, LAST)
 
 
+BETWEEN = {
+    "a total under a double line": lambda: parted(MORE, [TOTAL]),
+    "left as text": PERHAPS_ANOTHER["headings in bold"],
+    "one value in bold": lambda: in_bold(MORE, (0, 1)),
+}
+
+
+@pytest.mark.parametrize("bold", [(0,), ()], ids=["bold", "plain"])
+@pytest.mark.parametrize("draw", BETWEEN.values(), ids=BETWEEN)
+def test_headings_written_again_after_a_page_that_hands_none_over(draw, bold):
+    """The first row is still compared with, but no longer repeated."""
+    _, _, third, fourth = whole_and_alone(grid(AREA, bold=bold), draw(), grid([HEADINGS, *LAST]), grid(MORE))
+    assert (third, fourth) == (written(HEADINGS, LAST), written(EMPTY, MORE))
+
+
 def test_a_table_that_begins_with_a_piece_that_cannot_be_rebuilt():
     _, second = whole_and_alone(grid(AREA, bold=(0,)).line(190, 142, 215, 142), grid(MORE))
     assert second == written(EMPTY, MORE)
