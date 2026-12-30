@@ -1,7 +1,7 @@
 """The only place that checks and runs tools: arguments are ours to verify, outcomes uniform."""
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from jsonschema import Draft202012Validator
@@ -132,6 +132,7 @@ def _failure(exc: BaseException) -> str:
 class ToolRegistry:
     def __init__(self) -> None:
         self._tools: dict[str, tuple[ToolSpec, Callable[..., str], Draft202012Validator]] = {}
+        self._withheld: dict[str, RiskLevel] = {}
 
     def register(self, spec: ToolSpec, fn: Callable[..., str]) -> None:
         """Add a tool; ValueError, and nothing registered, when the declaration is unusable."""
@@ -158,9 +159,21 @@ class ToolRegistry:
     def specs(self) -> list[ToolSpec]:
         return [spec for spec, _, _ in self._tools.values()]
 
+    def only(self, names: Iterable[str]) -> "ToolRegistry":
+        """A new registry with those of the names that are here; this one stays as it is."""
+        wanted = set(names)
+        some = ToolRegistry()
+        some._tools = {name: entry for name, entry in self._tools.items() if name in wanted}
+        # The risk stays known: what was done with a Tool before it was taken away keeps its weight.
+        some._withheld = self._withheld | {
+            name: spec.risk for name, (spec, _, _) in self._tools.items() if name not in wanted
+        }
+        return some
+
     def risk(self, name: str) -> RiskLevel | None:
+        """Also of a tool `only` withheld."""
         entry = self._tools.get(name)
-        return entry[0].risk if entry else None
+        return entry[0].risk if entry else self._withheld.get(name)
 
     def check(self, call: ToolCall) -> ToolResult | None:
         """The error outcome that running the call would give before the tool runs, or None."""

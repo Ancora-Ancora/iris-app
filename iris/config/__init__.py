@@ -50,7 +50,7 @@ class ConfigError(Exception):
 class Settings:
     api_key: str | None
     model: str
-    identity_path: Path
+    identity_path: Path | None  # None: the Identity of the Mode
     identity_label: str
     provider: str
     max_turns: int = DEFAULT_MAX_TURNS

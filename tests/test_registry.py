@@ -427,3 +427,54 @@ def test_an_error_with_a_surrogate_still_encodes():
     result = _plain_registry(fail).execute(call('{"text": "a"}'))
     assert result.error
     result.error.encode("utf-8")
+
+
+def _critical(**_):
+    return "sent"
+
+
+_critical.preview = lambda **_: "would send"
+
+
+def _three():
+    registry = ToolRegistry()
+    registry.register(echo_spec(name="first"), Recorder())
+    registry.register(echo_spec(name="send", risk=RiskLevel.CRITICAL), _critical)
+    registry.register(echo_spec(name="last"), Recorder())
+    return registry
+
+
+def test_only_keeps_the_named_tools_in_their_order_and_leaves_the_registry_alone():
+    whole = _three()
+    some = whole.only(name for name in ["last", "first", "absent"])
+    assert [spec.name for spec in some.specs()] == ["first", "last"]
+    assert [spec.name for spec in whole.specs()] == ["first", "send", "last"]
+    assert whole.execute(call('{"text": "a"}', name="send")).content == "sent"
+
+
+def test_a_withheld_tool_keeps_its_risk_and_nothing_else():
+    some = _three().only(["first"])
+    send = call('{"text": "a"}', name="send")
+    assert some.risk("send") is RiskLevel.CRITICAL
+    assert some.risk("last") is RiskLevel.READ_ONLY
+    assert some.risk("absent") is None
+    error = "unknown tool send; known tools: first"
+    assert some.check(send).error == error
+    assert some.execute(send).error == error
+    with pytest.raises(ValueError):
+        some.preview(send)
+
+
+def test_the_risk_of_a_withheld_tool_survives_a_second_only():
+    none = _three().only(["first"]).only([])
+    assert none.specs() == []
+    assert none.risk("send") is RiskLevel.CRITICAL
+    assert none.risk("first") is RiskLevel.READ_ONLY
+
+
+def test_a_withheld_name_can_be_registered_again():
+    some = _three().only(["first"])
+    some.register(echo_spec(name="send"), Recorder())
+    assert some.risk("send") is RiskLevel.READ_ONLY
+    assert [spec.name for spec in some.specs()] == ["first", "send"]
+    assert some.only([]).risk("send") is RiskLevel.READ_ONLY

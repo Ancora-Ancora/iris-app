@@ -23,6 +23,23 @@ from iris.tools import (
 from iris.schemas.tools import ToolSpec
 from iris.tools.registry import ToolRegistry
 
+# What a Mode can list. read_archive and load_skill are not listed: they come with what they read.
+KNOWN_TOOLS: frozenset[str] = frozenset(
+    module.SPEC.name
+    for module in (
+        recall,
+        search_web,
+        save_note,
+        set_reminder,
+        send_message,
+        read_document,
+        documents,
+        remember,
+        update_profile,
+        search_docs,
+    )
+)
+
 
 def build_registry(
     store: Store,
