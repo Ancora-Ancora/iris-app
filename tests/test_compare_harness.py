@@ -174,6 +174,33 @@ def test_the_values_of_before_are_beside_those_of_now():
     assert "abc1234" not in written(made_up(*BASE), made_up(*BASE), None)
 
 
+def said_of_before(peak):
+    """What the report says between the values of before, with this peak, and their table."""
+    before = {"commit": "abc1234", "harness": "minimal", "cases": {"caso-0": {"peak": peak, "total": 300}}}
+    text = written(made_up(*BASE), made_up(*BASE), before)
+    return text.split("## Before the migration")[1].split("| Case |")[0]
+
+
+def test_equal_values_of_before_need_no_explanation():
+    said = said_of_before(100)
+    assert "They are the same." in said
+    assert "UTC" not in said and "by itself" not in said
+
+
+def test_different_values_of_before_are_not_laid_on_the_harness():
+    said = said_of_before(99)
+    assert "They are not the same" in said
+    for condition in ("UTC", "identity", "default settings", "not by itself due to the harness"):
+        assert condition in said
+
+
+def test_the_report_says_what_its_values_depend_on():
+    measured_part = written(made_up(*BASE), made_up(*BASE), None).split("## What is measured")[1].split("## Tokens")[0]
+    [sentence] = [line for line in measured_part.split(". ") if "the same at each run" in line]
+    for condition in ("same cases", "same identity (`SOUL.md`)", "same `IRIS_*` settings"):
+        assert condition in sentence
+
+
 def test_a_case_that_fails(monkeypatch, tmp_path, out, capsys):
     the_only_case(monkeypatch, tmp_path, expectations={"contains": ["ore 25"]})
     assert command(out) == 1

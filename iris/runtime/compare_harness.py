@@ -117,9 +117,14 @@ def _before_section(cases: tuple[CaseMeasure, ...], before: dict) -> str:
         f"{one_line(case.case_id)} | {then['peak']} | {case.peak} | {then['total']} | {case.total}"
         for case, then in known
     ]
+    # The values of before were recorded once: today's cases are compared with another day's conditions.
+    values = "the same." if same else (
+        "not the same. Those of before were taken at UTC, with the identity and the default settings of that"
+        " commit, so a difference here is not by itself due to the harness."
+    )  # fmt: skip
     return f"""## Before the migration
 
-The values of the minimal harness at commit `{before["commit"]}`, before deepagents was there, and those of now. They are {"the same" if same else "not the same"}.
+The values of the minimal harness at commit `{before["commit"]}`, before deepagents was there, and those of now. They are {values}
 
 {_table("Case | Peak before | Peak now | Total before | Total now", rows)}
 
@@ -146,7 +151,7 @@ Versions: {", ".join(f"{name} {number}" for name, number in reports.versions().i
 
 ## What is measured
 
-The tokens of the Context, on the cases of `evals/`: the peak is the largest Context built for a case, the total is the sum of all those built for it, earlier Conversations included. They are estimated as the budget of the Context does (`iris/harness/tokens.py`): the UTF-8 bytes divided by 3, rounded up. The model is simulated, so the values are the same at each run.
+The tokens of the Context, on the cases of `evals/`: the peak is the largest Context built for a case, the total is the sum of all those built for it, earlier Conversations included. They are estimated as the budget of the Context does (`iris/harness/tokens.py`): the UTF-8 bytes divided by 3, rounded up. The model is simulated, so the values are the same at each run with the same cases, the same identity (`SOUL.md`) and the same `IRIS_*` settings.
 
 The Runs are told a fixed date, {_MEASURED_AT:%Y-%m-%d %H:%M} UTC, and these values are taken on a computer at UTC{now:%:z}: one with another offset differs by a few tokens, on both harnesses alike.
 
