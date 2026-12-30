@@ -46,6 +46,21 @@ def test_the_suite_without_a_key(capsys):
     assert open_kept(load_settings(env_file=None)).runs.latest() == []
 
 
+def test_the_minimal_harness(capsys):
+    assert verification.main(["--minimal"]) == 0
+    out = capsys.readouterr().out
+    assert "7 of 7 cases passed" in out and out.splitlines()[0] == "model simulated, harness minimal, 7 cases"
+    assert written()[0].harness == "minimal"
+
+
+def test_each_report_names_its_harness(tmp_path, capsys):
+    verification.main([*folder(tmp_path), "--minimal"])
+    capsys.readouterr()
+    verification.main(folder(tmp_path))
+    assert capsys.readouterr().out.splitlines()[0] == "model simulated, harness deepagents, 1 cases"
+    assert [report.harness for report in written()] == ["deepagents", "minimal"]
+
+
 def test_a_broken_case(tmp_path, capsys):
     where = folder(tmp_path, expectations={"contains": ["ore 25"], "tools_used": ["recall"]}, kind="both")
     assert verification.main(where) == 1

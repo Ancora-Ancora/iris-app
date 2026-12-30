@@ -14,6 +14,7 @@ from iris.harness.deep_agent import build_deep_agent
 from iris.harness.loop import AgentLoop
 from iris.harness.scripted import FakeClock, ScriptedProvider, answer, calls
 from iris.harness.turn_controller import TurnController
+from iris.runtime import verification
 from iris.schemas.context import ContextPolicy
 from iris.schemas.llm import LLMResponse, Usage
 from iris.schemas.run import StopReason
@@ -137,6 +138,24 @@ def test_the_loop_is_on_the_complete_harness(monkeypatch):
     monkeypatch.setattr("iris.harness.agent.create_agent", lambda *a, **k: pytest.fail("the minimal harness"))
     assert loop_of(ScriptedProvider([answer("ok")]), registry([])).run("ciao").final_message == "ok"
     assert made == ["deep"]
+
+
+@pytest.mark.parametrize(
+    ("options", "unused"),
+    [
+        (["--minimal"], "iris.harness.deep_agent.create_deep_agent"),
+        ([], "iris.harness.agent.create_agent"),
+    ],
+)
+def test_the_option_changes_the_harness(monkeypatch, capsys, options, unused):
+    made = []
+
+    def other(*args, **kwargs):
+        made.append(unused)
+        raise AssertionError("the other harness")
+
+    monkeypatch.setattr(unused, other)
+    assert verification.main(options) == 0 and made == []
 
 
 def loaded_by(program, *packages):

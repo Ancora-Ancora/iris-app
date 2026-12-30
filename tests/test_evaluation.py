@@ -3,6 +3,7 @@
 import json
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from importlib.metadata import version
 
 import pytest
 
@@ -231,7 +232,20 @@ def test_a_report_with_a_run_in_progress_is_damaged(tmp_path):
 
 
 def test_the_versions_name_iris():
-    assert "iris" in reports.versions()
+    found = reports.versions()
+    assert "iris" in found
+    assert {name: found.get(name) for name in ("langchain", "deepagents")} == {
+        name: version(name) for name in ("langchain", "deepagents")
+    }
+
+
+def test_a_report_of_before_is_read(tmp_path):
+    path = reports.write(report(), tmp_path)
+    data = json.loads(path.read_text())
+    data.pop("harness", None)
+    path.write_text(json.dumps(data))
+    [(_, before)] = reports.latest(tmp_path)
+    assert before.harness == ""
 
 
 def test_the_outcomes_are_those_of_a_verification():

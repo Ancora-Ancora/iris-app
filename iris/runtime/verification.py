@@ -3,6 +3,7 @@
     python -m iris.runtime.verification               # the cases of evals/, simulated model, no key
     python -m iris.runtime.verification --dir FOLDER  # other cases
     python -m iris.runtime.verification --live        # the configured model: it costs money
+    python -m iris.runtime.verification --minimal     # the minimal harness instead of the complete one
     python -m iris.runtime.verification --trace 3f2a  # one Run of the reports, Turn by Turn
 """
 
@@ -259,6 +260,7 @@ def run_cases(
         at=local_now(),
         model=model,
         versions=reports.versions(),
+        harness=runner.harness,
         complete=complete,
         total=done.total,
         passed=done.passed,
@@ -271,10 +273,11 @@ def run_cases(
     return report, reports.write(report, reports.REPORTS)
 
 
-def _suite(files: list[CaseFile], settings: Settings, provider: LLMProvider | None) -> int:
+def _suite(files: list[CaseFile], settings: Settings, provider: LLMProvider | None, minimal: bool) -> int:
     model = reports.SIMULATED if provider is None else settings.model
-    runner = CaseRunner(files, load_system_prompt(str(settings.identity_path)), settings, provider)
-    _say(f"model {one_line(model)}, {len(files)} cases")
+    identity = load_system_prompt(str(settings.identity_path))
+    runner = CaseRunner(files, identity, settings, provider, minimal=minimal)
+    _say(f"model {one_line(model)}, harness {runner.harness}, {len(files)} cases")
     report, path = run_cases(files, runner, model, lambda case, result, run: _say(*_case_lines(result, run)))
     if not report.complete:
         print("iris: interrupted, the cases left were not run", file=sys.stderr)
@@ -309,6 +312,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--dir", type=Path, default=CASES, help="folder of the cases (default evals/)")
     parser.add_argument("--live", action="store_true", help="ask the configured model: it costs money")
+    parser.add_argument("--minimal", action="store_true", help="the minimal harness instead of the complete one")
     parser.add_argument("--trace", metavar="RUN", help="the start of the identifier of a run of the reports")
     args = parser.parse_args(argv)
     if isinstance(sys.stdout, io.TextIOWrapper):
@@ -318,7 +322,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         files = read_cases(args.dir)
         settings = load_settings()
-        return _suite(files, settings, create_provider(settings) if args.live else None)
+        return _suite(files, settings, create_provider(settings) if args.live else None, args.minimal)
     except (CaseError, ConfigError, FileNotFoundError, ValueError, ProviderError, OSError) as error:
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
         return 1

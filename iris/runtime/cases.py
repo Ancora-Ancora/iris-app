@@ -35,6 +35,7 @@ from iris.rag.index import DocumentIndex
 from iris.rag.ingest import ingest
 from iris.rag.retriever import Retriever
 from iris.rag.scripted import WordEmbeddings
+from iris.runtime.reports import COMPLETE, MINIMAL
 from iris.schemas.domain import Schema
 from iris.schemas.eval import EvalCase, Kind
 from iris.schemas.llm import LLMResponse
@@ -172,6 +173,7 @@ class CaseRunner:
         provider: LLMProvider | None = None,
         *,
         clock: Callable[[], datetime] = local_now,
+        minimal: bool = False,
     ):
         self._files = {file.case.id: file.content for file in files}
         self._identity = with_marker(identity)
@@ -179,6 +181,7 @@ class CaseRunner:
         self._provider = provider
         self._budgets: list[RunBudget] = []  # one for each Run, the last one last
         self._clock = clock
+        self._minimal = minimal
         self._taken: dict[str, _Taken] = {}  # by case, of the last time it ran
 
     def __call__(self, case: EvalCase) -> AgentRun:
@@ -214,6 +217,11 @@ class CaseRunner:
             yield Retriever(index, embeddings, self._settings.retrieval_min_score if live else _SIMULATED_SCORE)
         finally:
             index.close()
+
+    @property
+    def harness(self) -> str:
+        """The harness its Runs are made on."""
+        return MINIMAL if self._minimal else COMPLETE
 
     def contexts(self, case: EvalCase) -> list[int]:
         """The tokens of every Context built the last time the case ran, earlier Conversations included."""
@@ -274,6 +282,7 @@ class CaseRunner:
                 ),
                 budget=budget,
                 model=settings.model,
+                minimal=self._minimal,
             )
             started = time.perf_counter()
             try:

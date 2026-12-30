@@ -20,7 +20,9 @@ from iris.schemas.text import writable
 
 REPORTS = PROJECT_ROOT / "reports"
 SIMULATED = "simulated"
-_PACKAGES = ("iris", "openai", "anthropic")
+MINIMAL = "minimal"  # the harness of a report
+COMPLETE = "deepagents"
+_PACKAGES = ("iris", "openai", "anthropic", "langchain", "deepagents")
 _log = logging.getLogger(__name__)
 
 
@@ -50,6 +52,7 @@ class Report(_Part):
     at: datetime  # when the suite ended
     model: str  # `simulated`, or the one asked
     versions: dict[str, str]
+    harness: str = ""  # empty in the reports written before harnesses were named
     complete: bool  # False when the suite was interrupted
     total: _Count
     passed: _Count
