@@ -100,6 +100,14 @@ def test_a_follow_up_is_a_draft_before_it_is_proposed_for_sending():
     assert text.index("Show the whole draft") < text.index("`send_message`")
 
 
+def test_a_follow_up_is_sent_as_it_was_shown():
+    read = skill("meeting-notes")
+    text = " ".join(read.instructions.split())
+    assert "Everyone gets the same text" in text
+    assert text.index("show every version whole") < text.index("`send_message`")
+    assert "theirs first" not in read.resources["follow-up.md"]
+
+
 def test_the_markers_of_the_test_identities_do_not_ship():
     shipped = [*PROJECT_ROOT.glob("SOUL*.md"), *MODES_FOLDER.glob("*.toml"), *_skill_files()]
     for path in shipped:

@@ -65,10 +65,13 @@ one call each.
 If they want one, load the resource `follow-up.md` and write the draft from the corrected result.
 
 1. Show the whole draft in your answer before proposing to send it, and say who it is for.
+   Everyone gets the same text. If the person wants it different for someone, show every version whole,
+   each with its name.
 2. Ask whether to change something or send it, and wait. An owner or a deadline still missing is said in
    the draft too, as a question.
-3. Only after a yes to that text, call `send_message`, once for each person. If they change the text,
-   show it again first.
-4. Say who received it and who did not, as the outcomes say.
+3. Only after a yes to what you showed, call `send_message` once for each person, with the text shown
+   for them, word for word. If anything in it changes, show it again and wait for a new yes.
+4. Say for whom the message was sent and for whom it was not, only as each outcome says: if it says
+   simulated, say so. That someone received or read it, you do not know.
 
 If they want the minutes as a file, make it with `crea_documento`.

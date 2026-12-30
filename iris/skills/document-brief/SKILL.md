@@ -53,7 +53,9 @@ At most one page, in this order:
 
 For every statement taken from the document add its Citation: the exact words and the id of their page
 or passage, in the form `read_document` and `search_docs` ask for. Copy the words as they are, also when
-the document is in another language. If you find no words for a statement, leave the statement out.
+the document is in another language. If you find no words for a
+statement, leave it out. Two kinds have none to cite and stay: what the document does not say, told as an
+absence, and what you conclude, marked as yours.
 
 Never make up a deadline, an owner, an amount or a law. On a legal or tax point that weighs on the
 decision, say what the document states and that a professional should confirm it.

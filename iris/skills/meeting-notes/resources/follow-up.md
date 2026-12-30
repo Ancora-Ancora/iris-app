@@ -8,7 +8,7 @@ in one minute, on a phone.
 1. Greeting, as formal as the person is with them. If you do not know, stay formal.
 2. One sentence: which meeting, of what date, and why you write.
 3. Decisions: at most five, one line each.
-4. Actions: `<owner>: <action>, by <date>`, one line each. In a message to one person, theirs first.
+4. Actions: `<owner>: <action>, by <date>`, one line each, those of the same owner together.
 5. What needs an answer: one question for each owner or deadline missing.
 6. By when to reply with corrections, only if the person gave a date.
 7. Closing, and the person's name if you know it.
