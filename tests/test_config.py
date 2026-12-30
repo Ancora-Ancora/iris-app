@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from iris import config
 from iris.config import ConfigError, PROJECT_ROOT, context_policy, load_settings, require_api_key
 from iris.schemas.media import ExtractMode
 
@@ -341,3 +342,30 @@ def test_ruled_tables_not_valid(tmp_path, value):
     with pytest.raises(ConfigError) as excinfo:
         load(tmp_path, {"IRIS_RULED_TABLES": value})
     assert str(excinfo.value) == "IRIS_RULED_TABLES must be visual or text"
+
+
+def test_the_mode_is_none_when_nobody_chose(tmp_path):
+    assert load(tmp_path, {}).mode is None
+    assert load(tmp_path, {"IRIS_MODE": ""}, "IRIS_MODE=\n", cli={"mode": None}).mode is None
+
+
+def test_the_mode_from_the_environment_and_from_the_file(tmp_path):
+    assert load(tmp_path, {"IRIS_MODE": "professional"}).mode == "professional"
+    assert load(tmp_path, {}, "IRIS_MODE=professional\n").mode == "professional"
+
+
+def test_the_mode_on_the_command_line_wins(tmp_path):
+    s = load(tmp_path, {"IRIS_MODE": "professional"}, cli={"mode": "personal"})
+    assert s.mode == "personal"
+
+
+def test_the_folders_of_modes_and_skills_are_the_project_s(tmp_path):
+    s = load(tmp_path, {})
+    assert (s.modes_path, s.skills_path) == (PROJECT_ROOT / "modes", PROJECT_ROOT / "iris" / "skills")
+
+
+def test_the_folders_of_modes_and_skills_follow_the_module(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "MODES_FOLDER", tmp_path / "m")
+    monkeypatch.setattr(config, "SKILLS_FOLDER", tmp_path / "s")
+    s = load(tmp_path, {})
+    assert (s.modes_path, s.skills_path) == (tmp_path / "m", tmp_path / "s")
