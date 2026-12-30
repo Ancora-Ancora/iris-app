@@ -233,27 +233,28 @@ def _case_lines(result: EvalResult, run: AgentRun | None) -> list[str]:
     ]
 
 
-def _suite(files: list[CaseFile], settings: Settings, provider: LLMProvider | None) -> int:
-    """Run the cases and write the report, also of a suite cut short by Ctrl-C."""
-    model = reports.SIMULATED if provider is None else settings.model
-    runner = CaseRunner(files, load_system_prompt(str(settings.identity_path)), settings, provider)
+def run_cases(
+    files: list[CaseFile],
+    runner: CaseRunner,
+    model: str,
+    on_case: Callable[[EvalCase, EvalResult, AgentRun | None], None],
+) -> tuple[reports.Report, Path]:
+    """Run the cases and write the report, also of a suite cut short by Ctrl-C (`complete` False)."""
     sources = {file.case.id: file.source for file in files}
     attempts: list[reports.Attempt] = []
 
-    def on_case(case: EvalCase, result: EvalResult, run: AgentRun | None) -> None:
+    def kept(case: EvalCase, result: EvalResult, run: AgentRun | None) -> None:
         attempts.append(reports.Attempt(case=sources[case.id], result=result, run=run))
-        _say(*_case_lines(result, run))
+        on_case(case, result, run)
 
-    _say(f"model {one_line(model)}, {len(files)} cases")
     complete = False
     try:
-        EvalSuite(runner, CaseEvaluator(runner), on_case).run([file.case for file in files])
+        EvalSuite(runner, CaseEvaluator(runner), kept).run([file.case for file in files])
         complete = True
     except KeyboardInterrupt:
-        print("iris: interrupted, the cases left were not run", file=sys.stderr)
+        pass
     done = summed([a.result for a in attempts], [a.run for a in attempts if a.run is not None])
-    usage, seconds = done.usage, done.duration.total_seconds()
-    other = max(0, runner.spent() - usage.input_tokens - usage.output_tokens)
+    usage = done.usage
     report = reports.Report(
         at=local_now(),
         model=model,
@@ -263,18 +264,28 @@ def _suite(files: list[CaseFile], settings: Settings, provider: LLMProvider | No
         passed=done.passed,
         input_tokens=usage.input_tokens,
         output_tokens=usage.output_tokens,
-        other_tokens=other,
-        seconds=seconds,
+        other_tokens=max(0, runner.spent() - usage.input_tokens - usage.output_tokens),
+        seconds=done.duration.total_seconds(),
         attempts=tuple(attempts),
     )
-    path = reports.write(report, reports.REPORTS)
+    return report, reports.write(report, reports.REPORTS)
+
+
+def _suite(files: list[CaseFile], settings: Settings, provider: LLMProvider | None) -> int:
+    model = reports.SIMULATED if provider is None else settings.model
+    runner = CaseRunner(files, load_system_prompt(str(settings.identity_path)), settings, provider)
+    _say(f"model {one_line(model)}, {len(files)} cases")
+    report, path = run_cases(files, runner, model, lambda case, result, run: _say(*_case_lines(result, run)))
+    if not report.complete:
+        print("iris: interrupted, the cases left were not run", file=sys.stderr)
+    other = report.other_tokens
     more = f" (and {other} for earlier conversations, summaries and the judge)" if other else ""
     _say(
-        f"\n{done.passed} of {done.total} cases passed; tokens: {usage.input_tokens} input, "
-        f"{usage.output_tokens} output{more}; duration: {seconds:.0f} s",
+        f"\n{report.passed} of {report.total} cases passed; tokens: {report.input_tokens} input, "
+        f"{report.output_tokens} output{more}; duration: {report.seconds:.0f} s",
         f"report: {path}",
     )
-    return 0 if complete and done.failed == 0 else 1
+    return 0 if report.complete and report.passed == report.total else 1
 
 
 def _trace(start: str) -> int:

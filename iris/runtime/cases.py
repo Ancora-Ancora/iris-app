@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -121,7 +122,13 @@ def _step(step: str | list[_Call]) -> LLMResponse:
 
 
 def simulated(script: _Script) -> LLMProvider:
-    return ScriptedProvider([_step(step) for step in script])
+    # Ids numbered within the script: those of `calls` count on for the whole process, and a longer
+    # one would make the size of a Context depend on what ran before.
+    ids = itertools.count(1)
+    steps = [_step(step) for step in script]
+    return ScriptedProvider(
+        [replace(s, tool_calls=[replace(c, id=f"call_{next(ids)}") for c in s.tool_calls]) for s in steps]
+    )
 
 
 def _simulated_judge(content: _Content) -> LLMProvider:
@@ -151,20 +158,24 @@ class CaseRunner:
         self._settings = settings
         self._provider = provider
         self._budgets: list[RunBudget] = []  # one for each Run, the last one last
+        self._contexts: dict[str, list[int]] = {}  # by case, of the last time it ran
 
     def __call__(self, case: EvalCase) -> AgentRun:
         content = self._files[case.id]
+        sizes = self._contexts[case.id] = []
         with tempfile.TemporaryDirectory(prefix="iris-eval-") as folder:
             path = Path(folder) / "iris.sqlite3"
             with self._indexed(content.documents, Path(folder)) as retriever:
-                return self._after_earlier(path, content, retriever)
+                return self._after_earlier(path, content, retriever, sizes)
 
-    def _after_earlier(self, path: Path, content: _Content, retriever: Retriever | None) -> AgentRun:
+    def _after_earlier(
+        self, path: Path, content: _Content, retriever: Retriever | None, sizes: list[int]
+    ) -> AgentRun:
         for earlier in content.before:
-            run = self._converse(path, earlier.input, earlier.script, content.approve, retriever)
+            run = self._converse(path, earlier.input, earlier.script, content.approve, retriever, sizes)
             if run.stop_reason is not StopReason.COMPLETED:
                 raise CaseError(f"the earlier conversation ended as {run.stop_reason}: {run.stop_detail}")
-        return self._converse(path, content.input, content.script, content.approve, retriever)
+        return self._converse(path, content.input, content.script, content.approve, retriever, sizes)
 
     @contextmanager
     def _indexed(self, documents: dict[str, str], folder: Path) -> Iterator[Retriever | None]:
@@ -185,6 +196,10 @@ class CaseRunner:
         finally:
             index.close()
 
+    def contexts(self, case: EvalCase) -> list[int]:
+        """The tokens of every Context built the last time the case ran, earlier Conversations included."""
+        return list(self._contexts.get(case.id, ()))
+
     def judge(self, case: EvalCase) -> RubricJudge:
         """The one for the case just run: it spends the budget of that Run."""
         provider = self._provider or _simulated_judge(self._files[case.id])
@@ -194,8 +209,19 @@ class CaseRunner:
         """Every token asked so far: Runs, earlier Conversations, summaries of the Context, judges."""
         return sum(budget.snapshot().tokens_used for budget in self._budgets)
 
-    def _converse(self, path: Path, request: str, script: _Script, approve: bool, retriever: Retriever | None) -> AgentRun:
-        """One request in a program that starts now: only the file comes from the others."""
+    def _converse(
+        self,
+        path: Path,
+        request: str,
+        script: _Script,
+        approve: bool,
+        retriever: Retriever | None,
+        sizes: list[int],
+    ) -> AgentRun:
+        """One request in a program that starts now: only the file comes from the others.
+
+        The sizes of the Contexts it builds are added to `sizes`, also when the Run raises.
+        """
         settings = self._settings
         provider = self._provider or simulated(script)
         db = Database(path)
@@ -224,6 +250,9 @@ class CaseRunner:
                 budget=budget,
                 model=settings.model,
             )
-            return loop.run(request)
+            try:
+                return loop.run(request)
+            finally:
+                sizes.extend(measure.tokens for measure in context.measures.requests)
         finally:
             db.close()
