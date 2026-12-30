@@ -149,6 +149,7 @@ LEFT_ALONE = {
     "a list with a wide gap after its marks": lambda: signs_in_a_cell("-", "-", "-"),
     "a thick outer frame": lambda: framed(4.5),
     "a double line under the headings": lambda: grid(AREA).line(72, 128, 402, 128),
+    "a double line between two columns": lambda: grid(AREA).line(188, 100, 188, 172),
     "no borders at the sides": lambda: grid(AREA).line(40, 124, 72, 124).text(44, 140, "1."),
     "a word over a border": lambda: grid(AREA).text(170, 140, "Rossi"),
     "a word turned": lambda: grid(AREA).text(170, 146, "Est", turned=90),
@@ -157,6 +158,7 @@ LEFT_ALONE = {
     "an underline": lambda: grid(AREA).line(190, 142, 215, 142),
     "a cell crossed out": lambda: grid(AREA).line(182, 124, 292, 148),
     "a mark in a cell": lambda: grid(AREA).mark(160, 140, "4"),
+    "another table over a part of it": lambda: grid([["a", "b"], ["c", "d"]], x=222, y=130, width=130, height=40, page=grid(AREA)),
 }
 
 
@@ -382,15 +384,17 @@ def test_headings_over_a_page_with_a_double_line():
 
 
 TWO_LINES = [["Zona\ngeografica", "Resp.\ndi zona", "Budget"], ["Sud", "Ada", "500"]]
-UNTOLD = {
+OTHER = [["Zona", "Resp.", "Budget"], ["Sud", "Ada", "500"]]
+PERHAPS_ANOTHER = {
+    "headings in bold": lambda: grid(OTHER, y=TOP + 2 * DOWN + 5, bold=[0], page=grid(AREA[1:])),
     "headings of two lines": lambda: grid(TWO_LINES, y=TOP + 2 * DOWN + 5, bold=[0], page=grid(AREA[1:])),
     "a single row": lambda: parted(AREA[1:], [TOTAL]),
     "a band": lambda: parted(AREA[1:], BAND, AREA[1:]),
 }
 
 
-@pytest.mark.parametrize("draw", UNTOLD.values(), ids=UNTOLD)
-def test_no_headings_over_a_page_with_a_part_that_cannot_be_told(draw):
+@pytest.mark.parametrize("draw", PERHAPS_ANOTHER.values(), ids=PERHAPS_ANOTHER)
+def test_no_headings_over_a_page_with_a_part_that_may_be_another_table(draw):
     """Under a double line it may be another table, and the headings its own."""
     _, second, third = texts(grid(AREA, bold=[0]), draw(), grid(THIRD))
     assert "|" not in second
