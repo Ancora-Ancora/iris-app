@@ -1,8 +1,15 @@
+import os
+from pathlib import Path
+
 import pytest
 
+from iris.config import PROJECT_ROOT
 from iris.harness import gateway
 from iris.runtime import reports
 from tests.fakes import FakeProvider
+from tests.project_env import ignore
+
+NO_ENV = Path(__file__).resolve().parent / "no_env"
 
 ENVIRONMENT_VARIABLES = (
     "OPENAI_API_KEY",
@@ -48,6 +55,10 @@ def clean_environment(request, monkeypatch, tmp_path_factory):
         return
     for name in ENVIRONMENT_VARIABLES:
         monkeypatch.delenv(name, raising=False)
+    # Nor the .env of the project, here or in a program the test starts.
+    ignore(monkeypatch.setattr)
+    paths = (str(NO_ENV), str(PROJECT_ROOT), os.environ.get("PYTHONPATH"))
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, paths)))
 
 
 @pytest.fixture

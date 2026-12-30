@@ -496,7 +496,6 @@ def test_closed_output_ends_the_chat_with_the_effects():
     child = subprocess.Popen(
         [sys.executable, "-c", PIPED_CHILD], text=True,
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        env={**os.environ, "PYTHONPATH": str(PROJECT_ROOT)},
     )
     try:
         child.stdin.write("Save\n")
@@ -636,7 +635,6 @@ def test_pty_interruption_denies_at_the_question_and_ends_at_the_prompt():
     master, slave = pty.openpty()
     child = subprocess.Popen(
         [sys.executable, "-c", CHILD], stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
-        env={**os.environ, "PYTHONPATH": str(PROJECT_ROOT)},
     )
     os.close(slave)
     seen = b""
