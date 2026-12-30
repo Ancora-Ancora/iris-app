@@ -3,6 +3,8 @@
 import subprocess
 import sys
 from datetime import datetime, timezone
+from importlib.metadata import version
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -183,3 +185,9 @@ assert run.final_message == "ok"
 
 def test_the_framework_is_imported_only_when_needed():
     assert loaded_by("import iris.harness.loop", "langchain", "deepagents") == []
+
+
+def test_the_exact_version_of_the_framework_is_pinned():
+    # The harness leans on what deepagents does not promise from a version to the next.
+    lines = (Path(__file__).parents[1] / "requirements.txt").read_text().split()
+    assert f"deepagents=={version('deepagents')}" in lines
