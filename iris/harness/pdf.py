@@ -346,7 +346,8 @@ def _in_columns(words: list[dict], marks: list[dict], *, successive: bool = True
 
     `successive` is for the lines of a page: they have it one after the other, and the numbers of the lines and the marks of a list
     are no column. Without it they are the lines between two borders of a table: others may be between them, as rows with a value
-    missing, and whatever comes before the gap may be a value, but a currency, which is of the one after it."""
+    missing, and whatever comes before the gap may be a value, but a currency of one sign, as €, that `_listed` takes for a mark: it is
+    of the amount after it. Under a heading of its own, at two places, or of more signs, as EUR or -€, it is a value too."""
     lines = _lines(words)
     apart = _join(marks, lines)
     open_strips: list[tuple[float, float, int]] = []  # from, to, and how many lines have it
