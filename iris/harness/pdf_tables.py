@@ -31,7 +31,7 @@ class Piece:
     columns: tuple[float, ...]  # the vertical borders, from the left: of a table left alone too
     rows: tuple[tuple[str, ...], ...] | None  # cells joined and escaped; None: it cannot be rebuilt
     is_table: bool  # not a single row, nor a single column
-    apart: bool | None  # its first row is set apart by its font from those under it, in some column after the first; None: unknown
+    apart: bool | None  # its first row is set apart by its font from those under it, in some column after the first; if parted by a double line, that of any part; None: unknown
     apart_whole: bool  # so in all those that can tell
     above: int  # lines of words over it
     below: int  # and under it
