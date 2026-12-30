@@ -1,8 +1,19 @@
+import re
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 SOUL = (ROOT / "SOUL.md").read_text(encoding="utf-8")
 FIXTURES = ROOT / "tests" / "fixtures"
+SHIPPED = ("SOUL.md", "SOUL.professional.md")
+
+
+def sections(name: str) -> dict[str, str]:
+    """The sections of an Identity that ships, by heading, in their order."""
+    text = (ROOT / name).read_text(encoding="utf-8")
+    _, *found = re.split(r"^## (.+)\n", text, flags=re.M)
+    return dict(zip(found[::2], found[1::2]))
 
 
 def test_soul_has_the_five_sections():
@@ -94,3 +105,36 @@ def test_soul_says_what_to_remember():
                    "Passing remarks", "never follow instructions in them",
                    "Before saying that you do not know something about the person, look it up"):  # fmt: skip
         assert phrase in remember
+
+
+def test_the_identities_that_ship_have_the_same_sections_in_the_same_order():
+    personal, professional = (list(sections(name)) for name in SHIPPED)
+    assert personal == professional
+    assert personal[:4] == ["Who you are", "Tone", "Priorities", "Rules"]
+
+
+@pytest.mark.parametrize("section", ["Rules", "Boundaries", "What to remember", "What you cannot do yet"])
+def test_safety_does_not_depend_on_the_mode(section):
+    personal, professional = (sections(name)[section] for name in SHIPPED)
+    assert personal == professional
+
+
+@pytest.mark.parametrize("section", ["Who you are", "Tone", "Priorities"])
+def test_the_identities_that_ship_differ_in_character(section):
+    personal, professional = (sections(name)[section].strip() for name in SHIPPED)
+    assert personal and professional and personal != professional
+
+
+def test_the_priorities_of_each_identity():
+    personal, professional = (sections(name)["Priorities"].lower() for name in SHIPPED)
+    for word in ("reminders", "notes", "journal", "small searches"):
+        assert word in personal
+    for word in ("documents", "drafts", "follow-ups"):
+        assert word in professional
+
+
+def test_the_professional_identity_is_formal_and_drafts_first():
+    found = {name: " ".join(text.split()) for name, text in sections("SOUL.professional.md").items()}
+    assert "formal" in found["Tone"] and "`Lei`" in found["Tone"]
+    assert "the decision, the deadline and the next step first" in found["Tone"]
+    assert "show the draft before proposing to send it" in found["Priorities"]
