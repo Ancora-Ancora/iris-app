@@ -271,9 +271,12 @@ def test_only_handle_calls_executes_tools():
                 if isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "execute":
                     users.add((path.relative_to(root).as_posix(), func.name))
     # `_Watched.execute` only delegates, so that each outcome is shown as soon as it is known.
+    # The two of `Choices` execute SQL; the rest of kept.py stays watched.
     assert users == {
         ("harness/tool_turn.py", "handle_calls"),
         ("live_conversation.py", "execute"),
+        ("kept.py", "mode"),
+        ("kept.py", "choose"),
     }
 
 
