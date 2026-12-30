@@ -23,6 +23,8 @@ from iris.harness.images import open_image
 from iris.harness.turn_controller import TurnController
 from iris.schemas.context import Images
 from iris.schemas.run import Turn
+from iris.skills import Skill, with_skills
+from iris.tools import load_skill
 from iris.tools.registry import ToolRegistry
 
 # The name deepagents gives to the provider of `_Bridge`, from the name of its class. Were it wrong, the
@@ -45,7 +47,7 @@ register_harness_profile(
 
 
 def build_deep_agent(
-    skills: Sequence[str],
+    skills: Sequence[Skill],
     tools: ToolRegistry,
     identity: str,
     mcp: Sequence[Any],
@@ -62,11 +64,17 @@ def build_deep_agent(
 ) -> Agent:
     """An Agent on the complete harness; `identity` is the system prompt, the rest is as in `build_agent`.
 
-    `skills` and `mcp`, the external servers, are refused until IRIS supports them.
+    With `skills`, those of a Mode, their names follow the identity and `load_skill` is added to
+    `tools`, the registry the gate holds. They are refused with a `context`, which already holds its
+    system prompt. `mcp`, the external servers, is refused until IRIS supports them.
     """
-    for given, what in ((skills, "skills"), (mcp, "external servers")):
-        if given:
-            raise ValueError(f"{what} are not supported yet")
+    if mcp:
+        raise ValueError("external servers are not supported yet")
+    if skills:
+        if context is not None:
+            raise ValueError("skills cannot be given with a context, whose system prompt is already made")
+        identity = with_skills(identity, skills)
+        tools.register(load_skill.SPEC, load_skill.make(skills))
     return agent_on(
         create_deep_agent, tools, identity, checkpointer,
         provider, gate, context, controller, on_turn, budget, model, images,

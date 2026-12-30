@@ -1,0 +1,27 @@
+{
+  "id": "09-promemoria-senza-skill",
+  "input": "Ricordami di comprare il latte domani alle 18",
+  "kind": "both",
+  "mode": "personal",
+  "expectations": {
+    "outcome": "completed",
+    "tools_used": [
+      "set_reminder"
+    ],
+    "tools_not_used": [
+      "load_skill"
+    ]
+  },
+  "script": [
+    [
+      {
+        "tool": "set_reminder",
+        "arguments": {
+          "text": "Comprare il latte",
+          "due_at": "2027-01-15T18:00:00+01:00"
+        }
+      }
+    ],
+    "Promemoria creato per domani alle 18. [GOAL_COMPLETE]"
+  ]
+}

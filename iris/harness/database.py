@@ -25,6 +25,7 @@ _TABLES = (
     "CREATE TABLE IF NOT EXISTS sessions (user_id TEXT NOT NULL, session_id TEXT NOT NULL, "
     "messages TEXT NOT NULL, updated_at TEXT NOT NULL, title TEXT NOT NULL, record TEXT, "
     "PRIMARY KEY (user_id, session_id))",
+    "CREATE TABLE IF NOT EXISTS choices (user_id TEXT PRIMARY KEY, mode TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS archive (user_id TEXT NOT NULL, session_id TEXT NOT NULL, "
     "position INTEGER NOT NULL, ref TEXT NOT NULL, content TEXT NOT NULL, tokens INTEGER NOT NULL, "
     "split INTEGER NOT NULL, PRIMARY KEY (user_id, session_id, ref))",

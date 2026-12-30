@@ -6,10 +6,13 @@ import pytest
 from iris.harness.context_archive import ContextArchive
 from iris.harness.context_manager import MAX_EXTRA, ContextManager
 from iris.harness.tokens import estimate, message_tokens, tools_tokens
-from iris.schemas.context import ContextBudgetExceeded, ContextPolicy, Message
+from iris.mock_backend.store import Store
+from iris.modes import Mode
+from iris.schemas.context import ContextBudgetExceeded, ContextMeasures, ContextPolicy, Message
 from iris.schemas.llm import ToolCall, Usage
 from iris.schemas.run import AgentRun, StopReason, Turn
 from iris.schemas.tools import RiskLevel, ToolResult
+from iris.tools import build_registry
 
 AT = datetime.fromisoformat("2026-12-18T10:00:00+01:00")
 USER = "Current date and time: Friday 2026-12-18T10:00:00+01:00\n\nhello"
@@ -526,3 +529,89 @@ def test_keep_refuses_an_unfinished_run_and_leaves_it_open(text, reason):
     with pytest.raises(ValueError):
         m.keep(finished([], text, reason))
     assert len(m.build(run([]))) == 2
+
+
+# --- a change of Mode in a Conversation ---
+
+
+def mode_registry(archive: ContextArchive, *tools: str):
+    return Mode("m", "identity", "identity", frozenset(tools)).equip(build_registry(Store(), archive))
+
+
+def answered(m: ContextManager, request: str, *turns: Turn) -> None:
+    """One Run of the Conversation, its request built and kept."""
+    m.start(request, at=AT)
+    m.build(run(list(turns)))
+    m.keep(AgentRun("r1", list(turns), f"answer to {request}", StopReason.COMPLETED, Usage(0, 0), AT, AT))
+
+
+def test_the_prefix_after_a_change_of_mode_is_the_new_one_in_consecutive_requests():
+    m = ContextManager("OLD", ContextPolicy(always_include=("A",)))
+    answered(m, "first")
+    m.change_system("NEW")
+    m.start("hello", at=AT)
+    first = m.build(run([]))
+    second = m.build(run(two_turns()))
+    assert [x.content for x in first[:2]] == ["NEW", "A"]
+    assert second[:2] == first[:2] and first[0] == Message("system", "NEW", pinned=True)
+
+
+def test_a_change_of_mode_leaves_the_date_with_each_request():
+    m = ContextManager("OLD")
+    answered(m, "hello")
+    m.change_system("NEW")
+    m.start("hello", at=AT)
+    messages = m.build(run([]))
+    assert messages[0].content == "NEW"  # no date in the identity
+    assert [x.content for x in messages if x.role == "user"] == [USER, USER]
+
+
+def test_the_conversation_goes_on_in_another_mode():
+    archive = ContextArchive(500)
+    worn = [mode_registry(archive, "search_web", "save_note")]
+    m = ContextManager(
+        "OLD identity", ContextPolicy(max_tool_result_tokens=500), archive, risk=lambda name: worn[0].risk(name)
+    )
+    long = "\n".join(f"line {i} of the result" for i in range(200))
+    answered(m, "first", Turn(1, [call("c1", "search_web")], [ToolResult("c1", long, None)], None))
+    answered(m, "second")
+    worn[0] = mode_registry(archive, "save_note")
+    m.change_system("NEW identity")
+    m.start("third", at=AT)
+    messages = m.build(run([]))
+
+    contents = [x.content for x in messages]
+    assert contents[0] == "NEW identity" and [x.role for x in messages].count("system") == 1
+    assert not any("OLD identity" in c for c in contents)
+    assert [c.split("\n\n")[1] for x, c in zip(messages, contents) if x.role == "user"] == ["first", "second", "third"]
+    assert "answer to first" in contents and "answer to second" in contents
+    assert any(c.startswith("[archived result arc-1:") for c in contents)
+    read = worn[0].execute(ToolCall("c2", "read_archive", '{"ref": "arc-1", "offset": 199}'))
+    assert read.error is None and "line 199 of the result" in read.content
+
+
+def test_no_change_of_mode_during_a_run():
+    m = manager()
+    with pytest.raises(RuntimeError):
+        m.change_system("NEW")
+    assert m.build(run([]))[0].content == "ID"
+
+
+def test_a_request_dropped_leaves_nothing_and_lets_the_mode_change():
+    m = manager()
+    m.build(run([]))
+    m.drop()
+    assert m.conversation() == [] and m.measures == ContextMeasures()
+    with pytest.raises(RuntimeError):
+        m.build(run([]))
+    m.change_system("NEW")
+    m.start("again", at=AT)
+    assert [x.content for x in m.build(run([]))][0] == "NEW" and len(m.build(run([]))) == 2
+
+
+def test_dropping_with_no_request_open_changes_nothing():
+    m = ContextManager("ID")
+    answered(m, "hello")
+    before, measures = m.conversation(), m.measures
+    m.drop()
+    assert m.conversation() == before and m.measures == measures

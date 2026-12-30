@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 import iris.llm_hello
+import iris.modes
 from iris.config import PROJECT_ROOT
 from iris.harness import gateway
 from iris.harness.gateway import ProviderError
@@ -39,7 +40,7 @@ def test_verbose_line(registry_snapshot, capsys):
     assert main(["--verbose", "Chi sei?"]) == 0
     captured = capsys.readouterr()
     assert captured.out == "Ciao\n"
-    assert captured.err == "[provider=openai model=gpt-6-luna identity=SOUL.md tokens in=12 out=5 finish=stop]\n"
+    assert captured.err == "[provider=openai model=gpt-6-luna mode=personal identity=SOUL.md tokens in=12 out=5 finish=stop]\n"
 
 
 def test_verbose_help_names_the_provider(capsys):
@@ -206,7 +207,7 @@ def test_edited_identity_picked_up(fake_provider, tmp_path):
 
 def test_identity_path_is_passed_as_str(fake_provider, monkeypatch):
     received = []
-    monkeypatch.setattr(iris.llm_hello, "load_system_prompt", lambda path: received.append(path) or "S")
+    monkeypatch.setattr(iris.modes, "load_system_prompt", lambda path: received.append(path) or "S")
     assert main(["Chi sei?"]) == 0
     assert len(received) == 1 and type(received[0]) is str
 
@@ -302,3 +303,26 @@ def test_no_claude_credentials_is_one_line(claude_client, capsys):
     assert "ANTHROPIC_API_KEY" in captured.err
     assert "ant auth login" in captured.err
     assert "Traceback" not in captured.err
+
+
+def test_the_identity_is_that_of_the_mode_and_no_skill_is_named(fake_provider, monkeypatch):
+    monkeypatch.setenv("IRIS_MODE", "professional")
+    assert main(["Chi sei?"]) == 0
+    soul = (PROJECT_ROOT / "SOUL.professional.md").read_text(encoding="utf-8").strip()
+    assert fake_provider.calls[0][0]["content"] == soul
+    assert fake_provider.tools_seen == [None]
+
+
+def test_a_relative_identity_is_read_from_the_current_directory(fake_provider, tmp_path, capsys):
+    (tmp_path / "me.md").write_text("Sono io.\n", encoding="utf-8")
+    assert main(["--identity", "me.md", "--verbose", "Chi sei?"]) == 0
+    assert fake_provider.calls[0][0]["content"] == "Sono io."
+    assert " mode=personal identity=me.md " in capsys.readouterr().err
+
+
+def test_a_mode_that_is_not_there(fake_provider, monkeypatch, capsys):
+    monkeypatch.setenv("IRIS_MODE", "ufficio")
+    assert main(["Chi sei?"]) == 1
+    [line] = capsys.readouterr().err.splitlines()
+    assert line.startswith("iris: ") and "ufficio" in line
+    assert fake_provider.calls == []

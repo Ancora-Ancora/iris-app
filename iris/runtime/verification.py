@@ -24,8 +24,8 @@ from iris.harness.gateway import LLMProvider, ProviderError, create_provider
 from iris.harness.now import local_now
 from iris.harness.output_parser import OutputValidationError
 from iris.harness.problems import one_line
-from iris.harness.prompt_loader import load_system_prompt
 from iris.harness.tool_turn import Outcome
+from iris.modes import open_mode
 from iris.rag.citations import check, found_segments
 from iris.runtime import reports
 from iris.runtime.cases import CASES, CaseError, CaseFile, CaseRunner, read_cases
@@ -261,6 +261,7 @@ def run_cases(
         model=model,
         versions=reports.versions(),
         harness=runner.harness,
+        mode=runner.mode,
         complete=complete,
         total=done.total,
         passed=done.passed,
@@ -275,9 +276,8 @@ def run_cases(
 
 def _suite(files: list[CaseFile], settings: Settings, provider: LLMProvider | None, minimal: bool) -> int:
     model = reports.SIMULATED if provider is None else settings.model
-    identity = load_system_prompt(str(settings.identity_path))
-    runner = CaseRunner(files, identity, settings, provider, minimal=minimal)
-    _say(f"model {one_line(model)}, harness {runner.harness}, {len(files)} cases")
+    runner = CaseRunner(files, open_mode(settings), settings, provider, minimal=minimal)
+    _say(f"model {one_line(model)}, harness {runner.harness}, mode {runner.mode}, {len(files)} cases")
     report, path = run_cases(files, runner, model, lambda case, result, run: _say(*_case_lines(result, run)))
     if not report.complete:
         print("iris: interrupted, the cases left were not run", file=sys.stderr)

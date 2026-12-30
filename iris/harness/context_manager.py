@@ -153,6 +153,15 @@ class ContextManager:
         self._request = _dated(request, at)
         self._progress = self._progress_at_keep
 
+    def change_system(self, system: str) -> None:
+        """Replace the system text, first in every request from the next one on; not during a request.
+
+        `risk` is asked at each build, so whoever was given answers for what is worn by then.
+        """
+        if self._request is not None:
+            raise RuntimeError("change_system called with a request open")
+        self._system = system
+
     def keep(self, run: AgentRun, *, protected: bool = False) -> None:
         """Add the finished Run of the open request to the Conversation and close the request."""
         if self._request is None:
@@ -168,6 +177,11 @@ class ContextManager:
             shortened = _Shortened(shortened.length, tuple(messages))
             self._progress = replace(self._progress, shortened=shortened)
         self._progress_at_keep = self._progress
+
+    def drop(self) -> None:
+        """Close the open request, if any, without keeping its Run: nothing of it stays, as in `start`."""
+        self._request = None
+        self._progress = self._progress_at_keep
 
     def conversation(self) -> list[Message]:
         """The finished Runs as the next request would hold them, without the head: what to save."""

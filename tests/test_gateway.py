@@ -16,7 +16,6 @@ def make_settings(provider: str) -> Settings:
         api_key=None,
         model="m",
         identity_path=Path("SOUL.md"),
-        identity_label="SOUL.md",
         provider=provider,
     )
 

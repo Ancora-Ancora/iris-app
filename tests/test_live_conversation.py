@@ -28,14 +28,23 @@ from iris.live_conversation import (
 from iris.mock_backend.store import Store
 from iris.schemas.context import BUDGET_EXCEEDED, ContextPolicy
 from iris.schemas.run import StopReason
+from iris.skills import Skill
+from iris.tools import KNOWN_TOOLS
 from iris.workspace.workspace import Workspace
 from tests.fakes import Answering
+from tests.modes import a_mode
 
 WAIT = 5  # seconds: the most a test with real threads waits for an event
 LOGGER = "iris.live_conversation"
 PAD = " blah" * 60
 NOTE = ("save_note", {"content": "Risotto", "tags": []})
 MESSAGE = ("send_message", {"to": "Marta", "text": " Arrivo alle 8\n"})
+PERSONAL = a_mode("You are IRIS.")
+PAUSING = a_mode("You are IRIS.", tools=KNOWN_TOOLS | {"pause"})  # with that of `_with_blocking_tool`
+MINUTES = Skill("minutes", "Writes the minutes.", "Date first.", {})
+WORK = a_mode(
+    "You are IRIS at work.", name="professional", tools=KNOWN_TOOLS - {"send_message"}, skills=(MINUTES,)
+)
 LUCA = ("send_message", {"to": "luca", "text": "Ciao", "channel": "email"})
 # Small enough for a compaction within a few padded requests.
 COMPACTING = ContextPolicy(max_tokens=2000, keep_recent=2, max_tool_result_tokens=500)
@@ -134,10 +143,12 @@ def answering(provider, *, approve: bool = False, **options) -> LiveConversation
     return spawn.live
 
 
-def opened(provider, *, policy=ContextPolicy(), controller=None, **options) -> LiveConversation:
+def opened(
+    provider, *, mode=PERSONAL, policy=ContextPolicy(), controller=None, **options
+) -> LiveConversation:
     options.setdefault("spawn", lambda job: job())
     return LiveConversation(
-        provider, "You are IRIS.", policy=policy, controller=controller or TurnController(), **options
+        provider, mode, policy=policy, controller=controller or TurnController(), **options
     )
 
 
@@ -257,7 +268,7 @@ def test_the_state_shows_the_run_while_it_goes_on_in_its_thread():
     ended = threading.Event()
     live = LiveConversation(
         provider,
-        "You are IRIS.",
+        PERSONAL,
         policy=ContextPolicy(),
         controller=TurnController(),
         on_run=lambda run, measures: ended.set(),
@@ -701,7 +712,7 @@ def test_a_step_shows_before_its_turn_ends(monkeypatch):
     ended = threading.Event()
     live = LiveConversation(
         Model(calls(NOTE, ("pause", {})), answer("Done.")),
-        "You are IRIS.",
+        PAUSING,
         policy=ContextPolicy(),
         controller=TurnController(),
         on_run=lambda run, measures: ended.set(),
@@ -732,7 +743,7 @@ def test_a_refused_call_is_recorded_at_once(monkeypatch):
     ended = threading.Event()
     live = LiveConversation(
         Model(calls(("save_note", {"content": 5}), ("pause", {})), answer("Done.")),
-        "You are IRIS.",
+        PAUSING,
         policy=ContextPolicy(),
         controller=TurnController(),
         on_run=lambda run, measures: ended.set(),
@@ -796,7 +807,7 @@ def test_a_no_in_the_page_denies():
 
 def test_a_denial_shows_as_a_step_at_once(monkeypatch):
     reached, go = _with_blocking_tool(monkeypatch)
-    live, spawn = started(Model(calls(MESSAGE, ("pause", {})), answer("Not sent.")))
+    live, spawn = started(Model(calls(MESSAGE, ("pause", {})), answer("Not sent.")), mode=PAUSING)
     try:
         asked = pending(live)
         live.decide(live.state().id, asked.number, approve=False)
@@ -1056,3 +1067,185 @@ def test_without_a_workspace_nothing_is_created():
     exchange = ask(live, "Prepara il riepilogo")
     assert "unknown tool crea_documento" in exchange.turns[0].results[0].error
     assert live.created() == ()
+
+
+# the change of Mode
+
+
+def change(live: LiveConversation, mode=WORK) -> None:
+    live.change_mode(live.state().id, mode)
+
+
+def system_text(provider: ScriptedProvider) -> str:
+    return provider.requests[-1][0][0]["content"]
+
+
+def offered(provider: ScriptedProvider) -> set[str]:
+    return {tool["name"] for tool in provider.requests[-1][1]}
+
+
+def test_the_same_conversation_goes_on_in_another_mode():
+    provider = Model(answer("Noted."), answer("Tea."))
+    live = opened(provider)
+    ask(live, "My favourite drink is tea")
+    before = live.state()
+    assert live.mode() is PERSONAL and "send_message" in offered(provider)
+    change(live)
+    assert live.mode() is WORK and live.state() == before
+    ask(live, "What do I like to drink?")
+    request = last_request(provider)
+    assert system_text(provider) == WORK.prompt and not holds(request, PERSONAL.prompt)
+    assert holds(request, "My favourite drink is tea") and "Noted." in request
+    assert "load_skill" in offered(provider) and "send_message" not in offered(provider)
+    assert [e.mode for e in live.state().exchanges] == ["personal", "professional"]
+
+
+def test_a_skill_of_the_new_mode_is_loaded_as_a_step():
+    live = opened(Model(answer("ok"), calls(("load_skill", {"name": "minutes"})), answer("Done.")))
+    ask(live, "Hello")
+    change(live)
+    assert ask(live, "Write the minutes").turns[0].results[0].content == "Date first."
+
+
+def test_a_message_sent_before_the_change_stays_protected():
+    provider = Model(calls(MESSAGE), answer("ok"))
+    live = answering(provider, approve=True, policy=COMPACTING)
+    ask(live, "Write to Marta")
+    change(live, a_mode("AT WORK", name="professional", tools={"save_note"}))
+    while not ask(live, f"Fact:{PAD}").compacted:
+        assert len(live.state().exchanges) < 40
+    assert offered(provider) == {"save_note", "read_archive"}
+    messages = provider.requests[-1][0]
+    assert not holds(last_request(provider), "Write to Marta")  # that far back, but for the message
+    assert [c.name for m in messages for c in m.get("tool_calls") or []] == ["send_message"]
+
+
+def refuses(live: LiveConversation, error: type[Exception], conversation: str | None = None) -> None:
+    before, mode = live.state(), live.mode()
+    with pytest.raises(error):
+        live.change_mode(conversation or before.id, WORK)
+    assert live.state() is before and live.mode() is mode
+
+
+def test_no_change_of_mode_while_iris_works():
+    provider = WaitingModel(answer("ok"), hold=lambda answered, tools: answered == 0)
+    live, spawn = started(provider)
+    try:
+        assert provider.arrived.wait(WAIT)
+        refuses(live, Busy)
+    finally:
+        provider.go.set()
+    spawn.wait()
+    assert system_text(provider) == PERSONAL.prompt
+    change(live)
+    assert live.mode() is WORK
+
+
+def test_no_change_of_mode_while_a_call_waits():
+    live, spawn = started(Model(calls(MESSAGE), answer("Sent.")))
+    asked = pending(live)
+    refuses(live, Busy)
+    live.decide(live.state().id, asked.number, approve=True)
+    spawn.wait()
+    change(live)
+    assert len(outbox(live)) == 1
+
+
+def test_no_change_of_mode_of_another_conversation_or_after_the_end():
+    live = opened(Model())
+    old = live.state().id
+    live.restart(old)
+    refuses(live, Closed, old)
+    live.close()
+    refuses(live, Closed)
+
+
+def test_a_closed_conversation_is_told_before_its_run():
+    provider = WaitingModel(answer("ok"), hold=lambda answered, tools: True)
+    live, spawn = started(provider)
+    try:
+        assert provider.arrived.wait(WAIT)
+        live.close()
+        refuses(live, Closed)
+    finally:
+        provider.go.set()
+    spawn.wait()
+
+
+@pytest.mark.parametrize("error", [ProviderError("down"), ConfigError("no sign-in"), RuntimeError("x")])
+def test_a_change_of_mode_after_a_run_that_failed(error):
+    provider = Model(answer("Noted."), answer("ok"))
+    live = opened(provider)
+    ask(live, "First text")
+    provider.fault = error
+    ask(live, "Second text")
+    before = live.state()
+    change(live)
+    assert live.state() == before and not before.working
+    third = ask(live, "Third text")
+    assert third.run.final_message == "ok" and third.mode == "professional"
+    request = last_request(provider)
+    assert system_text(provider) == WORK.prompt and holds(request, "First text")
+    assert holds(request, "Second text") is isinstance(error, ProviderError)  # its Run ended, and is kept
+
+
+def test_a_change_of_mode_after_a_thread_that_could_not_start():
+    def broken(job):
+        raise RuntimeError("can't start new thread")
+
+    live = opened(Model(), spawn=broken)
+    ask(live, "Hello")
+    change(live)
+    assert live.mode() is WORK
+
+
+def test_a_new_conversation_is_in_the_mode_in_use():
+    provider = Model()
+    live = opened(provider)
+    change(live)
+    live.restart(live.state().id)
+    assert live.mode() is WORK
+    assert ask(live, "Hello").mode == "professional" and system_text(provider) == WORK.prompt
+
+
+def test_the_mode_in_use_can_be_chosen_again():
+    provider = Model()
+    live = opened(provider)
+    again = a_mode("Edited meanwhile.")
+    change(live, again)
+    ask(live, "Hello")
+    assert live.mode() is again and system_text(provider) == "Edited meanwhile."
+
+
+def test_a_change_while_a_request_reads_its_files():
+    """The request is opened after it: all of it is in the new Mode."""
+
+    class ChangingFiles:
+        image = None
+
+        def content(self, request, names):
+            change(live)
+            return request
+
+    provider = Model()
+    live = opened(provider, files=ChangingFiles())
+    exchange = ask(live, "Look", attachments=["a.png"])
+    assert exchange.mode == "professional" and system_text(provider) == WORK.prompt
+    assert "load_skill" in offered(provider) and "send_message" not in offered(provider)
+
+
+def test_a_change_after_a_run_was_abandoned_does_not_reach_it():
+    provider = WaitingModel(answer("New."), hold=lambda answered, tools: True, late=calls(NOTE))
+    live, spawn = started(provider)
+    try:
+        assert provider.arrived.wait(WAIT)
+        live.restart(live.state().id)
+        change(live)
+        live.ask(live.state().id, "Hello")
+        spawn.wait()
+        after = live.state()
+    finally:
+        provider.go.set()
+    spawn.wait(0)
+    assert live.state() is after and [e.mode for e in after.exchanges] == ["professional"]
+    assert [r[0][0]["content"] for r in provider.requests] == [WORK.prompt, PERSONAL.prompt]

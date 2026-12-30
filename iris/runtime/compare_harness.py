@@ -19,7 +19,7 @@ from iris.harness.folders import write_whole
 from iris.harness.gateway import ProviderError
 from iris.harness.now import local_now
 from iris.harness.problems import one_line
-from iris.harness.prompt_loader import load_system_prompt
+from iris.modes import open_mode
 from iris.runtime import reports
 from iris.runtime.cases import CASES, CaseError, CaseFile, CaseRunner, read_cases
 from iris.runtime.verification import EvalSuite, run_cases
@@ -52,8 +52,7 @@ class Measured:
 
 
 def _runner(files: list[CaseFile], settings: Settings, minimal: bool) -> CaseRunner:
-    identity = load_system_prompt(str(settings.identity_path))
-    return CaseRunner(files, identity, settings, clock=lambda: _MEASURED_AT, minimal=minimal)
+    return CaseRunner(files, open_mode(settings), settings, clock=lambda: _MEASURED_AT, minimal=minimal)
 
 
 def measure(files: list[CaseFile], settings: Settings, *, minimal: bool) -> Measured:
@@ -151,7 +150,7 @@ Versions: {", ".join(f"{name} {number}" for name, number in reports.versions().i
 
 ## What is measured
 
-The tokens of the Context, on the cases of `evals/`: the peak is the largest Context built for a case, the total is the sum of all those built for it, earlier Conversations included. They are estimated as the budget of the Context does (`iris/harness/tokens.py`): the UTF-8 bytes divided by 3, rounded up. The model is simulated, so the values are the same at each run with the same cases, the same identity (`SOUL.md`) and the same `IRIS_*` settings.
+The tokens of the Context, on the cases of `evals/`: the peak is the largest Context built for a case, the total is the sum of all those built for it, earlier Conversations included. They are estimated as the budget of the Context does (`iris/harness/tokens.py`): the UTF-8 bytes divided by 3, rounded up. The model is simulated, so the values are the same at each run with the same cases, the same Mode with its Identity and its Skills, and the same `IRIS_*` settings.
 
 The Runs are told a fixed date, {_MEASURED_AT:%Y-%m-%d %H:%M} UTC, and these values are taken on a computer at UTC{now:%:z}: one with another offset differs by a few tokens, on both harnesses alike.
 

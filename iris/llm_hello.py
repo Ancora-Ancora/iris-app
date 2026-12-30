@@ -8,7 +8,7 @@ import sys
 from iris.config import ConfigError, load_settings
 from iris.harness.gateway import ProviderError, create_provider
 from iris.harness.output_parser import one_line
-from iris.harness.prompt_loader import load_system_prompt
+from iris.modes import open_mode
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -30,9 +30,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         settings = load_settings({"model": args.model, "identity": args.identity})
         provider = create_provider(settings)
-        prompt = load_system_prompt(str(settings.identity_path))
+        mode = open_mode(settings, skills=False)
         response = provider.complete(
-            [{"role": "system", "content": prompt}, {"role": "user", "content": question}]
+            [{"role": "system", "content": mode.prompt}, {"role": "user", "content": question}]
         )
     except (ConfigError, FileNotFoundError, ValueError, ProviderError) as error:
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
@@ -40,7 +40,8 @@ def main(argv: list[str] | None = None) -> int:
     print(response.content)
     if args.verbose:
         print(
-            f"[provider={settings.provider} model={settings.model} identity={settings.identity_label} "
+            f"[provider={settings.provider} model={settings.model} "
+            f"mode={mode.name} identity={mode.identity_label} "
             f"tokens in={response.usage.input_tokens} out={response.usage.output_tokens} "
             f"finish={response.finish_reason}]",
             file=sys.stderr,

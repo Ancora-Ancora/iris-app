@@ -19,6 +19,7 @@ from iris.schemas.memory import MemoryEntry
 from iris.web.server import create_app
 from iris.web.view import page
 from tests.fakes import Answering
+from tests.modes import a_mode
 
 HERE = "http://localhost:8700"
 NOTE = ("save_note", {"content": "Risotto\nfunghi"})
@@ -36,7 +37,7 @@ def opened(db, *steps, approve=True):
     spawn = Answering(approve=approve, timeout=10)
     spawn.live = LiveConversation(
         ScriptedProvider(steps or [answer("x")]),
-        "You are IRIS.",
+        a_mode("You are IRIS."),
         policy=ContextPolicy(),
         controller=TurnController(),
         kept=kept_in(db),
@@ -141,7 +142,7 @@ def test_a_file_that_fails_does_not_stop_the_page(db):
 
 def test_without_anything_kept_the_memory_is_empty():
     live = LiveConversation(
-        ScriptedProvider([answer("x")]), "I", policy=ContextPolicy(), controller=TurnController()
+        ScriptedProvider([answer("x")]), a_mode("I"), policy=ContextPolicy(), controller=TurnController()
     )
     assert seen(live)["memory"]["memories"] == []
 

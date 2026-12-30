@@ -15,8 +15,8 @@ from iris.harness.context_archive import ContextArchive
 from iris.harness.context_manager import ContextManager
 from iris.harness.gateway import LLMProvider, create_provider
 from iris.harness.loop import AgentLoop
-from iris.harness.prompt_loader import load_system_prompt
 from iris.mock_backend.store import Store
+from iris.modes import open_mode
 from iris.schemas.context import ContextPolicy
 from iris.schemas.run import AgentRun, StopReason
 from iris.schemas.tools import RiskLevel, ToolSpec
@@ -72,7 +72,7 @@ def test_detail_in_archived_result(provider):
     )
     # Only the budget comes from the settings: the report must stay above the default threshold.
     policy = ContextPolicy(max_tokens=settings.context_max_tokens)
-    identity = load_system_prompt(str(settings.identity_path))
+    identity = open_mode(settings, skills=False).prompt
     run, context = _ask(create_provider(settings), policy, identity)
     # Estimate of each request beside the input tokens the Turn reported, to record.
     for turn, measure in zip(run.turns, context.measures.requests):

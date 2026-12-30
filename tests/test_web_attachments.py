@@ -17,6 +17,7 @@ from iris.schemas.context import ContextPolicy
 from iris.web.server import create_app
 from tests.draw_fixtures import MEDIA
 from tests.fakes import Answering
+from tests.modes import a_mode
 
 HERE = "http://localhost:8700"
 UPLOAD, REQUESTS, STATE = "/api/attachments", "/api/requests", "/api/conversation"
@@ -31,7 +32,7 @@ class Page:
         self.provider = ScriptedProvider(steps or [answer("Vedo.")])
         found = Files(folder, "anna") if files else None
         self.live = LiveConversation(
-            self.provider, "You are IRIS.", policy=ContextPolicy(), controller=TurnController(),
+            self.provider, a_mode("You are IRIS."), policy=ContextPolicy(), controller=TurnController(),
             spawn=lambda job: job(), files=found, kept=kept,
         )  # fmt: skip
         self.app = create_app(self.live, 8700, found)

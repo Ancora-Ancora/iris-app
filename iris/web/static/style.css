@@ -49,8 +49,11 @@ svg { flex:none; width:17px; height:17px; fill:none; stroke:currentColor; stroke
 /* the page beside it: the title, a notice, the view */
 .page { display:flex; flex-direction:column; min-width:0; min-height:0; }
 .top { display:flex; align-items:center; gap:8px; flex:none; height:44px; padding:0 20px; border-bottom:1px solid var(--line); }
-.top h1 { overflow:hidden; font-size:15px; font-weight:600; white-space:nowrap; text-overflow:ellipsis; }
+.top h1 { min-width:0; overflow:hidden; font-size:15px; font-weight:600; white-space:nowrap; text-overflow:ellipsis; }
 #open-menu { display:none; flex:none; margin-left:-12px; }
+/* the Mode in use: the title gives way to it, and a very long name takes a second line rather than be cut */
+.mode-chip { position:relative; display:inline-flex; flex:none; align-items:center; max-width:70%; min-height:28px; margin-left:auto; padding:2px 12px; border:1px solid var(--line); border-radius:999px; color:var(--soft); font-size:13px; line-height:1.2; text-decoration:none; }
+.mode-chip:hover { border-color:var(--iris); color:var(--ink); }
 .menu-closed #open-menu { display:inline-grid; }
 #open-menu.marked::after { content:""; position:absolute; top:4px; right:3px; width:10px; height:10px; border-radius:50%; background:var(--wait); border:2px solid var(--ground); }
 main { flex:1; min-height:0; }
@@ -85,6 +88,24 @@ button.thing:hover { border-color:var(--iris); }
 .missed .thing { background:none; border:1px dashed var(--edge); }
 .waits .thing { background:var(--wait-pale); border-color:var(--wait); }
 
+/* the Modes, one card each */
+.modes { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr)); gap:12px; }
+.mode { display:flex; flex-direction:column; min-width:0; padding:16px 18px; background:var(--sheet); border:1px solid var(--line); border-radius:12px; }
+.mode.used { padding:15px 17px; border:2px solid var(--iris); }
+.pile .mode h3 { display:flex; justify-content:space-between; align-items:center; gap:10px; margin:0; font-size:17px; font-weight:600; }
+.mode .in-use { flex:none; padding:2px 10px; border-radius:999px; background:var(--pale); font-size:12px; }
+.mode .manner,.mode .problem { margin-top:4px; color:var(--soft); }
+.mode h4 { margin:14px 0 6px; font-size:13px; font-weight:500; color:var(--soft); }
+.skills li { margin-bottom:8px; }
+.skills b { display:block; font-weight:600; }
+.skills span { color:var(--soft); font-size:14px; }
+.mode button { min-height:44px; margin-top:auto; padding:8px 14px; border:1px solid var(--edge); border-radius:8px; background:none; font-weight:600; }
+.mode button:enabled:hover { border-color:var(--iris); }
+.mode button:disabled { border-color:var(--line); color:var(--soft); }
+.set-note { margin-bottom:24px; font-size:14px; color:var(--soft); }
+#modes { margin-bottom:12px; }
+#settings .alert { margin-bottom:12px; }
+
 /* nothing asked yet */
 .empty > p { text-align:center; color:var(--soft); }
 .examples { display:grid; gap:8px; max-width:420px; margin:24px auto 0; }
@@ -99,7 +120,7 @@ button.thing:hover { border-color:var(--iris); }
 .request { width:fit-content; max-width:85%; margin:0 0 8px auto; padding:10px 14px; border-radius:12px; background:var(--pale); outline-offset:2px; }
 .files { margin:-2px 0 8px; text-align:right; font-size:13px; color:var(--soft); }
 .files li { max-width:85%; margin-left:auto; }
-.notice { margin:20px 0; text-align:center; font-size:13px; color:var(--soft); }
+.notice,.mode-line { margin:20px 0; text-align:center; font-size:13px; color:var(--soft); }
 .kept { margin:-4px 0 8px; text-align:right; font-size:13px; color:var(--soft); }
 .stopped { color:var(--bad); font-weight:600; }
 .working { color:var(--soft); }
@@ -184,6 +205,7 @@ dialog .leaving { margin-top:12px; font-weight:600; }
   #open-menu { display:inline-grid; }
   .entry { min-height:44px; }
   .top { padding:0 14px; }
+  .mode-chip { min-height:40px; }
   .scroll { padding:16px 14px; }
   .exchange { margin:0 -8px; padding:10px 8px; }
   .write { padding:0 10px 10px; }

@@ -16,7 +16,7 @@ from iris.harness.output_parser import (
     parse_with_retry,
     schema_instructions,
 )
-from iris.harness.prompt_loader import load_system_prompt
+from iris.modes import open_mode
 from iris.schemas.domain import AgentResponse
 
 _PARSER_LOGGER = "iris.harness.output_parser"
@@ -77,11 +77,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         settings = load_settings({"model": args.model, "identity": args.identity})
         provider = create_provider(settings)
-        identity = load_system_prompt(str(settings.identity_path))
+        mode = open_mode(settings, skills=False)
         if args.verbose:
             print(
                 f"[provider={settings.provider} model={settings.model} "
-                f"identity={settings.identity_label}]",
+                f"mode={mode.name} identity={mode.identity_label}]",
                 file=sys.stderr,
             )
             handler = logging.StreamHandler(sys.stderr)
@@ -90,7 +90,7 @@ def main(argv: list[str] | None = None) -> int:
             logger.setLevel(logging.INFO)
         result = parse_with_retry(
             provider,
-            build_messages(identity, question, _now()),
+            build_messages(mode.prompt, question, _now()),
             AgentResponse,
             max_attempts=args.max_attempts,
         )

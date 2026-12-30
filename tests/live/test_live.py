@@ -10,7 +10,7 @@ import pytest
 from iris.config import PROJECT_ROOT, load_settings
 from iris.harness.gateway import LLMProvider, create_provider
 from iris.harness.output_parser import parse_with_retry
-from iris.harness.prompt_loader import load_system_prompt
+from iris.modes import open_mode
 from iris.schemas.domain import AgentResponse
 from iris.schemas.llm import LLMResponse, Usage
 from iris.structured_hello import _now, build_messages
@@ -101,7 +101,7 @@ def test_forced_correction(provider):
         env_file=PROJECT_ROOT / ".env",
     )
     wrapper = _FirstAnswerForced(create_provider(settings))
-    identity = load_system_prompt(str(settings.identity_path))
+    identity = open_mode(settings, skills=False).prompt
     messages = build_messages(identity, "Ricordami di chiamare Marta domani alle 10", _now())
     try:
         answer = parse_with_retry(wrapper, messages, AgentResponse, max_attempts=2)

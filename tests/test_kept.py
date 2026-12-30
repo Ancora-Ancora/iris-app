@@ -2,6 +2,7 @@
 
 import io
 import os
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -10,10 +11,11 @@ import pytest
 
 from iris import agent_hello, chat
 from iris.config import PROJECT_ROOT, ConfigError, load_settings
-from iris.harness.database import Database
+from iris.harness.database import Database, DatabaseError
 from iris.harness.memory import MemoryStore
 from iris.harness.scripted import ScriptedProvider, answer, calls
 from iris.harness import gateway
+from iris.kept import kept_in
 from iris.schemas.memory import MemoryEntry
 from iris.web import __main__ as web
 
@@ -119,6 +121,37 @@ def test_owners_of_two_programs(script, monkeypatch, capsys):
     agent_hello.main(["Ciao"])
     assert not any(MARK in m["content"] for m in provider.requests[0][0])
     assert "note-3" in capsys.readouterr().err.split("[no effects]")[-1]
+
+
+def test_the_mode_chosen_is_kept_for_its_owner(tmp_path):
+    path = tmp_path / "iris.sqlite3"
+    anna = kept_in(Database(path), "anna").choices
+    assert anna.mode() is None
+    anna.choose("professional")
+    anna.choose("viaggio")
+    again = Database(path)
+    assert kept_in(again, "anna").choices.mode() == "viaggio"
+    assert kept_in(again, "luca").choices.mode() is None
+
+
+def test_a_file_from_before_the_choices_is_opened(tmp_path):
+    path = tmp_path / "iris.sqlite3"
+    MemoryStore(Database(path)).remember(MemoryEntry(content="m", kind="event", source="s"))
+    with sqlite3.connect(path) as before:
+        before.execute("DROP TABLE choices")
+    kept = kept_in(Database(path))
+    assert kept.choices.mode() is None and kept.memory.latest(1)[0].content == "m"
+    kept.choices.choose("professional")
+    assert kept.choices.mode() == "professional"
+
+
+def test_choices_of_a_file_that_cannot_be_used():
+    db = Database()
+    db.close()
+    with pytest.raises(DatabaseError):
+        kept_in(db).choices.mode()
+    with pytest.raises(DatabaseError):
+        kept_in(db).choices.choose("professional")
 
 
 def demo(*args):

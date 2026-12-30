@@ -19,8 +19,11 @@ PROJECT_ROOT: Path = Path(iris.__file__).resolve().parent.parent
 DEFAULT_MODEL = "gpt-6-luna"
 DEFAULT_MODELS: dict[str, str] = {"openai": "gpt-6-luna", "anthropic": "claude-opus-5-5"}
 API_KEY_VARIABLES: dict[str, str] = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
-DEFAULT_IDENTITY = "SOUL.md"
 DEFAULT_PROVIDER = "openai"
+DEFAULT_MODE = "personal"
+# Part of the program, not settings of the person: tests replace them.
+MODES_FOLDER: Path = PROJECT_ROOT / "modes"
+SKILLS_FOLDER: Path = PROJECT_ROOT / "iris" / "skills"
 DEFAULT_DB = Path("data") / "iris.sqlite3"  # in the project; git-ignored
 DEFAULT_DOCS = Path("documenti")  # in the project; git-ignored
 DEFAULT_INDEX = Path("data") / "knowledge"
@@ -46,8 +49,7 @@ class ConfigError(Exception):
 class Settings:
     api_key: str | None
     model: str
-    identity_path: Path
-    identity_label: str
+    identity_path: Path | None  # None: the Identity of the Mode
     provider: str
     max_turns: int = DEFAULT_MAX_TURNS
     max_seconds: int | None = None
@@ -70,6 +72,9 @@ class Settings:
     readings_path: Path = PROJECT_ROOT / DEFAULT_READINGS
     web_search: str = SIMULATED_WEB_SEARCH
     ruled_tables: ExtractMode = ExtractMode.VISUAL
+    mode: str | None = None  # None: nobody chose, and DEFAULT_MODE applies
+    modes_path: Path = MODES_FOLDER
+    skills_path: Path = SKILLS_FOLDER
 
 
 def parse_env_file(path: Path) -> dict[str, str]:
@@ -127,10 +132,6 @@ def load_settings(
         return _first(cli.get(cli_key) if cli_key else None, env.get(name), file_values.get(name))
 
     identity = pick("IRIS_IDENTITY", "identity")
-    if identity:
-        identity_path, identity_label = Path(identity), identity
-    else:
-        identity_path, identity_label = PROJECT_ROOT / DEFAULT_IDENTITY, DEFAULT_IDENTITY
 
     provider = pick("IRIS_PROVIDER") or DEFAULT_PROVIDER
 
@@ -199,8 +200,7 @@ def load_settings(
     return Settings(
         api_key=pick(API_KEY_VARIABLES.get(provider, "OPENAI_API_KEY")),
         model=pick("IRIS_MODEL", "model") or DEFAULT_MODELS.get(provider, DEFAULT_MODEL),
-        identity_path=identity_path,
-        identity_label=identity_label,
+        identity_path=Path(identity) if identity else None,
         provider=provider,
         max_turns=DEFAULT_MAX_TURNS if max_turns is None else max_turns,
         max_seconds=max_seconds,
@@ -227,6 +227,9 @@ def load_settings(
         readings_path=folder("IRIS_READINGS", DEFAULT_READINGS),
         web_search=search,
         ruled_tables=ExtractMode(ruled),
+        mode=pick("IRIS_MODE", "mode"),
+        modes_path=MODES_FOLDER,
+        skills_path=SKILLS_FOLDER,
     )
 
 

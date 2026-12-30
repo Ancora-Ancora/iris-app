@@ -20,6 +20,7 @@ from iris.schemas.run import Turn
 from iris.schemas.tools import ToolResult
 from iris.web.view import page
 from tests.fakes import Answering
+from tests.modes import a_mode
 
 A = {"title": "Orari", "url": "https://comune.example.it/orari", "text": "Apre alle 9."}
 B = {"title": "News", "url": "http://news.example.org/b?x=1", "text": "Chiude."}
@@ -83,7 +84,7 @@ STEPS = [calls(("search_web", {"query": "orari"})), answer("Apre alle 9."), answ
 def test_in_the_page_under_its_own_answer_only():
     spawn = Answering()
     live = spawn.live = LiveConversation(
-        ScriptedProvider(STEPS), "IRIS", policy=ContextPolicy(), controller=TurnController(8),
+        ScriptedProvider(STEPS), a_mode("IRIS"), policy=ContextPolicy(), controller=TurnController(8),
         web=lambda meter: make(Service(), meter), spawn=spawn,
     )  # fmt: skip
     for request in ("Quando apre?", "Grazie"):

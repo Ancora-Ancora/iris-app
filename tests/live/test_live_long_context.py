@@ -16,10 +16,10 @@ from iris.harness.context_archive import ContextArchive
 from iris.harness.context_manager import ContextManager
 from iris.harness.gateway import LLMProvider, create_provider
 from iris.harness.loop import AgentLoop
-from iris.harness.prompt_loader import load_system_prompt
 from iris.harness.sample import EXCHANGES, FACTS, SAMPLE_POLICIES
 from iris.harness.tokens import message_tokens
 from iris.mock_backend.store import Store
+from iris.modes import open_mode
 from iris.schemas.context import Message
 from iris.schemas.llm import LLMResponse
 from iris.schemas.run import StopReason
@@ -63,7 +63,7 @@ def test_long_conversation_with_a_tight_budget(provider):
     settings = load_settings({}, {**os.environ, "IRIS_PROVIDER": provider}, PROJECT_ROOT / ".env")
     real = create_provider(settings)
     llm = _Recording(real)
-    identity = load_system_prompt(str(settings.identity_path))
+    identity = open_mode(settings, skills=False).prompt
 
     # Cached tokens: the SDK client's method is wrapped here, the provider is left as it is.
     cached = CachedTally()

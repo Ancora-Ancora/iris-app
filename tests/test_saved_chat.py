@@ -10,6 +10,8 @@ from iris.exchange import read_exchanges
 from iris.harness import gateway
 from iris.harness.scripted import ScriptedProvider, answer, calls
 from iris.kept import open_kept
+from iris.modes import open_mode
+from tests.modes import own_folders, write_mode
 
 NOTE = ("save_note", {"content": "Latte"})
 
@@ -116,3 +118,47 @@ def test_changed_by_another_program(talk):
     err = talk(["Due", "/save", "/save b"], provider=Meanwhile([answer("ok")]), options=["--resume", "a"])[2]
     assert "a was changed by another program" in err and "[saved as b" in err
     assert len(states.load("a").messages) == 2 and len(states.load("b").messages) == 4
+
+
+def test_saved_in_one_mode_and_resumed_in_another(talk):
+    talk(["Mi chiamo Ada", "/save casa"], answer("Ciao Ada."), options=["--mode", "personal"])
+    code, provider, _ = talk(
+        ["Come mi chiamo?", "/save"], answer("Ada."), options=["--resume", "casa", "--mode", "professional"]
+    )
+    system, *rest = [m["content"] for m in provider.requests[0][0]]
+    settings = load_settings()
+    assert code == 0 and system == open_mode(settings, "professional").prompt
+    assert not any(open_mode(settings, "personal").prompt in c for c in rest)
+    assert rest[0].endswith("Mi chiamo Ada") and "Ciao Ada." in rest and rest[-1].endswith("Come mi chiamo?")
+    assert [e.mode for e in read_exchanges(kept().states.read("casa").record)] == ["personal", "professional"]
+
+
+def test_a_message_sent_is_still_there_in_a_mode_that_cannot_send(talk, monkeypatch, tmp_path):
+    modes, _ = own_folders(monkeypatch, tmp_path)
+    identity = tmp_path / "soul.md"
+    identity.write_text("Sono IRIS.\n", encoding="utf-8")
+    write_mode(modes, "sender", identity=str(identity), tools=["send_message"])
+    write_mode(modes, "mute", identity=str(identity), tools=["save_note"])
+    monkeypatch.setattr(chat, "ask_on_terminal", lambda description: True)
+    monkeypatch.setenv("IRIS_KEEP_RECENT", "0")
+    monkeypatch.setenv("IRIS_COMPACT_THRESHOLD", "0.005")
+    send = calls(("send_message", {"to": "Marta", "text": "Arrivo alle 6"}))
+    long = " bla" * 300
+    talk(
+        ["Scrivi a Marta che arrivo alle 6", f"Parliamo{long}", "/save marta"],
+        send, answer("Inviato."), answer(f"Volentieri{long}"),
+        options=["--mode", "sender", "--budget", "100000"],
+    )  # fmt: skip
+    sent = read_exchanges(kept().states.read("marta").record)[0].turns[0]
+    assert sent.results[0].error is None
+    code, provider, _ = talk(
+        ["E poi?"], answer("Hanno chiacchierato."), answer("Niente."),
+        options=["--resume", "marta", "--mode", "mute", "--budget", "100000"],
+    )  # fmt: skip
+    messages, tools = provider.requests[-1]
+    assert code == 0 and len(provider.requests) == 2  # the summary, then the request
+    assert any(str(m["content"]).startswith("[summary of") for m in messages)
+    assert "send_message" not in [t["name"] for t in tools]
+    call = next(m for m in messages if m.get("tool_calls"))
+    assert call["tool_calls"] == sent.proposed_calls
+    assert messages[messages.index(call) + 1]["content"] == sent.results[0].content

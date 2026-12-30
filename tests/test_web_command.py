@@ -1,6 +1,7 @@
 """The command `python -m iris.web`: in this process, and as a real process that is interrupted."""
 
 import errno
+import io
 import logging
 import os
 import re
@@ -18,7 +19,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 import iris.web.__main__ as command
+from iris import chat
 from iris.config import PROJECT_ROOT, ConfigError
+from iris.harness import gateway
 from iris.harness.database import DatabaseError
 from iris.harness.scripted import ScriptedProvider, answer, calls
 from iris.harness.turn_controller import TurnController
@@ -29,6 +32,7 @@ from iris.schemas.run import AgentRun, StopReason
 from iris.web import server
 from iris.web.server import create_app, open_socket, parse_port
 from iris.workspace.workspace import Workspace
+from tests.modes import a_mode, own_folders, write_mode
 
 WAIT = 10  # seconds: the most a test waits for something
 NOTE = ("save_note", {"content": "Buy milk"})
@@ -93,11 +97,12 @@ def started(monkeypatch):
     def run(*steps, args=(), visit=lambda client: None, end=None, provider=None):
         served = []
 
-        def serve(live, listener, port, files, workspace):
+        def serve(live, listener, port, files, workspace, settings):
             served.append(port)
             with listener:
                 here = f"http://localhost:{port}"
-                visit(TestClient(create_app(live, port, files, workspace), base_url=here, headers={"origin": here}))
+                app = create_app(live, port, files, workspace, settings)
+                visit(TestClient(app, base_url=here, headers={"origin": here}))
             if end is not None:
                 raise end
 
@@ -120,6 +125,98 @@ def test_limits_from_the_command_line(started):
     assert code == 0
     [exchange] = seen[0]["exchanges"]
     assert "limite di 1 turno" in exchange["answer"] and len(exchange["steps"]) == 1
+
+
+# The Mode at the start
+
+
+def choose(client, mode: str) -> None:
+    """The person passes to another Mode in the page."""
+    body = {"conversation": client.get("/api/conversation").json()["id"], "mode": mode}
+    assert client.post("/api/mode", json=body).status_code == 200
+
+
+@pytest.fixture
+def mode_at_start(started):
+    """The name of the Mode a program of the page starts in; then `then` is chosen in it, if given."""
+
+    def run(*args, then=None):
+        model = ScriptedProvider([answer("ok")])
+
+        def visit(client):
+            ask(client)
+            state_at_rest(client)
+            if then is not None:
+                choose(client, then)
+
+        assert started(provider=model, args=args, visit=visit)[0] == 0
+        messages, tools = model.requests[0]
+        assert "load_skill" in {tool["name"] for tool in tools}
+        [name] = [
+            name for name, file in (("personal", "SOUL.md"), ("professional", "SOUL.professional.md"))
+            if messages[0]["content"].startswith((PROJECT_ROOT / file).read_text(encoding="utf-8").strip() + "\n\n")
+        ]
+        return name
+
+    return run
+
+
+def test_the_configured_mode_and_the_option_that_wins(mode_at_start, monkeypatch):
+    assert mode_at_start() == "personal"
+    monkeypatch.setenv("IRIS_MODE", "professional")
+    assert mode_at_start() == "professional"
+    assert mode_at_start("--mode", "personal") == "personal"
+
+
+def test_the_mode_chosen_in_the_page_holds_when_it_starts_again(mode_at_start, monkeypatch, capsys):
+    assert mode_at_start(then="professional") == "personal"
+    assert mode_at_start() == "professional"
+    monkeypatch.setenv("IRIS_USER", "anna")
+    assert mode_at_start() == "personal"  # another Owner
+    monkeypatch.delenv("IRIS_USER")
+    monkeypatch.setenv("IRIS_MODE", "personal")
+    assert mode_at_start() == "personal"  # the configuration wins
+    assert "warning" not in capsys.readouterr().err
+
+
+def test_the_terminal_does_not_follow_the_mode_of_the_page(mode_at_start, monkeypatch, capsys, registry_snapshot):
+    mode_at_start(then="professional")
+    capsys.readouterr()
+    gateway.register_provider("scripted", lambda settings: ScriptedProvider([answer("ok")]))
+    monkeypatch.setenv("IRIS_PROVIDER", "scripted")
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    assert chat.main(["--verbose"]) == 0
+    assert " mode=personal " in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("problem", ["no mode is named viaggio: ", "modes/viaggio.toml: other: unknown key"])
+def test_a_kept_mode_that_cannot_be_used_gives_a_warning_and_the_default(started, tmp_path, monkeypatch, capsys, problem):
+    modes, _ = own_folders(monkeypatch, tmp_path)
+    (tmp_path / "soul.md").write_text("I am IRIS.", encoding="utf-8")
+    for name in ("personal", "viaggio"):
+        write_mode(modes, name, identity=str(tmp_path / "soul.md"))
+    started(visit=lambda client: choose(client, "viaggio"))
+    capsys.readouterr()
+    if "unknown key" in problem:
+        (modes / "viaggio.toml").write_text("other = 1", encoding="utf-8")
+    else:
+        (modes / "viaggio.toml").unlink()
+    assert started(args=["--verbose"])[0] == 0
+    first, *rest = capsys.readouterr().err.splitlines()
+    assert " mode=personal " in first
+    [warning] = [line for line in rest if "warning" in line]
+    assert warning.startswith("iris: warning: ") and "viaggio" in warning and problem in warning
+
+
+@pytest.mark.parametrize("how", ["option", "environment"])
+def test_an_unknown_mode_is_a_configuration_error(started, monkeypatch, capsys, how):
+    if how == "environment":
+        monkeypatch.setenv("IRIS_MODE", "nope")
+    assert started(args=["--mode", "nope"] if how == "option" else []) == (1, [])
+    captured = capsys.readouterr()
+    assert captured.out == "" and len(captured.err.splitlines()) == 1
+    assert captured.err.startswith("iris: no mode is named nope: ")
+    assert not os.path.exists(os.environ["IRIS_DB"])  # refused before any file is made
 
 
 @pytest.mark.parametrize("end", [None, KeyboardInterrupt()])
@@ -175,9 +272,9 @@ def test_second_interruption_does_not_cut_the_effects(started, capsys, second_in
     assert capsys.readouterr().err == "\n[no effects]\n"
 
 
-@pytest.mark.parametrize("step", ["load_settings", "create_provider", "load_system_prompt", "open_socket"])
+@pytest.mark.parametrize("step", ["load_settings", "create_provider", "open_mode", "open_socket"])
 def test_interrupted_at_start(started, monkeypatch, capsys, second_interruption, step):
-    def interrupted(*args):
+    def interrupted(*args, **options):
         raise KeyboardInterrupt
 
     started()  # puts the scripted model in place
@@ -193,6 +290,11 @@ def test_interrupted_at_start(started, monkeypatch, capsys, second_interruption,
 def test_invalid_port(started, capsys, port):
     assert started(args=["--port", port]) == (1, [])
     assert capsys.readouterr() == ("", PORT_ERROR)
+
+
+def test_an_invalid_port_leaves_no_file_of_the_memory(started):
+    assert started(args=["--port", "80"]) == (1, [])
+    assert not os.path.exists(os.environ["IRIS_DB"])
 
 
 def test_valid_ports():
@@ -217,10 +319,9 @@ def test_missing_key(monkeypatch, capsys):
 
 @pytest.mark.parametrize("args", [["--identity", "missing.md"], ["--budget", "0"], ["--max-turns", "x"]])
 def test_start_up_error(started, capsys, args):
-    assert started(args=[*args, "--port", "80"]) == (1, [])  # the port is looked at last
+    assert started(args=args) == (1, [])
     captured = capsys.readouterr()
     assert captured.err.startswith("iris: ") and len(captured.err.splitlines()) == 1
-    assert "--port" not in captured.err
 
 
 class NoSignIn(ScriptedProvider):
@@ -256,7 +357,7 @@ def test_options(capsys):
         command.main(["--help"])
     assert exit_info.value.code == 0
     assert set(re.findall(r"--[a-z-]+", capsys.readouterr().out)) == {
-        "--help", "--model", "--identity", "--verbose", "--port",
+        "--help", "--mode", "--model", "--identity", "--verbose", "--port",
         "--max-turns", "--max-seconds", "--max-tokens", "--budget",
     }
 
@@ -437,7 +538,7 @@ def test_verbose(tmp_path):
         child.interrupt()
         assert child.wait() == 0
         err = child.err()
-    assert err.startswith("[provider=openai model=gpt-6-luna identity=SOUL.md]\n")
+    assert err.startswith("[provider=openai model=gpt-6-luna mode=personal identity=SOUL.md]\n")
     assert "[call 1/1: save_note done]\n" in err
     assert "stop: completed\n[context: 2 requests, " in err
     assert "REQUEST" not in err and "ANSWER" not in err
@@ -636,7 +737,7 @@ def test_log_of_the_server_is_left_as_it_was(tmp_path):
     logger = logging.getLogger("uvicorn.error")
     before = list(logger.filters)
     live = LiveConversation(
-        ScriptedProvider([answer("ok")]), "You are IRIS.", policy=ContextPolicy(), controller=TurnController()
+        ScriptedProvider([answer("ok")]), a_mode("You are IRIS."), policy=ContextPolicy(), controller=TurnController()
     )
     port = free_port()
     handler = signal.getsignal(signal.SIGINT)

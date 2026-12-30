@@ -126,7 +126,7 @@ def test_verbose(fake_provider, capsys):
     parser_logger = logging.getLogger("iris.harness.output_parser")
     handlers, level = list(parser_logger.handlers), parser_logger.level
     expected = [
-        "[provider=fake model=gpt-6-luna identity=SOUL.md]",
+        "[provider=fake model=gpt-6-luna mode=personal identity=SOUL.md]",
         "[attempt 1/2: invalid, tokens in=12 out=5, finish=stop]",
         "[attempt 2/2: valid, tokens in=12 out=5, finish=stop]",
     ]
@@ -193,3 +193,22 @@ def test_references_no_vendor():
         assert module != "openai"
         assert not module.startswith("openai.")
         assert not module.startswith("iris.providers")
+
+
+def test_the_identity_is_that_of_the_mode_and_no_skill_is_named(fake_provider, monkeypatch):
+    monkeypatch.setenv("IRIS_MODE", "professional")
+    fake_provider.responses = [reply(GOOD)]
+    assert main(["Ciao"]) == 0
+    system = fake_provider.calls[0][0]["content"]
+    soul = (PROJECT_ROOT / "SOUL.professional.md").read_text(encoding="utf-8").strip()
+    assert system.startswith(soul)
+    assert "## Skills" not in system and "meeting-notes" not in system
+    assert fake_provider.tools_seen == [None]
+
+
+def test_a_mode_that_is_not_there(fake_provider, monkeypatch, capsys):
+    monkeypatch.setenv("IRIS_MODE", "ufficio")
+    assert main(["Ciao"]) == 1
+    [line] = capsys.readouterr().err.splitlines()
+    assert line.startswith("iris: ") and "ufficio" in line
+    assert fake_provider.calls == []

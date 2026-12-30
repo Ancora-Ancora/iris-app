@@ -1,0 +1,21 @@
+# A Mode of IRIS: the person's work.
+# identity: the file with who IRIS is and how it speaks, from the root of the project.
+# skills: the ways of working it can load, each a folder of iris/skills/.
+# tools: what it may use; one left out is not offered. The Tools that read the archive and load a
+#        Skill are not listed: they come by themselves.
+# All three keys are needed. Memory, approvals and limits are the same in every Mode.
+
+identity = "SOUL.professional.md"
+skills = ["meeting-notes", "document-brief"]
+tools = [
+  "recall",
+  "remember",
+  "update_profile",
+  "save_note",
+  "set_reminder",
+  "send_message",
+  "search_web",
+  "search_docs",
+  "read_document",
+  "crea_documento",
+]

@@ -3,19 +3,20 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 
-from iris.config import ConfigError
+from iris.config import ConfigError, Settings
 from iris.exchange import Answer, Asked, Exchange, Fault, Limits
 from iris.files import ATTACHMENTS
 from iris.harness.budget import is_spending_limit
 from iris.harness.tool_turn import Outcome
 from iris.live_conversation import ConversationState, Earlier, Known
+from iris.modes import Mode
 from iris.rag.citations import Found, check, found_segments
 from iris.rag.documents import Indexed
 from iris.rag.index import EmbeddingMismatch
@@ -24,9 +25,10 @@ from iris.runtime.reports import SIMULATED, Report
 from iris.runtime.telemetry import shortened
 from iris.schemas.context import BUDGET_EXCEEDED
 from iris.schemas.llm import ToolCall
+from iris.schemas.media import ExtractMode
 from iris.schemas.run import AgentRun, StopReason, Turn
 from iris.schemas.text import is_blank, visible_only
-from iris.tools import documents
+from iris.tools import documents, load_skill
 from iris.verification.goal import without_marker
 from iris.web import texts
 from iris.workspace.workspace import Listing
@@ -148,8 +150,10 @@ def _item(tool: str, status: str, text: str, detail: str | None, arguments: Any,
 def _read(turn: int, position: int, outcome: Outcome, exchange: Exchange) -> Step:
     call, status = outcome.call, outcome.status
     arguments = _json(call.arguments)
-    query = name = asked_text = file = document = None
-    if call.name in ("search_web", "search_docs"):
+    query = name = asked_text = file = document = skill = None
+    if call.name == load_skill.NAME:
+        skill = _text(_field(arguments, "name"))
+    elif call.name in ("search_web", "search_docs"):
         query = _text(_field(arguments, "query"))
     elif call.name == "read_document":
         file = (_text(_field(arguments, "path")) or "").removeprefix(f"{ATTACHMENTS}/") or None
@@ -159,7 +163,7 @@ def _read(turn: int, position: int, outcome: Outcome, exchange: Exchange) -> Ste
         asked = next((a for a in exchange.asked if (a.turn, a.position) == (turn, position)), None)
         name = asked.name if asked else (_text(_field(arguments, "to")) if status == "done" else None)
         asked_text = asked.text if asked else None
-    text = texts.step_text(call.name, status, query=query, name=name, file=file)
+    text = texts.step_text(call.name, status, query=query, name=name, file=file, skill=skill)
     if status == "done":
         detail = _detail(call.name, outcome.result.content)
     else:
@@ -298,12 +302,17 @@ def _documents(steps: tuple[Step, ...], there: Callable[[str], bool]) -> list[di
 
 def _exchanges(state: ConversationState, there: Callable[[str], bool]) -> list[dict]:
     """Each with its Citations checked on what the Conversation had found by then."""
-    shown, found = [], {}
+    shown, found, before = [], {}, None
     for exchange in state.exchanges:
         if exchange.run is not None:
             for name, segments in found_segments([exchange.run]).items():
                 found.setdefault(name, set()).update(segments)
-        shown.append(_exchange(exchange, exchange.limits or state.limits, found, there))
+        changed = before and exchange.mode and before != exchange.mode
+        shown.append({
+            **_exchange(exchange, exchange.limits or state.limits, found, there),
+            "mode_changed": visible_only(texts.mode_name(exchange.mode)) if changed else None,
+        })
+        before = exchange.mode
     return shown
 
 
@@ -564,6 +573,38 @@ def _pending_and_waiting(state: ConversationState) -> tuple[dict | None, list[di
             }
         ],
     )
+
+
+def _card(name: str, mode: Mode | ConfigError, in_use: bool, own_identity: bool) -> dict:
+    card = {"key": name, "name": visible_only(texts.mode_name(name)), "in_use": in_use}
+    if isinstance(mode, ConfigError):
+        return {**card, "manner": None, "skills": [], "problem": visible_only(texts.mode_unusable(str(mode)))}
+    skills = [
+        {
+            "name": visible_only(texts.skill_name(skill.name)),
+            "text": visible_only(texts.SKILL_LINES.get(skill.name, skill.description)),
+        }
+        for skill in mode.skills
+    ]
+    # A configured Identity replaces that of every Mode, so our words would tell of one not in use.
+    manner = mode.identity_label if own_identity else texts.MODE_MANNERS.get(name, mode.identity_label)
+    return {**card, "manner": visible_only(manner), "skills": skills, "problem": None}
+
+
+def settings_of(mode: Mode, modes: Mapping[str, Mode | ConfigError], settings: Settings) -> dict:
+    """What `Impostazioni` shows: `mode` is the one in use, `modes` those of the files now."""
+    ours = list(texts.MODE_NAMES)
+    # The one in use is told as it is held, also when its file is gone or broken meanwhile.
+    every = {**modes, mode.name: mode}
+    order = sorted(every, key=lambda n: (n != mode.name, ours.index(n) if n in ours else len(ours), n))
+    return {
+        "mode": visible_only(texts.mode_name(mode.name)),
+        "cards": [
+            _card(name, every[name], name == mode.name, settings.identity_path is not None) for name in order
+        ],
+        "lasting": texts.lasting(None if settings.mode is None else visible_only(texts.mode_name(settings.mode))),
+        "tables": texts.tables_reading(settings.ruled_tables is ExtractMode.VISUAL),
+    }
 
 
 def page(

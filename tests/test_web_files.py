@@ -17,6 +17,7 @@ from iris.schemas.context import ContextPolicy
 from iris.web import server
 from iris.web.server import create_app
 from iris.workspace.workspace import Workspace
+from tests.modes import a_mode
 from tests.test_web_server import assert_forbidden, assert_protected
 
 HERE = "http://localhost:8700"
@@ -34,7 +35,7 @@ def ws(tmp_path):
 def opened(workspace, *steps, kept=None):
     """A page on a Conversation with a scripted model that can create documents in `workspace`."""
     live = LiveConversation(
-        ScriptedProvider(steps or [answer("Fatto")]), "You are IRIS.", policy=ContextPolicy(),
+        ScriptedProvider(steps or [answer("Fatto")]), a_mode("You are IRIS."), policy=ContextPolicy(),
         controller=TurnController(), spawn=lambda job: job(), kept=kept, workspace=workspace,
     )  # fmt: skip
     return TestClient(create_app(live, 8700, workspace=workspace), base_url=HERE, headers={"origin": HERE})

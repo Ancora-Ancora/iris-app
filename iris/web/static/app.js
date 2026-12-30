@@ -35,6 +35,7 @@ const savedList = byId("saved");
 const attach = byId("attach");
 const picker = byId("files");
 const chosenList = byId("chosen");
+const modeList = byId("modes").querySelector("ul");
 const placeholder = draft.placeholder;
 const pageTitle = document.title;
 const things = new WeakMap(); // the entry each item of a view or box was drawn from, as text
@@ -220,6 +221,8 @@ function drawDocuments(list, documents) {
 function fill(element, exchange) {
   const find = (name) => element.querySelector(`.${name}`);
   put(element, "notice", exchange.notice);
+  find("mode-line").hidden = exchange.mode_changed === null;
+  find("mode-line").querySelector(".name").textContent = exchange.mode_changed ?? "";
   put(element, "request", exchange.request);
   find("files").replaceChildren(
     ...exchange.attachments.map((name) => Object.assign(document.createElement("li"), { textContent: name })),
@@ -393,6 +396,56 @@ function drawViews({ waiting, records, outbox, memory, knowledge, files, runs, r
   markMenu(waiting.length > 0);
 }
 
+function drawMode({ key, name, in_use: used, manner, skills, problem }) {
+  const card = copy("mode-card");
+  card.dataset.mode = key;
+  card.classList.toggle("used", used);
+  card.querySelector("h3 .name").textContent = name;
+  card.querySelector(".in-use").hidden = !used;
+  put(card, "manner", manner);
+  put(card, "problem", problem);
+  card.querySelector("ul").replaceChildren(
+    ...skills.map(({ name, text }) => {
+      const item = copy("skill");
+      put(item, "title", name);
+      put(item, "more", text);
+      return item;
+    }),
+  );
+  card.querySelector(".skills").hidden = skills.length === 0;
+  const button = card.querySelector("button");
+  if (used || problem !== null) {
+    button.remove();
+  } else {
+    button.dataset.mode = key;
+    button.querySelector(".name").textContent = name;
+    button.disabled = true; // drawControls, after each draw, has the last word
+  }
+  return card;
+}
+
+/** The Modes, and what holds for them; `settings` is null when the server knows no Mode to choose. */
+function drawSettings(settings) {
+  byId("settings-on").hidden = settings === null;
+  byId("settings-off").hidden = settings !== null;
+  byId("mode-chip").hidden = settings === null;
+  for (const name of ["modes", "tables"]) byId(name).hidden = settings === null;
+  if (settings === null) return;
+  const { mode, cards, lasting, tables } = settings;
+  byId("mode-chip").querySelector(".name").textContent = mode;
+  byId("lasting").textContent = lasting;
+  put(byId("tables"), "title", tables.title);
+  put(byId("tables"), "more", tables.text);
+  const drawnCards = JSON.stringify(cards);
+  if (things.get(modeList) === drawnCards) return; // not rebuilt: the focus would be lost
+  const focused = document.activeElement.closest?.(".mode")?.dataset.mode;
+  things.set(modeList, drawnCards);
+  modeList.replaceChildren(...cards.map(drawMode));
+  if (focused !== undefined) modeCard(focused)?.focus({ preventScroll: true });
+}
+
+const modeCard = (key) => [...modeList.children].find((card) => card.dataset.mode === key);
+
 /** The Conversation is called by its first request, at the top and in the menu. */
 function drawName(first) {
   nameView("", first?.request ?? newTitle);
@@ -476,6 +529,7 @@ function draw(state, text) {
     if (!first && i === state.exchanges.length - 1) announceRun(exchange);
   });
   drawViews(state);
+  drawSettings(state.settings);
   drawName(state.exchanges[0]);
   drawSaved(state.saved, state.exchanges[0]);
   unsaved = state.unsaved;
@@ -483,6 +537,8 @@ function draw(state, text) {
   byId("unsaved").hidden = !unsaved;
   byId("empty").hidden = state.exchanges.length > 0;
   working = state.working;
+  byId("mode-wait").hidden = !working || state.settings === null;
+  byId("lasting").hidden = working || state.settings === null;
   drawPending(state.waiting[0]);
   shown = text;
   if (atEnd) scrollToEnd();
@@ -544,6 +600,7 @@ function drawControls() {
   const ready = online && !working && !sending;
   keepingFocus(() => {
     for (const button of needServer) button.disabled = !ready;
+    for (const button of modeList.querySelectorAll("button")) button.disabled = !ready;
     restartButton.disabled = !online && drawn.length > 0; // an empty one is only shown
     confirmButton.disabled = !online || sending;
     for (const button of savedButtons()) button.disabled = !online || sending;
@@ -764,6 +821,22 @@ async function restart(id, saved) {
   }
 }
 
+/** Go on in the Mode `key`: told to a screen reader, and the focus goes to the card now in use. */
+async function changeMode(key) {
+  if (!online || working || sending) return;
+  const code = await act("/api/mode", { conversation, mode: key });
+  if (code === null) {
+    announce(`${byId("settings").dataset.changed} ${byId("mode-chip").querySelector(".name").textContent}`);
+    if (currentView() === "impostazioni") modeCard(key)?.focus();
+  } else {
+    const own = ["busy", "closed", "unsaved", "mode", "memory", SILENT];
+    drawRefusal(`mode-${own.includes(code) ? code : "other"}`);
+    // It is at the top of the view, and the button pressed may be far below.
+    byId("settings").querySelector("[data-refusal]:not([hidden])")?.scrollIntoView({ block: "nearest" });
+    updateNow();
+  }
+}
+
 /** Keep the page up to date, one request at a time and none beside an action. */
 async function follow() {
   for (;;) {
@@ -813,6 +886,11 @@ thread.addEventListener("click", (event) => {
 document.querySelector(".examples").addEventListener("click", (event) => {
   const example = event.target.closest("button");
   if (example) send(example.textContent, { fromBox: false });
+});
+
+modeList.addEventListener("click", (event) => {
+  const button = event.target.closest("button");
+  if (button) changeMode(button.dataset.mode);
 });
 
 for (const view of views) {

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from iris.accounts import new_budget
-from iris.config import PROJECT_ROOT, Settings, context_policy
+from iris.config import PROJECT_ROOT, ConfigError, Settings, context_policy
 from iris.gates.approval import ApprovalGate
 from iris.harness.budget import Meter, RunBudget
 from iris.harness.context_archive import ContextArchive
@@ -30,6 +30,7 @@ from iris.harness.scripted import ScriptedProvider, answer, calls
 from iris.harness.turn_controller import TurnController
 from iris.kept import kept_in
 from iris.mock_backend.store import Store
+from iris.modes import Mode, open_mode
 from iris.rag.embeddings import embedding_name, embeddings_from_config
 from iris.rag.index import DocumentIndex
 from iris.rag.ingest import ingest
@@ -40,7 +41,7 @@ from iris.schemas.domain import Schema
 from iris.schemas.eval import EvalCase, Kind
 from iris.schemas.llm import LLMResponse
 from iris.schemas.run import AgentRun, StopReason
-from iris.tools import build_registry, search_docs
+from iris.tools import build_registry, load_skill, search_docs
 from iris.verification.goal import with_marker
 from iris.verification.verifier import RubricJudge
 
@@ -83,6 +84,7 @@ class _Content(Schema):
     before: list[_Earlier] = []
     approve: bool = False
     verdicts: list[_Verdict] = []
+    mode: str | None = None  # for a case that depends on one; else that of the suite
 
 
 @dataclass(frozen=True)
@@ -90,6 +92,7 @@ class CaseFile:
     case: EvalCase
     content: _Content
     source: dict  # as it was written, for the report
+    name: str  # of the file
 
 
 def read_cases(folder: Path) -> list[CaseFile]:
@@ -117,8 +120,22 @@ def read_cases(folder: Path) -> list[CaseFile]:
                 raise ValueError(f"the id {case.id!r} is that of another case")
         except (OSError, ValueError) as error:
             raise CaseError(f"{path.name}: {one_line(str(error))}") from None
-        found[case.id] = CaseFile(case, content, json.loads(text))
+        found[case.id] = CaseFile(case, content, json.loads(text), path.name)
     return list(found.values())
+
+
+def _named_modes(files: list[CaseFile], settings: Settings) -> dict[str, Mode]:
+    """Every Mode the cases name, each opened once."""
+    found: dict[str, Mode] = {}
+    for file in files:
+        name = file.content.mode
+        if name is None or name in found:
+            continue
+        try:
+            found[name] = open_mode(settings, name)
+        except ConfigError as error:
+            raise CaseError(f"{file.name}: mode: {error}") from None
+    return found
 
 
 def _step(step: str | list[_Call]) -> LLMResponse:
@@ -147,7 +164,7 @@ def _simulated_judge(content: _Content) -> LLMProvider:
 def _known_tools() -> set[str]:
     db = Database()
     known = build_registry(Store(), ContextArchive(), MemoryStore(db)).specs()
-    return {spec.name for spec in (*known, search_docs.SPEC)}
+    return {spec.name for spec in (*known, search_docs.SPEC, load_skill.SPEC)}
 
 
 @dataclass
@@ -161,14 +178,15 @@ class _Taken:
 class CaseRunner:
     """The function an `EvalSuite` is given: each case in a new file with a new store, then thrown away.
 
-    With a provider the model is the real one and the scripts are not read. `clock` tells the Runs
-    the date and time.
+    A case is pursued in `mode`, or in the one it names; a named one that cannot be opened is a
+    `CaseError` before any case runs. With a provider the model is the real one and the scripts are
+    not read. `clock` tells the Runs the date and time.
     """
 
     def __init__(
         self,
         files: list[CaseFile],
-        identity: str,
+        mode: Mode,
         settings: Settings,
         provider: LLMProvider | None = None,
         *,
@@ -176,7 +194,8 @@ class CaseRunner:
         minimal: bool = False,
     ):
         self._files = {file.case.id: file.content for file in files}
-        self._identity = with_marker(identity)
+        self._mode = mode
+        self._named = _named_modes(files, settings)
         self._settings = settings
         self._provider = provider
         self._budgets: list[RunBudget] = []  # one for each Run, the last one last
@@ -193,11 +212,12 @@ class CaseRunner:
                 return self._after_earlier(path, content, retriever, taken)
 
     def _after_earlier(self, path: Path, content: _Content, retriever: Retriever | None, taken: _Taken) -> AgentRun:
+        mode = self._mode if content.mode is None else self._named[content.mode]
         for earlier in content.before:
-            run = self._converse(path, earlier.input, earlier.script, content.approve, retriever, taken)
+            run = self._converse(path, mode, earlier.input, earlier.script, content.approve, retriever, taken)
             if run.stop_reason is not StopReason.COMPLETED:
                 raise CaseError(f"the earlier conversation ended as {run.stop_reason}: {run.stop_detail}")
-        return self._converse(path, content.input, content.script, content.approve, retriever, taken)
+        return self._converse(path, mode, content.input, content.script, content.approve, retriever, taken)
 
     @contextmanager
     def _indexed(self, documents: dict[str, str], folder: Path) -> Iterator[Retriever | None]:
@@ -217,6 +237,11 @@ class CaseRunner:
             yield Retriever(index, embeddings, self._settings.retrieval_min_score if live else _SIMULATED_SCORE)
         finally:
             index.close()
+
+    @property
+    def mode(self) -> str:
+        """The name of the Mode of the cases that name none."""
+        return self._mode.name
 
     @property
     def harness(self) -> str:
@@ -243,6 +268,7 @@ class CaseRunner:
     def _converse(
         self,
         path: Path,
+        mode: Mode,
         request: str,
         script: _Script,
         approve: bool,
@@ -263,9 +289,9 @@ class CaseRunner:
             meter.budget = budget = RunBudget() if self._provider is None else new_budget(settings)
             self._budgets.append(budget)
             archive = ContextArchive(settings.max_tool_result_tokens)
-            registry = build_registry(kept.store, archive, kept.memory, retriever)
+            registry = mode.equip(build_registry(kept.store, archive, kept.memory, retriever))
             context = ContextManager(
-                self._identity,
+                with_marker(mode.prompt),
                 context_policy(settings),
                 archive,
                 complete=meter.complete,

@@ -8,10 +8,14 @@ from iris.harness.context_archive import ContextArchive, split_lines
 from iris.harness.context_manager import ContextManager
 from iris.harness.gateway import ProviderError
 from iris.harness.tokens import message_tokens, tools_tokens
+from iris.mock_backend.store import Store
+from iris.modes import Mode
 from iris.schemas.context import ContextBudgetExceeded, ContextPolicy, Message
 from iris.schemas.llm import LLMResponse, ToolCall, Usage
 from iris.schemas.run import AgentRun, StopReason, Turn
 from iris.schemas.tools import RiskLevel, ToolResult
+from iris.skills import Skill
+from iris.tools import build_registry
 
 AT = datetime.fromisoformat("2026-12-18T10:00:00+01:00")
 RISKS = {"note": RiskLevel.SIDE_EFFECT, "send": RiskLevel.CRITICAL, "read": RiskLevel.READ_ONLY}
@@ -582,3 +586,28 @@ def test_restart_with_another_goal_names_it():
     m.start("now", at=AT)
     messages = m.restart("plan the trip", open_run())
     assert "\nGoal: plan the trip\n" in messages[1].content and messages[2].content.endswith("now")
+
+
+# --- a change of Mode ---
+
+
+def test_a_skill_loaded_is_not_told_as_produced_in_a_mode_without_skills():
+    archive = RecordingArchive()
+    skill = Skill("journal", "Writes a page of diary.", "Ask, then write.", {})
+
+    def mode_registry(*skills: Skill):
+        mode = Mode("m", "identity", "identity", frozenset({"save_note"}), skills)
+        return mode.equip(build_registry(Store(), archive))
+
+    worn = [mode_registry(skill)]
+    m = manager(archive=archive, risk=lambda name: worn[0].risk(name))
+    exchange(m, "load", turn(("load_skill", skill.instructions, None), ("save_note", "saved: milk", None)))
+    worn[0] = mode_registry()
+    assert "load_skill" not in [spec.name for spec in worn[0].specs()]
+    m.change_system("NEW")
+
+    messages = m.restart("goal", open_run())
+    handoff = next(x for x in messages if is_handoff(x))
+    assert messages[0].content == "NEW"
+    assert done(handoff)[0].startswith("- load_skill")
+    assert produced(handoff) == ["- save_note: saved: milk"]
