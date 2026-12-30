@@ -16,14 +16,15 @@ python3 -m venv .venv                  # where ensurepip is missing or python3 i
 .venv/bin/python -m iris.llm_hello "Chi sei?"    # run (needs OPENAI_API_KEY, or for IRIS_PROVIDER=anthropic ANTHROPIC_API_KEY / an `ant auth login` sign-in); --verbose, --model, --identity
 .venv/bin/python -m iris.structured_hello "Ricordami di chiamare Marta"   # validated JSON answer (same credentials); --verbose, --model, --identity, --max-attempts
 .venv/bin/python -m iris.tools_hello "Scrivi a Marta che arrivo alle 8"   # one Turn with tools and approval (same credentials); --verbose, --model, --identity, --nega; asks on the terminal before a critical call
-.venv/bin/python -m iris.agent_hello "Cerca notizie su Python e salvale in una nota"   # one Run of the agent loop (same credentials); progress, stop reason and effects on stderr; --verbose, --model, --identity, --nega, --max-turns, --max-seconds, --max-tokens, --trace, --allegato FILE; exit 1 only when the Run stops as error
-.venv/bin/python -m iris.chat            # a Conversation at the terminal, one Run per line (same credentials); answers on stdout, the rest on stderr; !text protects a message, /attach file, /context, /memory, /save name, /saved, /exit; --resume NAME, --verbose, --model, --identity, --nega, --max-turns, --max-seconds, --max-tokens, --budget; Ctrl-C ends it with exit 0, but only denies at the approval question
+.venv/bin/python -m iris.agent_hello "Cerca notizie su Python e salvale in una nota"   # one Run of the agent loop (same credentials); progress, stop reason and effects on stderr; --verbose, --mode, --model, --identity, --nega, --max-turns, --max-seconds, --max-tokens, --trace, --allegato FILE; exit 1 only when the Run stops as error
+.venv/bin/python -m iris.chat            # a Conversation at the terminal, one Run per line (same credentials); answers on stdout, the rest on stderr; !text protects a message, /attach file, /context, /memory, /save name, /saved, /exit; --resume NAME, --verbose, --mode, --model, --identity, --nega, --max-turns, --max-seconds, --max-tokens, --budget; Ctrl-C ends it with exit 0, but only denies at the approval question
 .venv/bin/python -m iris.web             # the same Conversation in a local page, http://localhost:8700 (same credentials); only the address on stdout; critical calls asked in the page; --port, --verbose, --model, --identity, --max-turns, --max-seconds, --max-tokens, --budget; Ctrl-C ends it with the effects and exit 0
 .venv/bin/python -m iris.demo_pagina    # the page with a simulated model, no key, no network, http://localhost:8700; --port; Ctrl-C ends it with exit 0
 .venv/bin/python -m iris.demo_recupero  # correction loop demo, no key, no network; also: esempi, esaurito
 .venv/bin/python -m iris.demo_strumenti  # tools turn demo, no key, no network; also: approva, lettura, errore, segnaposto, chiedi
 .venv/bin/python -m iris.demo_ciclo  # agent loop demo, no key, no network; also: limite, diniego, errore, tempo, costo, chiedi
 .venv/bin/python -m iris.demo_contesto  # context demo, no key, no network: compaction off and on, one table (also written in docs/context.md); also: archivio, ripartenza, budget
+.venv/bin/python -m iris.demo_modi  # the two Modes, no key, no network: what the model receives in each, nothing read or written
 .venv/bin/python -m iris.demo_memoria  # memory demo, no key, no network, on a new temporary file; also: selettiva, utenti, ripresa
 .venv/bin/python -m iris.rag.ingest     # index the documents of documenti/ (needs OPENAI_API_KEY, sends the texts to OpenAI: only on request); FILE ... for these only, --anew for everything again; pages of PDFs and images go to the model, at most --max-pages (50)
 .venv/bin/python -m iris.rag.compare_chunking evals/chunking/documenti --questions evals/chunking/domande.jsonl --transcriptions evals/chunking/letture.json  # chunkings compared on tables, simulated, no key; --policy strategy:size:overlap, at least two; --live, without --transcriptions, asks the real model and embeddings: only on request
@@ -38,7 +39,7 @@ python3 -m venv .venv                  # where ensurepip is missing or python3 i
 
 Configuration: `OPENAI_API_KEY` (or `ANTHROPIC_API_KEY`, or an `ant auth login` sign-in, for
 `IRIS_PROVIDER=anthropic`), `IRIS_MODEL` (defaults per provider: `gpt-6-luna` for `openai`,
-`claude-opus-5-5` for `anthropic`), `IRIS_IDENTITY` (default `SOUL.md`), `IRIS_PROVIDER` (default
+`claude-opus-5-5` for `anthropic`), `IRIS_MODE` (default `personal`: the file of `modes/` with the Identity, the Skills and the Tools), `IRIS_IDENTITY` (default: the Identity of the Mode, which it replaces alone), `IRIS_PROVIDER` (default
 `openai`), `IRIS_MAX_TURNS` (default 8), `IRIS_MAX_SECONDS` and `IRIS_MAX_TOKENS` (default none), the
 limits of an agent run (whole numbers above 0, else `ConfigError`); `IRIS_CONTEXT_MAX_TOKENS` (default 100000, the budget of one request) and
 `IRIS_MAX_TOOL_RESULT_TOKENS` (default 2000, at least 500, the size above which a Tool result is archived); `IRIS_COMPACT_THRESHOLD` (default 0.8, a number from 0 to 1: the share of the budget above which the older conversation is to be summarised; 1 = off) and
@@ -60,7 +61,7 @@ an empty value counts as unset. See `README.md`.
   retry a failed run until it passes (a new attempt is a new row).
 - Runtime dependencies are limited to `openai`, `anthropic` (ADR-0003), `pydantic` v2 (ADR-0004:
   domain schemas and output validation), `jsonschema` (ADR-0005: tool arguments), `fastapi` and
-  `uvicorn` (ADR-0009: the page of `iris.web`), `langchain` and `langgraph` (ADR-0014: the loop), `deepagents` (ADR-0020: its frame) and `chromadb` (ADR-0015: the index of the documents) at exact
+  `uvicorn` (ADR-0009: the page of `iris.web`), `pyyaml` (ADR-0021: the front matter of the Skills), `langchain` and `langgraph` (ADR-0014: the loop), `deepagents` (ADR-0020: its frame) and `chromadb` (ADR-0015: the index of the documents) at exact
   versions, `pdfplumber`, with the `pypdfium2` it brings, and `pillow` (ADR-0017: PDFs and images), `reportlab`, `python-docx` and `markdown-it-py` (ADR-0019: the documents created); development ones to `pytest` and `httpx2`, which the
   test client of the server needs. No dotenv, no other agent framework.
 - Only `iris/harness/agent.py` (the minimal harness, and the Run on both) and `iris/harness/deep_agent.py` (the complete one,
@@ -71,6 +72,13 @@ an empty value counts as unset. See `README.md`.
   tracing stays off in the code. An upgrade is a change of its own, proven by `tests/test_loop.py`,
   `tests/test_deep_agent.py`, `tests/test_equivalence.py`, whose recorded outcomes are never rewritten to make it pass, and by the
   measure of `iris.runtime.compare_harness`.
+- Modes and Skills (Skills: ADR-0021): only `iris/modes.py` opens a Mode, that is turns its name into the prompt, the Skills
+  and the Tools (`open_mode`, `list_modes`); a command calls `Mode.equip` on its registry before it makes the gate and
+  the Context. A Mode never touches Owner, memory, Approval, Risk levels or limits. A new Tool goes into `KNOWN_TOOLS`
+  (`iris/tools/__init__.py`), and into the files of `modes/` that are to offer it. Only `iris/skills/` imports YAML, with
+  `safe_load`; nothing a Skill holds is run, and what the model writes is never used as a path. `iris/config/` imports
+  none of `iris.modes`, `iris.skills`, `iris.tools`. The four sections the shipped Identities share word for word (Rules,
+  Boundaries, What to remember, What you cannot do yet) change together.
 - Documents: only `iris/rag/index.py` imports Chroma, lazily and with its telemetry off; only
   `iris/rag/citations.py` says that a Citation holds. Reading an
   index never writes on the disk, and a rebuild goes aside until `commit`. The model finds a passage of the documents with
@@ -83,7 +91,8 @@ an empty value counts as unset. See `README.md`.
 - Fixed course contracts, never rename or change signatures: `LLMProvider.complete(messages,
   tools=None) -> LLMResponse` (`iris/harness/gateway.py`); `LLMResponse`, `ToolCall`, `Usage`
   (`iris/schemas/llm.py`); `load_system_prompt(identity_path: str) -> str`
-  (`iris/harness/prompt_loader.py`); `iris/llm_hello.py`; `SOUL.md`; `Note`, `Reminder`,
+  (`iris/harness/prompt_loader.py`); `Profile(name, identity_path, enabled_skills, enabled_tools)`, `load_profile(name)`
+  (`iris/config/profiles.py`); `iris/llm_hello.py`; `SOUL.md`; `Note`, `Reminder`,
   `Contact`, `AgentResponse` (`iris/schemas/domain.py`), `parse`, `parse_with_retry`,
   `OutputValidationError` (`iris/harness/output_parser.py`), `Store`
   (`iris/mock_backend/store.py`) and the seed (`iris/mock_backend/seed.py`); `ToolCall(id, name,
@@ -93,7 +102,8 @@ an empty value counts as unset. See `README.md`.
   `.execute(call)` (`iris/tools/registry.py`); `ApprovalGate.requires_approval(call)`,
   `.request(call)` (`iris/gates/approval.py`); `AgentLoop.run(user_message) -> AgentRun`
   (`iris/harness/loop.py`); `build_agent(tools, system_prompt, checkpointer)`, `Agent.invoke(messages) -> AgentRun`
-  (`iris/harness/agent.py`), `build_deep_agent(skills, tools, identity, mcp) -> Agent` (`iris/harness/deep_agent.py`); `TurnController.should_continue` (`iris/harness/turn_controller.py`);
+  (`iris/harness/agent.py`), `build_deep_agent(skills, tools, identity, mcp) -> Agent` (`iris/harness/deep_agent.py`: with `skills` it names them after the
+  identity and adds `load_skill` to `tools`; `mcp` is still refused); `TurnController.should_continue` (`iris/harness/turn_controller.py`);
   `StopReason`, `Turn`, `AgentRun` (`iris/schemas/run.py`); `ContextManager.build(run, extra=None)
   -> list[Message]`, `.compact(messages) -> list[Message]`, `.should_compact(messages) -> bool`,
   `.restart(goal, run) -> list[Message]` (`iris/harness/context_manager.py`); `ContextArchive.save(content, kind) -> str`

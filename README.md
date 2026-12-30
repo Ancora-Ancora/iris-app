@@ -84,7 +84,8 @@ cp .env.example .env     # then edit .env; it is git-ignored, never commit it
 | `OPENAI_API_KEY` | none (required for `openai`) | API key of the OpenAI provider |
 | `ANTHROPIC_API_KEY` | none | API key of the Anthropic provider; if unset, the Anthropic SDK's own credential chain applies (`ANTHROPIC_AUTH_TOKEN` in the environment, not in `.env`, or a sign-in made with `ant auth login`) |
 | `IRIS_MODEL` | per provider: `gpt-6-luna` for `openai`, `claude-opus-5-5` for `anthropic` | model name |
-| `IRIS_IDENTITY` | the project's `SOUL.md`, whatever the current directory | identity file; an explicit relative path is resolved against the current directory |
+| `IRIS_MODE` | `personal` | the Mode: which Identity, Skills and Tools, one file of `modes/` each (see [Modes and Skills](#modes-and-skills)) |
+| `IRIS_IDENTITY` | the Identity of the Mode (`SOUL.md` in `personal`), whatever the current directory | identity file, in place of the one of the Mode; an explicit relative path is resolved against the current directory |
 | `IRIS_PROVIDER` | `openai` | provider name in the gateway registry |
 | `IRIS_MAX_TURNS` | `8` | most turns of one agent run; a whole number above 0 |
 | `IRIS_MAX_SECONDS` | none | time limit of one agent run, in seconds; a whole number above 0 |
@@ -130,7 +131,7 @@ applies) or pass `--model`: a model name of one vendor is not valid for the othe
 
 ```bash
 .venv/bin/python -m iris.llm_hello "Chi sei?"
-.venv/bin/python -m iris.llm_hello --verbose "Chi sei?"      # provider, model, identity and tokens on stderr
+.venv/bin/python -m iris.llm_hello --verbose "Chi sei?"      # provider, model, Mode, identity and tokens on stderr
 .venv/bin/python -m iris.llm_hello --model gpt-6.1-sol "Chi sei?"
 .venv/bin/python -m iris.llm_hello --identity tests/fixtures/identity_a.md "Chi sei?"
 .venv/bin/python -m iris.llm_hello --identity tests/fixtures/identity_b.md "Chi sei?"
@@ -154,8 +155,8 @@ instructions for the answer's shape and the current local date and time with its
 weekday, so relative dates ("domani") can be resolved. If the answer does not conform, the model is
 asked again with the error, up to `--max-attempts` attempts in total (2 by default; a value below 1
 or not a number is a usage error, exit 2, and sends no request). `--model` and `--identity` work
-as for `llm_hello`; `--verbose` prints on stderr the provider, model and identity, then one line
-per attempt. When no valid answer comes within the limit, the command prints one `iris: no valid
+as for `llm_hello`; `--verbose` prints on stderr the provider, model, Mode and identity, then one
+line per attempt. When no valid answer comes within the limit, the command prints one `iris: no valid
 AgentResponse after N attempts (tokens ...): <last error>` line on stderr, nothing on stdout, and
 exits 1; other errors behave as for `llm_hello`.
 
@@ -169,7 +170,7 @@ Tools with approval (`02-tools-approval`): like `llm_hello`, it needs a provider
 ```
 
 Options: `--model` and `--identity` as for `llm_hello`; `--nega` denies every critical call without
-asking; `--verbose` prints on stderr the provider, model and identity, then one line per call
+asking; `--verbose` prints on stderr the provider, model, Mode and identity, then one line per call
 (`[call 1/1: set_reminder done]`). There is no option that approves: only a person who answers
 a question can approve. The question is shown on stderr, with the call's real effect, and only
 `y`, `yes`, `s`, `si` (or `sì`) followed by Enter approves; anything else, an empty line, end of
@@ -193,7 +194,8 @@ Agent loop (`03-agent-loop`): like `llm_hello`, it needs a provider and its key.
 .venv/bin/python -m iris.agent_hello --max-turns 3 --trace "Cerca notizie su Python"
 ```
 
-Options: `--model`, `--identity`, `--verbose` and `--nega` as for `tools_hello`; `--max-turns`,
+Options: `--model`, `--identity`, `--verbose` and `--nega` as for `tools_hello`; `--mode` chooses the
+Mode (see [Modes and Skills](#modes-and-skills)); `--max-turns`,
 `--max-seconds` and `--max-tokens` set the limits of the Run (they override `IRIS_MAX_TURNS`,
 `IRIS_MAX_SECONDS`, `IRIS_MAX_TOKENS`); `--trace` prints the whole Run as JSON on stderr. Standard
 output holds only the final answer. Standard error shows one `turn N: <tool> <status>, ...` line
@@ -241,7 +243,7 @@ printf 'Cerca notizie su Python\nRiassumile\n' | .venv/bin/python -m iris.chat
   ends the chat; for `/save` and `/saved` see below. Any other line
   made only of `/` and one word is reported as an unknown command and not sent; `/etc/hosts` or
   `/word and more` is a message. Blank lines are ignored.
-- Options: `--model`, `--identity`, `--nega`, `--max-turns`, `--max-seconds` and `--max-tokens` as
+- Options: `--mode`, `--model`, `--identity`, `--nega`, `--max-turns`, `--max-seconds` and `--max-tokens` as
   for `agent_hello`; `--budget` overrides `IRIS_CONTEXT_MAX_TOKENS`; `--verbose` prints also the
   measures after every answer. No option approves a critical call.
 - Standard output holds only the answers. Standard error shows the `turn N: ...` lines, `stop: ...`
@@ -456,7 +458,8 @@ Is it done, and is it right (`06-verification-b`):
   marker is never shown in an answer, only in the trace of a run, and everyday requests do not ask for it.
 - A case is a file of `evals/`: `id`, `input`, `kind` (`result`, `path` or `both`), `expectations`, `script`
   (the answers of the simulated model, not read with `--live`), and if needed `before` (earlier conversations),
-  `approve`, `verdicts` (of the simulated judge) and `documents` (name and text, indexed for the case alone). Expectations on the result: `contains`, `not_contains`,
+  `approve`, `verdicts` (of the simulated judge), `documents` (name and text, indexed for the case alone) and `mode` (the Mode
+  the case depends on; without it, the configured one). Expectations on the result: `contains`, `not_contains`,
   `stop_reason`, `outcome`, `judge`, `cites` (documents with a citation that holds), `dated` (a text allowed only with its date); on the path: `tools_used` (with success), `tools_not_used`, `tools_order`,
   `results_contain`, `max_turns`. Any other is an error. Each case runs on a new temporary file.
 - With the simulated model the suite proves the program, not the model: only `--live` does that. A case that
@@ -612,6 +615,76 @@ Mock backend: the same operations give the same results, no key needed.
 .venv/bin/python -m iris.mock_backend             # runs a fixed sequence twice; prints "Identical results: True"
 ```
 
+## Modes and Skills
+
+A **Mode** says which Identity IRIS has, which Skills it can load and which Tools it may use, and
+nothing else: the Owner, what IRIS remembers, the approvals, the risk of each Tool and the limits are
+the same in every Mode. Two ship, one file of `modes/` each: `personal`, the default (Skills
+`journal` and `shopping-list`), and `professional` (Identity `SOUL.professional.md`, Skills
+`meeting-notes` and `document-brief`).
+
+```bash
+.venv/bin/python -m iris.demo_modi                                   # no key, no network: the same two requests in both Modes
+.venv/bin/python -m iris.agent_hello --mode professional "Sistema questi appunti: ..."   # needs a key
+.venv/bin/python -m iris.chat --mode professional                    # needs a key
+```
+
+The demo shows, for a request that calls for a Skill and one that does not, what its scripted model
+receives: the Identity and the first line of its tone, the Skills named, the one loaded, and the
+tokens of the first request with the names alone and with every Skill whole. It reads neither the
+environment nor `.env`, and keeps nothing.
+
+**Choosing one**: `IRIS_MODE`, or `--mode` in `agent_hello` and `chat`, with the precedence of the
+other settings. `--identity` and `IRIS_IDENTITY` still win over the Identity of the Mode, whose
+Skills and Tools stay. `agent_hello`, `chat` and the evaluation suite work in the whole Mode;
+`llm_hello` and `structured_hello` take its Identity, `tools_hello` its Identity and Tools, and none
+of the three names a Skill. With `--verbose` the commands name the Mode. A saved Conversation taken
+up with `--resume` goes on in the Mode in use now.
+
+**Writing a Mode**: a file `modes/<name>.toml`, the name made of lowercase letters, digits and
+hyphens, with these three keys, all needed and no other:
+
+```toml
+identity = "SOUL.md"                  # a file, from the root of the project
+skills = ["shopping-list"]            # folders of iris/skills/; may be empty
+tools = ["recall", "save_note"]       # what it may use; may be empty
+```
+
+`tools` takes among `recall`, `search_web`, `save_note`, `set_reminder`, `send_message`, `remember`,
+`update_profile`, `search_docs`, `read_document` and `crea_documento`. A Tool left out is not offered
+to the model. `read_archive`, and `load_skill` when the Mode has Skills, come by themselves and are
+not listed. No code changes. A file that cannot be read, a key missing or unknown, a name listed
+twice, a Skill or Tool that is not there, or an Identity that cannot be read: the command prints one
+`iris: ` line and exits 1 before any request.
+
+**Writing a Skill**: **read a Skill before you enable it: IRIS trusts it as it trusts its
+Identity.** A Skill is a folder `iris/skills/<name>/` with a `SKILL.md` in the form of the Agent
+Skills standard, and it is enabled by listing its name in a Mode.
+
+```markdown
+---
+name: shopping-list
+description: >-
+  What it does and when to use it, with a request or two as the person would say them.
+---
+
+# The instructions, in Markdown
+```
+
+- `name` is that of the folder, at most 64 characters; `description` is not blank, at most 1024; the
+  instructions are not empty; the files are UTF-8.
+- Every request names the enabled Skills with their descriptions, and no more: the model loads the
+  instructions with `load_skill` when a task calls for them. The description is what it decides by.
+- Longer texts go in files directly in `resources/`, loaded one at a time by name: name them in the
+  instructions where they are needed. Links, hidden files, folders and names that differ only by case
+  are not resources.
+- Other keys of the front matter, `allowed-tools` among them, are accepted and ignored: a Skill gives
+  no permission, and a critical call is still asked to you. Scripts are never run.
+- A loaded Skill is a Tool result like any other: one above `IRIS_MAX_TOOL_RESULT_TOKENS` is archived
+  and read in part with `read_archive`, so keep the instructions short.
+- Only the enabled Skills of the Mode are read; one that cannot be read stops a command that works in
+  the whole Mode.
+
 ## Tests
 
 ```bash
@@ -651,8 +724,8 @@ Course spec: `spec-00_first_contact.md` (change `00-first-contact`).
 | R3 / AC3 | canonical response: content, tool calls, usage, finish reason | `iris/schemas/llm.py`, translation in `iris/providers/openai_provider.py` | `tests/test_schemas.py::test_response_holds_content_usage_and_finish`, `tests/test_openai_provider.py::test_completed_answer_normalized`, `::test_truncated_maps_to_length`, `::test_filtered_maps_to_content_filter`, `::test_unknown_status_maps_to_other` |
 | R4 / AC4 | identity from a versioned file into the system prompt | `iris/harness/prompt_loader.py`, `SOUL.md` | `tests/test_prompt_loader.py`, `tests/test_identity_files.py`, `tests/test_llm_hello.py::test_identity_content_in_system_prompt` |
 | R5 / AC5 | replacing the identity changes behaviour, same code (PERSONALE vs UFFICIO) | `tests/fixtures/identity_a.md`, `identity_b.md` | `tests/test_llm_hello.py::test_two_identities_two_prompts`, `::test_edited_identity_picked_up`, `::test_identity_override`; live: `tests/live/test_live.py::test_ac5_markers` |
-| R6 / AC6 | credentials and settings from configuration, none in the repo | `iris/config.py`, `.env.example`, `.gitignore` | `tests/test_config.py`, `tests/test_repository.py`, `tests/test_llm_hello.py::test_starts_from_env_file`, `::test_no_key_anywhere`, `tests/test_openai_provider.py::test_missing_key_fails_before_client` |
-| `anthropic-provider` | Anthropic provider, per-provider settings, live runs per provider | `iris/providers/anthropic_provider.py`, `iris/config.py`, `tests/live/` | `tests/test_anthropic_provider.py`, `tests/test_config.py`, `tests/test_llm_hello.py`, `tests/test_live_collection.py` |
+| R6 / AC6 | credentials and settings from configuration, none in the repo | `iris/config/`, `.env.example`, `.gitignore` | `tests/test_config.py`, `tests/test_repository.py`, `tests/test_llm_hello.py::test_starts_from_env_file`, `::test_no_key_anywhere`, `tests/test_openai_provider.py::test_missing_key_fails_before_client` |
+| `anthropic-provider` | Anthropic provider, per-provider settings, live runs per provider | `iris/providers/anthropic_provider.py`, `iris/config/`, `tests/live/` | `tests/test_anthropic_provider.py`, `tests/test_config.py`, `tests/test_llm_hello.py`, `tests/test_live_collection.py` |
 
 Course spec: `spec-01_structured_output.md` (change `01-structured-output`). The acceptance
 criteria proven against a real model cite the live tests.
@@ -695,7 +768,7 @@ and not yet run.
 | R1 / AC1 | a Run asks, handles the calls, feeds the outcomes back and repeats until it stops | `iris/harness/agent.py`, `iris/harness/tool_turn.py` (`handle_calls`) | `tests/test_loop.py` (`test_two_step_task_completes_in_three_turns`, `test_third_request_holds_the_whole_conversation_in_order`, `test_answer_at_once_is_one_turn`), `tests/test_agent_hello.py::test_task_completed`; live: `tests/live/test_live_loop.py::test_two_step_task` |
 | R2 / AC7 | the loop holds no rule on the request; the model proposes, the loop decides only whether a call runs | `iris/harness/agent.py` | `tests/test_loop_degenerate.py` (`test_same_request_different_proposals_run_each_models_tools`, `test_the_request_is_only_passed_on`), `tests/test_loop.py::test_loop_reaches_tools_only_through_handle_calls`, `tests/test_tool_turn.py::test_only_handle_calls_executes_tools` |
 | R3 / AC3 | every Run ends with exactly one of six Stop reasons | `iris/schemas/run.py`, `iris/harness/agent.py` | `tests/test_run.py::test_stop_reason_values`, `tests/test_loop.py::test_every_stop_reason_is_reachable`, `tests/test_demo_ciclo.py::test_each_stop_reason` |
-| R4 / AC2, AC3 | limits of turns (always), seconds and tokens, checked before each request | `iris/harness/turn_controller.py`, `iris/config.py` | `tests/test_turn_controller.py`, `tests/test_loop.py` (`test_max_turns_three_with_endless_search`, `test_max_seconds_stops_before_the_second_request`, `test_max_tokens_stops_after_first_answer`, `test_no_time_or_token_limit_lets_a_long_run_finish`), `tests/test_loop_degenerate.py` (`test_model_repeating_the_same_call_stops_at_max_turns`, `test_model_alternating_two_calls_stops_at_max_turns`), `tests/test_config.py` |
+| R4 / AC2, AC3 | limits of turns (always), seconds and tokens, checked before each request | `iris/harness/turn_controller.py`, `iris/config/` | `tests/test_turn_controller.py`, `tests/test_loop.py` (`test_max_turns_three_with_endless_search`, `test_max_seconds_stops_before_the_second_request`, `test_max_tokens_stops_after_first_answer`, `test_no_time_or_token_limit_lets_a_long_run_finish`), `tests/test_loop_degenerate.py` (`test_model_repeating_the_same_call_stops_at_max_turns`, `test_model_alternating_two_calls_stops_at_max_turns`), `tests/test_config.py` |
 | R5 / AC5, AC6 | a critical call is approved inside the loop; a denial is declared not done | `iris/harness/agent.py`, `iris/gates/approval.py` | `tests/test_loop.py` (`test_message_proposed_at_turn_two_and_denied_is_not_sent`, `test_denial_ends_with_a_request_without_tools`, `test_denial_at_last_turn_still_sends_final_request`), `tests/test_agent_hello.py::test_deny_without_asking`; live: `tests/live/test_live_loop.py::test_denied_message` |
 | R6 / AC4, AC8 | a trace of each Turn and of the Run, with a `run_id` and times from an injectable clock | `iris/schemas/run.py`, `iris/harness/agent.py` | `tests/test_run.py`, `tests/test_loop.py` (`test_trace_fields_per_turn_and_summed_usage`, `test_two_runs_differ_and_duration_is_end_minus_start`, `test_fixed_clock_gives_that_instant_for_both_times`), `tests/test_agent_hello.py::test_trace` |
 | R7 | an honest end: the program writes the final answer on a limit, an error or an incomplete answer | `iris/harness/agent.py` | `tests/test_loop.py` (`test_provider_error_after_two_turns_keeps_them`, `test_length_without_calls_is_an_error_with_partial_text`, `test_max_turns_two_lists_both_searches`, `test_denial_then_provider_error_gives_fixed_text`) |
@@ -715,7 +788,7 @@ yet run.
 | R2 / AC12 | stable prefix: identity and always-present texts first and unchanged; the date opens the person's message | `iris/harness/context_manager.py`, `iris/harness/now.py` | `tests/test_context_manager.py` (`test_identity_pinned_and_always_include`, `test_measures_reuse`), `tests/test_loop.py::test_every_request_holds_the_date_of_the_clock_in_the_persons_message` |
 | R11 / AC13 | sixth Tool `read_archive`, read-only, in the agent loop only | `iris/tools/read_archive.py` | `tests/test_read_archive.py` |
 | R5 | at most 5 extra items before the person's message, the last dropped first when short | `iris/harness/context_manager.py` | `tests/test_context_manager.py` (`test_extra_items_before_the_user_message`, `test_extra_dropped_from_the_last_over_budget`) |
-| R6 / AC6 | budget, result threshold and always-present texts are values of the policy | `iris/schemas/context.py`, `iris/config.py` | `tests/test_context_schemas.py`, `tests/test_config.py` (`test_context_limits_defaults`, `test_result_threshold_below_minimum`) |
+| R6 / AC6 | budget, result threshold and always-present texts are values of the policy | `iris/schemas/context.py`, `iris/config/` | `tests/test_context_schemas.py`, `tests/test_config.py` (`test_context_limits_defaults`, `test_result_threshold_below_minimum`) |
 | R7 | measures of each request and of the Run | `iris/schemas/context.py`, `iris/harness/context_manager.py` | `tests/test_context_manager.py` (`test_measures_reuse`, `test_tools_count_and_failed_build_adds_no_measure`) |
 | R9 / AC8 | no request over the budget: an explicit error, the Run stops (`error`, or `denied` after a Denial) | `iris/harness/context_manager.py`, `iris/harness/agent.py` | `tests/test_context_manager.py::test_budget_exact_and_one_less`, `tests/test_loop.py` (`test_identity_over_budget_sends_nothing`, `test_second_request_over_budget_keeps_the_first_turn`, `test_limits_are_checked_before_the_context_is_built`, `test_denial_then_final_request_over_budget_stops_denied`) |
 | R10 / AC9, AC14 | an oversized result is archived once and replaced by an Excerpt | `iris/harness/context_manager.py`, `iris/harness/context_archive.py` | `tests/test_context_manager.py` (`test_threshold_is_strict`, `test_excerpt_text_and_follow_on_read`, `test_five_builds_one_save_and_prefix_counts_excerpt`), `tests/test_loop.py::test_archive_holds_one_copy_of_a_large_result` |
@@ -723,7 +796,7 @@ yet run.
 | token estimate | `ceil(UTF-8 bytes / 3)`, one rule | `iris/harness/tokens.py` | `tests/test_tokens.py` |
 | failed archiving | an archive that fails changes nothing: the result stays whole | `iris/harness/context_manager.py` | `tests/test_context_manager.py::test_failing_save_keeps_whole_warns_and_retries` |
 | results that can be sent | unpaired surrogates in a Tool result become `U+FFFD` | `iris/tools/registry.py` | `tests/test_registry.py::test_lone_surrogates_in_a_result_become_replacement_characters`, `tests/test_tool_turn.py::test_second_request_encodes_when_a_tool_returns_a_surrogate` |
-| context limits | `IRIS_CONTEXT_MAX_TOKENS`, `IRIS_MAX_TOOL_RESULT_TOKENS` (minimum 500), `IRIS_COMPACT_THRESHOLD`, `IRIS_KEEP_RECENT`, named in errors | `iris/config.py` | `tests/test_config.py` |
+| context limits | `IRIS_CONTEXT_MAX_TOKENS`, `IRIS_MAX_TOOL_RESULT_TOKENS` (minimum 500), `IRIS_COMPACT_THRESHOLD`, `IRIS_KEEP_RECENT`, named in errors | `iris/config/` | `tests/test_config.py` |
 | context measures | `agent_hello --verbose` and `--trace` show the measures | `iris/agent_hello.py` | `tests/test_agent_hello.py` (`test_verbose_shows_the_context_measures`, `test_trace_holds_the_measures`, `test_restart_in_the_measures_and_the_trace`, `test_context_over_budget`) |
 | context demo | `iris.demo_contesto` with a scripted model: no argument compares compaction off and on over the 30 exchanges (table, first fact lost, its archive reference; the table is in `docs/context.md`); `archivio` an archived result read back in part; `ripartenza` a Restart with its Handoff; `budget` a request stopped by the budget | `iris/demo_contesto.py`, `docs/context.md` | `tests/test_demo_contesto.py` (`test_default_compares_the_configurations_in_one_table`, `test_default_names_the_lost_fact_and_the_archive_holds_it`, `test_restart_shows_the_handoff_and_the_measures`, `test_the_document_holds_the_output_of_the_demo`) |
 | compaction and Restart in the command | `agent_hello` builds the manager with `context_policy(settings)`, the summary request and the risk of each Tool | `iris/agent_hello.py` | `tests/test_agent_hello.py` (`test_compaction_is_shown_only_with_verbose`, `test_restart_is_shown_once_by_default`) |
@@ -774,4 +847,9 @@ yet run.
 | 08-multimodal-b, page | view `File`, documents created under an answer, their download | `iris/web/server.py`, `iris/web/view.py`, `iris/web/static/` | `tests/test_web_files.py` |
 | 09-deep-agent-skills R1, R2 / AC1, AC2, AC9, AC10, AC14 | the loop runs on `create_deep_agent` with the same behaviour, tools, approval, limits and traces; the parts of deepagents stay off; the suite can run on the minimal harness | `iris/harness/deep_agent.py`, `iris/harness/agent.py`, `iris/harness/loop.py`, `iris/runtime/verification.py` | `tests/test_deep_agent.py`, `tests/test_loop.py`, `tests/test_equivalence.py`, `tests/test_suite_command.py` |
 | 09-deep-agent-skills R15 / AC24 | the tokens of the context measured on both harnesses, with the report of the migration | `iris/runtime/compare_harness.py`, `docs/harness-migration.md`, `docs/harness-before.json` | `tests/test_compare_harness.py` |
+| 09-deep-agent-skills R6 / AC6 | a Mode is one file with its Identity, Skills and Tools; changing or adding one changes no code; a broken one is refused | `iris/config/profiles.py`, `iris/modes.py`, `modes/` | `tests/test_profiles.py`, `tests/test_modes.py`, `tests/test_config.py` |
+| 09-deep-agent-skills R7 / AC5, AC9 | two Modes ship and answer apart; memory, approvals and the saved Conversation stay | `modes/`, `SOUL.professional.md`, `iris/agent_hello.py`, `iris/chat.py` | `tests/test_shipped_modes.py`, `tests/test_agent_hello.py` (`test_two_modes_two_answers`, `test_the_memory_is_the_same_in_both_modes`, `test_a_message_is_approved_in_both_modes`), `tests/test_saved_chat.py::test_saved_in_one_mode_and_resumed_in_another` |
+| 09-deep-agent-skills R3 | Skills in the form of the standard, read as text; `allowed-tools` and scripts do nothing | `iris/skills/` | `tests/test_skills.py`, `tests/test_shipped_modes.py`, `tests/test_modes.py::test_allowed_tools_of_a_skill_changes_no_tool_and_no_approval` |
+| 09-deep-agent-skills R4 / AC3, AC4 | the request names the Skills; instructions and resources only when loaded | `iris/skills/`, `iris/tools/load_skill.py`, `iris/modes.py`, `iris/harness/deep_agent.py` | `tests/test_agent_hello.py` (`test_a_skill_is_loaded_only_when_asked_for`, `test_a_request_that_needs_no_skill_holds_no_instructions`), `tests/test_skills.py`, `tests/test_deep_agent.py`, `evals/08-lista-della-spesa.json`, `evals/09-promemoria-senza-skill.json` |
+| Modes demo | `iris.demo_modi` with a scripted model: what the model receives in each Mode, and what naming the Skills saves | `iris/demo_modi.py` | `tests/test_demo_modi.py` |
 | 07-framework-rag-b, page | view `Conoscenza`, sources under an answer | `iris/web/view.py`, `iris/web/static/` | `tests/test_web_knowledge.py` |
