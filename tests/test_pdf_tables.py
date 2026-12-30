@@ -743,6 +743,21 @@ def test_a_table_that_begins_with_a_piece_that_cannot_be_rebuilt():
     assert second == written(EMPTY, MORE)
 
 
+WRITTEN_AGAIN = {
+    "plain, after a table that cannot be rebuilt": (lambda: grid(AREA).line(190, 142, 215, 142), (), EMPTY, [HEADINGS, *MORE]),
+    "bold, after a table that cannot be rebuilt": (lambda: grid(AREA, bold=(0,)).line(190, 142, 215, 142), (0,), HEADINGS, MORE),
+    "plain, after the headings alone at the foot": (lambda: grid([HEADINGS], y=780), (), HEADINGS, MORE),
+}
+
+
+@pytest.mark.parametrize(("draw", "bold", "headings", "rows"), WRITTEN_AGAIN.values(), ids=WRITTEN_AGAIN)
+def test_headings_written_again_after_a_first_page_left_as_text(draw, bold, headings, rows):
+    """A table that cannot be rebuilt where it begins hands over no first row to compare with; the headings alone at the foot are one."""
+    first, second = whole_and_alone(draw(), grid([HEADINGS, *MORE], bold=bold))
+    assert "|" not in first
+    assert second == written(headings, rows)
+
+
 @pytest.mark.parametrize(("bold", "headings", "rows"), [((), EMPTY, [HEADINGS, *MORE]), ((0,), HEADINGS, MORE)])
 def test_a_page_before_that_cannot_be_read(bold, headings, rows):
     """The bold font of the first page is declared of a kind that needs parts it has not."""
