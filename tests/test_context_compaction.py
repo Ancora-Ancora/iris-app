@@ -8,10 +8,14 @@ from iris.harness.context_archive import ContextArchive
 from iris.harness.context_manager import ContextManager
 from iris.harness.gateway import ProviderError
 from iris.harness.tokens import message_tokens, tools_tokens
+from iris.mock_backend.store import Store
+from iris.modes import Mode
 from iris.schemas.context import ContextBudgetExceeded, ContextPolicy, Message
 from iris.schemas.llm import LLMResponse, ToolCall, Usage
 from iris.schemas.run import AgentRun, StopReason, Turn
 from iris.schemas.tools import RiskLevel, ToolResult
+from iris.skills import Skill
+from iris.tools import build_registry
 
 AT = datetime.fromisoformat("2026-12-18T10:00:00+01:00")
 TOOLS = [{"type": "function", "function": {"name": "a", "parameters": {}}}]
@@ -478,3 +482,48 @@ def test_compaction_is_logged_as_info(caplog):
     assert caplog.records[0].getMessage() == (
         f"compaction: 11 messages archived as arc-1, summary of about {message_tokens(messages[1])} tokens"
     )
+
+
+# --- a change of Mode, and Skills ---
+
+JOURNAL = Skill("journal", "Writes a page of diary.", "Ask three questions, then write the page." + PAD, {})
+
+
+def mode_registry(archive: ContextArchive, *tools: str, skills: tuple[Skill, ...] = ()):
+    mode = Mode("m", "identity", "identity", frozenset(tools), skills)
+    return mode.equip(build_registry(Store(), archive))
+
+
+def test_a_message_sent_stays_word_for_word_in_a_mode_that_cannot_send():
+    archive = ContextArchive()
+    worn = [mode_registry(archive, "send_message")]
+    m = manager(Model(), archive=archive, risk=lambda name: worn[0].risk(name))
+    sent = turn(("send_message", "sent to Marta: I am on my way", None))
+    exchange(m, "send", sent)
+    worn[0] = mode_registry(archive, "save_note")
+    assert "send_message" not in [spec.name for spec in worn[0].specs()]
+    m.change_system("NEW")
+    talk(m, 0, 8)
+    messages = ask(m)
+    assert m.measures.compactions == 1 and messages[0].content == "NEW"
+    call = next(x for x in messages if x.tool_calls)
+    assert call.tool_calls == sent.proposed_calls
+    assert messages[messages.index(call) + 1].content == "sent to Marta: I am on my way"
+
+
+def test_a_skill_loaded_again_after_a_compaction_is_whole():
+    archive = ContextArchive()
+    registry = mode_registry(archive, skills=(JOURNAL,))
+    load = ToolCall("1-0", "load_skill", '{"name": "journal"}')
+    first = registry.execute(load)
+    assert first.content == JOURNAL.instructions
+    m = manager(Model(), archive=archive, risk=registry.risk)
+    exchange(m, "load", turn(("load_skill", first.content, None)))
+    talk(m, 0, 8)
+    m.start("again", at=AT)
+    compacted = m.build(open_run())
+    assert m.measures.compactions == 1
+    assert not any(JOURNAL.instructions in x.content for x in compacted)
+    again = registry.execute(load)
+    messages = m.build(open_run(Turn(1, [load], [again], None)))
+    assert messages[-1].content == JOURNAL.instructions

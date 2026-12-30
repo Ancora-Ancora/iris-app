@@ -75,6 +75,7 @@ class Exchange:
     current: tuple[Outcome, ...] = ()  # the Turn in progress, in call order
     limits: Limits | None = None  # those its Run had
     attachments: tuple[str, ...] = ()  # the names of the files sent with it
+    mode: str | None = None  # the Mode it was pursued in; None for one saved before Modes
 
     @property
     def ended(self) -> bool:

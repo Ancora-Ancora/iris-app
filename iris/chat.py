@@ -107,11 +107,13 @@ class _Conversation:
         archive: ContextArchive,
         limits: Limits,
         found: Checkpoint | None,
+        mode: str,
     ) -> None:
         self._states = states
         self._context = context
         self._archive = archive
         self._limits = limits
+        self._mode = mode  # the one in use, not that of a Conversation taken up again
         self._name = None if found is None else found.state.session_id
         # When each name of this Conversation was last saved here.
         self._saved_at = {} if found is None else {found.state.session_id: found.state.updated_at}
@@ -122,7 +124,10 @@ class _Conversation:
 
     def add(self, request: str, protected: bool, run: AgentRun, attached: tuple[str, ...]) -> None:
         self._exchanges.append(
-            Exchange(request, protected, tuple(run.turns), run, limits=self._limits, attachments=attached)
+            Exchange(
+                request, protected, tuple(run.turns), run,
+                limits=self._limits, attachments=attached, mode=self._mode,
+            )  # fmt: skip
         )
 
     def sources(self, run: AgentRun) -> list[str]:
@@ -215,7 +220,7 @@ def _open(
         profile=kept.memory.profile_text,
     )
     limits = Limits(settings.max_turns, settings.max_seconds, settings.max_tokens)
-    conversation = _Conversation(kept.states, context, archive, limits, found)
+    conversation = _Conversation(kept.states, context, archive, limits, found, mode.name)
     controller = TurnController(settings.max_turns, settings.max_seconds, settings.max_tokens)
     loop = AgentLoop(
         provider, registry, gate, context, controller=controller, on_turn=print_turn, model=settings.model,

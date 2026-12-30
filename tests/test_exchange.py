@@ -26,6 +26,21 @@ def test_a_request_without_a_run_is_left_out():
     assert read_exchanges(exchanges_as_text([failed, Exchange("b")])) == () == read_exchanges(None)
 
 
+def test_a_record_saved_before_the_modes_opens_with_none():
+    text = (
+        '[{"request": "Ciao", "protected": false, "turns": [], "run": null, "failure": null, "compacted": false,'
+        ' "restarted": false, "asked": [], "current": [], "limits": null, "attachments": []}]'
+    )
+    (found,) = read_exchanges(text)
+    assert (found.request, found.mode) == ("Ciao", None)
+
+
+def test_each_request_comes_back_with_its_mode():
+    exchanges = (Exchange("a", run=RUN, mode="personal"), Exchange("b", run=RUN, mode="professional"))
+    text = exchanges_as_text(exchanges).replace("\ud800", "?")
+    assert [e.mode for e in read_exchanges(text)] == ["personal", "professional"]
+
+
 @pytest.mark.parametrize("text", ["", "{", "[{}]", "3"])
 def test_a_record_that_cannot_be_read(text):
     with pytest.raises(DatabaseError):
