@@ -524,6 +524,10 @@ Demo of the page: the same page with a simulated model, so it needs no key and n
   cited, of an image only the name is told. The documents created are in a folder thrown away at the
   end. Any other text gets an answer that says it is simulated. Each step takes a second, so that it
   can be followed.
+- One request loads a Skill: the shopping list in `personal`, the minutes of a meeting in
+  `professional`. Pass to the other Mode in `Impostazioni` and send it again: the other Skill is loaded
+  and the answer is written in the way of that Mode. The demo starts in `personal` whatever your
+  `IRIS_MODE` and `IRIS_IDENTITY` say.
 - The Context budget is small: once the first seven requests are sent, in any order, the older
   messages are summarised and the page says so. Ctrl-C ends it with exit 0.
 
@@ -545,10 +549,18 @@ provider and its key, as the chat does.
   attesa` holds the message waiting for your answer, `Archivio` the reminders and notes of the
   conversation, `Posta in uscita` its messages, sent and not sent; both list also
   what was kept before this conversation. `Memoria` shows the Profile and the latest fifty Memories,
-  `Conoscenza` the indexed documents with their dates, both read only. `File` lists the files
+  `Conoscenza` the indexed documents with their dates, both read only. `Impostazioni` shows the Modes and
+  the one in use, and how the ruled tables of PDFs are read. `File` lists the files
   of the folder where IRIS creates documents, yours too if you put any there, the newest first and at most 200, each
   with `Scarica`; the documents created are also under the answer that made them. Each has its own address (`#attesa`, `#archivio`, `#posta`, `#memoria`, `#conoscenza`, `#file`, `#esecuzioni`, `#valutazioni`), so Back works. On a phone the menu opens from the button at
   the top.
+- `Impostazioni` changes the Mode of the open conversation, from the next request: messages, `Archivio`,
+  memory and approvals stay (see [Modes and Skills](#modes-and-skills)). The name of the Mode is at the
+  top of the page, and a line in the thread marks where it changed. A change is refused while IRIS works
+  or waits for your answer, while the conversation could not be saved, or for a Mode that cannot be read.
+- The choice is kept in `IRIS_DB` for the Owner and holds when the command starts again. `--mode` and
+  `IRIS_MODE` win over it, at each start; a kept Mode that cannot be used any more gives one warning and
+  the default one.
 - `Allega` chooses up to 4 images or PDFs for the next request; their names are above the box, each with a button that
   removes it. A file leaves the browser only when the request is sent, and a refusal leaves text and files where they were.
 - `Tema` goes from the system's theme to the light one and to the dark one. The theme and the closed
@@ -561,9 +573,9 @@ provider and its key, as the chat does.
 - Who can use the page: any program and any user of this computer, with no password. No other
   device can: the command listens only on `127.0.0.1`, no option changes that, and requests that
   come from the pages of other sites are refused.
-- Options: `--model`, `--identity`, `--max-turns`, `--max-seconds`, `--max-tokens` and `--budget` as
+- Options: `--mode`, `--model`, `--identity`, `--max-turns`, `--max-seconds`, `--max-tokens` and `--budget` as
   for the chat; `--port`, a whole number from 1024 to 65535 (default 8700), has no variable in the
-  environment. `--verbose` prints on standard error the provider, model and identity, the status of
+  environment. `--verbose` prints on standard error the provider, model, Mode and identity, the status of
   each call and, after each Run, `stop: ...` and the measures of the Context.
 - Standard output holds only the address. Without `--verbose` standard error shows the warnings on
   the Context, as in the chat, and unexpected faults. Requests, answers and the text of a provider's
@@ -634,9 +646,11 @@ receives: the Identity and the first line of its tone, the Skills named, the one
 tokens of the first request with the names alone and with every Skill whole. It reads neither the
 environment nor `.env`, and keeps nothing.
 
-**Choosing one**: `IRIS_MODE`, or `--mode` in `agent_hello` and `chat`, with the precedence of the
-other settings. `--identity` and `IRIS_IDENTITY` still win over the Identity of the Mode, whose
-Skills and Tools stay. `agent_hello`, `chat` and the evaluation suite work in the whole Mode;
+**Choosing one**: `IRIS_MODE`, or `--mode` in `agent_hello`, `chat` and `iris.web`, with the precedence of
+the other settings. In the page, `Impostazioni` changes it while IRIS runs; that choice is kept for the
+page alone, for when no `--mode` nor `IRIS_MODE` says otherwise, and the terminal does not follow it.
+`--identity` and `IRIS_IDENTITY` still win over the Identity of the Mode, in every Mode, whose
+Skills and Tools stay. `agent_hello`, `chat`, `iris.web` and the evaluation suite work in the whole Mode;
 `llm_hello` and `structured_hello` take its Identity, `tools_hello` its Identity and Tools, and none
 of the three names a Skill. With `--verbose` the commands name the Mode. A saved Conversation taken
 up with `--resume` goes on in the Mode in use now.
@@ -673,7 +687,8 @@ description: >-
 
 - `name` is that of the folder, at most 64 characters; `description` is not blank, at most 1024; the
   instructions are not empty; the files are UTF-8.
-- Every request names the enabled Skills with their descriptions, and no more: the model loads the
+- Every request of a command that works in the whole Mode names the enabled Skills with their
+  descriptions, and no more (`llm_hello`, `structured_hello` and `tools_hello` name none): the model loads the
   instructions with `load_skill` when a task calls for them. The description is what it decides by.
 - Longer texts go in files directly in `resources/`, loaded one at a time by name: name them in the
   instructions where they are needed. Links, hidden files, folders and names that differ only by case
@@ -851,5 +866,7 @@ yet run.
 | 09-deep-agent-skills R7 / AC5, AC9 | two Modes ship and answer apart; memory, approvals and the saved Conversation stay | `modes/`, `SOUL.professional.md`, `iris/agent_hello.py`, `iris/chat.py` | `tests/test_shipped_modes.py`, `tests/test_agent_hello.py` (`test_two_modes_two_answers`, `test_the_memory_is_the_same_in_both_modes`, `test_a_message_is_approved_in_both_modes`), `tests/test_saved_chat.py::test_saved_in_one_mode_and_resumed_in_another` |
 | 09-deep-agent-skills R3 | Skills in the form of the standard, read as text; `allowed-tools` and scripts do nothing | `iris/skills/` | `tests/test_skills.py`, `tests/test_shipped_modes.py`, `tests/test_modes.py::test_allowed_tools_of_a_skill_changes_no_tool_and_no_approval` |
 | 09-deep-agent-skills R4 / AC3, AC4 | the request names the Skills; instructions and resources only when loaded | `iris/skills/`, `iris/tools/load_skill.py`, `iris/modes.py`, `iris/harness/deep_agent.py` | `tests/test_agent_hello.py` (`test_a_skill_is_loaded_only_when_asked_for`, `test_a_request_that_needs_no_skill_holds_no_instructions`), `tests/test_skills.py`, `tests/test_deep_agent.py`, `evals/08-lista-della-spesa.json`, `evals/09-promemoria-senza-skill.json` |
+| 09-deep-agent-skills R6 / AC9, page | `Impostazioni` shows the Modes and changes that of the open Conversation; the choice is kept, and `--mode` or `IRIS_MODE` wins over it | `iris/web/`, `iris/kept.py`, `iris/live_conversation.py` | `tests/test_web_server.py`, `tests/test_web_view.py`, `tests/test_web_static.py`, `tests/test_web_command.py`, `tests/test_web_saved.py`, `tests/test_kept.py` |
+| Page demo, Modes | the demo of the page loads a Skill and answers in the way of the Mode in use | `iris/demo_pagina.py` | `tests/test_demo_pagina.py` |
 | Modes demo | `iris.demo_modi` with a scripted model: what the model receives in each Mode, and what naming the Skills saves | `iris/demo_modi.py` | `tests/test_demo_modi.py` |
 | 07-framework-rag-b, page | view `Conoscenza`, sources under an answer | `iris/web/view.py`, `iris/web/static/` | `tests/test_web_knowledge.py` |

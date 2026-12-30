@@ -21,6 +21,7 @@ from iris.workspace.workspace import Workspace
 from tests.fakes import Answering
 
 HERE = "http://localhost:8700"
+MODES = ("personal", "professional")
 RECIPE, REMINDER, MESSAGE, ENDLESS, FAILURE, STORY, RECIPE_AND_MESSAGE = demo.REQUESTS
 
 
@@ -38,9 +39,21 @@ def answering_live(approve: bool = False):
     return spawn.live
 
 
+def page_of(live, **options) -> TestClient:
+    """The page of `live` with the settings the demo serves, so that its Mode can be changed."""
+    app = create_app(live, 8700, settings=demo.demo_settings(), **options)
+    return TestClient(app, base_url=HERE, headers={"origin": HERE})
+
+
 @pytest.fixture
 def client():
-    return TestClient(create_app(answering_live(), 8700), base_url=HERE, headers={"origin": HERE})
+    return page_of(answering_live())
+
+
+def choose(client, mode: str) -> None:
+    """The person passes to a Mode in the page."""
+    body = {"conversation": client.get("/api/conversation").json()["id"], "mode": mode}
+    assert client.post("/api/mode", json=body).status_code == 200
 
 
 def send(client, text: str) -> dict:
@@ -49,6 +62,68 @@ def send(client, text: str) -> dict:
     response = client.post("/api/requests", json=body)
     assert response.status_code == 200
     return response.json()["exchanges"][-1]
+
+
+def assert_no_restart(exchanges) -> None:
+    assert not any(e["notice"] and e["notice"].startswith("Ho ricominciato") for e in exchanges)
+
+
+@pytest.mark.parametrize(
+    ("mode", "skill", "said", "never"),
+    [("personal", "Lista della spesa", "Dimmi cosa hai", " Le "), ("professional", "Resoconto di riunione", "Vuole che Le", "Dimmi")],
+)
+def test_the_skill_request_loads_a_skill_of_the_mode_and_answers_in_its_manner(client, mode, skill, said, never):
+    choose(client, mode)
+    exchange = send(client, demo.SKILL_REQUEST)
+    assert [step["status"] for step in exchange["steps"]] == ["done"]
+    assert f"«{skill}»" in exchange["steps"][0]["text"]
+    assert said in exchange["answer"] and never not in exchange["answer"]
+
+
+def test_the_same_request_after_a_change_of_mode_is_answered_in_the_other_manner(client):
+    first = send(client, demo.SKILL_REQUEST)
+    choose(client, "professional")
+    second = send(client, demo.SKILL_REQUEST)
+    choose(client, "personal")
+    third = send(client, demo.SKILL_REQUEST)
+    assert first["answer"] != second["answer"] and third["answer"] == first["answer"]
+    assert first["steps"][0]["text"] != second["steps"][0]["text"]
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        ["professional"] * 4,
+        ["personal", "professional"] * 3,
+        [*[("personal", text) for text in demo.REQUESTS], "personal", "professional", "personal"],
+    ],
+    ids=["one Mode", "back and forth", "after the seven"],
+)
+def test_the_skill_request_sent_again_leaves_no_restart_and_loads_once(client, script):
+    for step in script:
+        mode, text = (step, demo.SKILL_REQUEST) if isinstance(step, str) else step
+        choose(client, mode)
+        exchange = send(client, text)
+        assert_no_restart([exchange])
+        if text == demo.SKILL_REQUEST:
+            assert [s["status"] for s in exchange["steps"]] == ["done"]
+
+
+def test_the_person_s_configuration_does_not_enter_the_demo(monkeypatch):
+    monkeypatch.setenv("IRIS_MODE", "professional")
+    monkeypatch.setenv("IRIS_IDENTITY", "no-such-file.md")
+    assert demo.demo_settings().mode is None and demo.demo_settings().identity_path is None
+    state = page_of(answering_live()).get("/api/conversation").json()
+    assert state["settings"]["mode"] == "Personale"
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_the_suggested_requests_and_the_skill_leave_no_restart(client, mode):
+    choose(client, mode)
+    shown = [send(client, text) for text in (*demo.REQUESTS, demo.SKILL_REQUEST) * 2]
+    assert any(e["notice"] for e in shown)
+    assert_no_restart(shown)
+    assert all(e["details"] is None for e in shown if e["request"] != FAILURE)
 
 
 def test_a_search_a_note_and_an_answer(client):
@@ -191,36 +266,49 @@ def test_eleven_requests_compact_the_context_without_a_budget_error(client):
     assert all(e["answer"] for e in exchanges)
 
 
+@pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("order", [demo.REQUESTS, demo.REQUESTS[::-1], (STORY, *demo.REQUESTS[:5])])
-def test_the_suggested_requests_sent_once_show_a_summary(order):
-    client = TestClient(create_app(answering_live(), 8700), base_url=HERE, headers={"origin": HERE})
+def test_the_suggested_requests_sent_once_show_a_summary(client, order, mode):
+    choose(client, mode)
     exchanges = [send(client, text) for text in order]
     state = client.get("/api/conversation").json()
     assert any(e["notice"] for e in state["exchanges"])
     assert all(e["details"] is None for e in exchanges if e["request"] != FAILURE)
+    assert_no_restart(exchanges)
 
 
-def test_twenty_requests_summarise_without_a_restart(client):
-    exchanges = [send(client, text) for text in [*demo.REQUESTS, *[STORY] * 14]]
-    assert not any(e["notice"] and e["notice"].startswith("Ho ricominciato") for e in exchanges)
+@pytest.mark.parametrize("mode", MODES)
+def test_twenty_requests_summarise_without_a_restart(client, mode):
+    choose(client, mode)
+    assert_no_restart([send(client, text) for text in [*demo.REQUESTS, *[STORY] * 14]])
 
 
 def test_main_says_the_model_is_simulated(monkeypatch, capsys):
     served = []
-    monkeypatch.setattr(demo, "serve", lambda live, listener, port, files, workspace: (served.append(port), listener.close()))
+
+    def serve(live, listener, port, files, workspace, settings):
+        served.append(port)
+        listener.close()
+        page = TestClient(create_app(live, port, files, workspace, settings), base_url=HERE.replace("8700", str(port)))
+        assert page.get("/api/conversation").json()["settings"]["mode"] == "Personale"
+        body = {"conversation": page.get("/api/conversation").json()["id"], "mode": "professional"}
+        origin = {"origin": HERE.replace("8700", str(port))}
+        assert page.post("/api/mode", json=body, headers=origin).status_code == 200
+
+    monkeypatch.setattr(demo, "serve", serve)
     port = free_port()
     before = signal.getsignal(signal.SIGINT)
     assert demo.main(["--port", str(port)]) == 0
     err = capsys.readouterr().err
     assert served == [port]
-    assert "simulated" in err and all(request in err for request in (*demo.REQUESTS, demo.TABLE_REQUEST, demo.DOCUMENT_REQUEST))
+    assert "simulated" in err and all(request in err for request in (*demo.REQUESTS, demo.SKILL_REQUEST, demo.TABLE_REQUEST, demo.DOCUMENT_REQUEST))
     assert signal.getsignal(signal.SIGINT) is before
 
 
 def test_main_needs_no_environment(monkeypatch, capsys):
     for name in ("IRIS_PROVIDER", "IRIS_MODEL", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(demo, "serve", lambda live, listener, port, files, workspace: listener.close())
+    monkeypatch.setattr(demo, "serve", lambda live, listener, *others: listener.close())
     assert demo.main(["--port", str(free_port())]) == 0
 
 
@@ -291,7 +379,7 @@ def test_ctrl_c_before_serving_ends_with_no_trace(monkeypatch, capsys, where):
 def test_the_readme_and_the_module_name_every_kind_of_request_to_try():
     readme = " ".join((PROJECT_ROOT / "README.md").read_text(encoding="utf-8").split())
     told = readme.split("Demo of the page:")[1].split("Page (`web-conversation`)")[0]
-    for words in ("something to remember", "a question on the documents", "a summary in PDF", "an image or a PDF attached"):
+    for words in ("something to remember", "a question on the documents", "a summary in PDF", "an image or a PDF attached", "Impostazioni", "loads a Skill"):
         assert words in told
     assert "an image or a PDF attached" in " ".join(demo.__doc__.split())
 

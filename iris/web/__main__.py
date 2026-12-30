@@ -159,13 +159,13 @@ def _run(args: argparse.Namespace) -> int:
             }
         )
         provider = create_provider(settings)
+        port = parse_port(args.port)  # before the file of the memory is made
         if settings.mode is None:
             kept = open_kept(settings)
             mode, mode_warning = _chosen_mode(settings, kept.choices)
         else:  # opened before the file of the memory is made
             mode, mode_warning = open_mode(settings), None
             kept = open_kept(settings)
-        port = parse_port(args.port)
         documents = Documents(settings)
         indexed = documents.now()
         files = open_files(settings)

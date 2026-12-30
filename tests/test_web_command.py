@@ -292,6 +292,11 @@ def test_invalid_port(started, capsys, port):
     assert capsys.readouterr() == ("", PORT_ERROR)
 
 
+def test_an_invalid_port_leaves_no_file_of_the_memory(started):
+    assert started(args=["--port", "80"]) == (1, [])
+    assert not os.path.exists(os.environ["IRIS_DB"])
+
+
 def test_valid_ports():
     assert [parse_port(value) for value in (None, "1024", "65535")] == [8700, 1024, 65535]
 
@@ -314,10 +319,9 @@ def test_missing_key(monkeypatch, capsys):
 
 @pytest.mark.parametrize("args", [["--identity", "missing.md"], ["--budget", "0"], ["--max-turns", "x"]])
 def test_start_up_error(started, capsys, args):
-    assert started(args=[*args, "--port", "80"]) == (1, [])  # the port is looked at last
+    assert started(args=args) == (1, [])
     captured = capsys.readouterr()
     assert captured.err.startswith("iris: ") and len(captured.err.splitlines()) == 1
-    assert "--port" not in captured.err
 
 
 class NoSignIn(ScriptedProvider):

@@ -6,8 +6,10 @@
 The model is simulated: its answer depends only on the messages it is sent. The requests to try are
 in `REQUESTS`, `MEMORY_REQUEST`, `KNOWLEDGE_REQUEST`, `TABLE_REQUEST` and `DOCUMENT_REQUEST`, which creates
 a PDF in a folder thrown away at the end; with an image or a PDF attached, any text gets an answer about the
-files; any other gets one that says so. The Context budget is small, so that a summary of the
-Conversation is written once the seven of `REQUESTS` are sent, in any order.
+files; any other gets one that says so. `SKILL_REQUEST` loads a Skill of the Mode in use: sent again after
+the Mode is changed in `Impostazioni`, it loads the other one's and is answered in its manner. The Context
+budget is small, so that a summary of the Conversation is written once the seven of `REQUESTS` are sent, in
+any order.
 """
 
 from __future__ import annotations
@@ -29,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from iris.accounts import Accounts
-from iris.config import ConfigError, load_settings
+from iris.config import ConfigError, Settings, load_settings
 from iris.files import Files
 from iris.harness.compaction import PENDING_INSTRUCTIONS, SUMMARY_INSTRUCTIONS
 from iris.harness.database import Database
@@ -37,7 +39,7 @@ from iris.harness.gateway import LLMProvider, ProviderError
 from iris.harness.images import Prepared, prepare
 from iris.harness.multimodal import INSTRUCTION
 from iris.harness.problems import one_line
-from iris.harness.tokens import tools_tokens
+from iris.harness.tokens import estimate, tools_tokens
 from iris.harness.tool_turn import DENIED
 from iris.harness.turn_controller import TurnController
 from iris.kept import kept_in
@@ -51,7 +53,7 @@ from iris.schemas.context import ContextPolicy
 from iris.schemas.llm import LLMResponse, Price, ToolCall, Usage
 from iris.schemas.tools import ToolSpec
 from iris.tools import documents as document_tool
-from iris.tools import read_document, search_docs
+from iris.tools import load_skill, read_document, search_docs
 from iris.web.server import open_socket, parse_port, serve
 from iris.workspace.workspace import Workspace
 
@@ -69,6 +71,9 @@ MEMORY_REQUEST = "Vivo a Valencia, sono vegana e il 3 marzo ho la dentista"  # f
 KNOWLEDGE_REQUEST = "Quanti giorni posso lavorare da casa?"  # one Citation holds, the other does not
 TABLE_REQUEST = "Quanta autonomia ha la VB-10 X in modalità Tour?"  # a row of a table, a sentence, words not there
 DOCUMENT_REQUEST = "Preparami un riepilogo in PDF"  # the second time its name is taken
+# A list to buy in one Mode, the minutes of a decision in the other.
+SKILL_REQUEST = "Abbiamo deciso che venerdì si cucina il risotto per quattro: cosa c'è da fare?"
+_MODES = ("personal", "professional")
 _REPORT = """# Riepilogo
 
 Un documento di prova, scritto dal **modello simulato**.
@@ -94,9 +99,14 @@ _DOCUMENTS = {
 _MAX_TURNS = 4
 _MODEL = "simulato"
 _DATE_LINE = re.compile(r"\ACurrent date and time: [^\n]*\n\n")  # what the Context puts before the request
-# Tokens of one request, measured with the seven requests: 4300 is safe in all 5040 orders and in twenty
-# requests in a row, 4100-4500 in samples of 300 orders; at 4000 twenty in a row restart.
-_BUDGET = 4300
+# What a request may hold besides the longer prompt of the two Modes and the Tools added to the plain
+# ones, which are counted in `demo_live`. Measured in both Modes on random samples of the 5040 orders of
+# the seven requests: at 3700 all 800 summarise and none restarts, nor do twenty requests in a row or a
+# Skill asked again. In samples of 150, at 3300 and 3400 a Skill asked after twenty requests restarts, at
+# 4000 nothing is amiss, at 4100 some orders of the personal Mode are not summarised.
+_BUDGET = 3700
+# A loaded Skill is long: with the usual six latest messages kept whole, asking for it again restarts.
+_KEEP_RECENT = 4
 
 
 def _tool_tokens(spec: ToolSpec) -> int:
@@ -172,6 +182,8 @@ class DemoProvider(LLMProvider):
         outcomes = [str(m["content"]) for m in messages[last + 1 :] if m["role"] == "tool"]
         if attached := _ATTACHED.findall(said):
             return _about_files(attached, outcomes)
+        if request == SKILL_REQUEST:
+            return _with_a_skill(str(messages[0]["content"]), outcomes)
         return _answer(request, outcomes)
 
 
@@ -195,6 +207,22 @@ def _about_files(attached: list[tuple[str, str]], outcomes: list[str]) -> LLMRes
         return _text(f"Ho letto {pdfs[0]}, che comincia così: «{words}» [{first['id']}].")
     names = ", ".join(name for _, name in attached)
     return _text(f"Ho ricevuto {names}. Sono un modello simulato: non so dire cosa si vede.")
+
+
+def _with_a_skill(system: str, outcomes: list[str]) -> LLMResponse:
+    """Load the Skill of the Mode, known by those the system message names, and answer as it does."""
+    at_work = "\n- meeting-notes:" in system
+    if not outcomes:
+        return _tool(load_skill.NAME, {"name": "meeting-notes" if at_work else "shopping-list"}, 1)
+    if at_work:
+        return _text(
+            "Decisione: venerdì risotto per quattro. Da fare: la spesa, entro venerdì; il responsabile "
+            "non è indicato. Vuole che Le prepari un promemoria?"
+        )
+    return _text(
+        "Ecco la spesa per il risotto per quattro: 320 g di riso, 300 g di funghi, un litro di brodo "
+        "e una cipolla. Dimmi cosa hai già in casa e la accorcio."
+    )
 
 
 class DemoFiles(Files):
@@ -276,12 +304,17 @@ def _answer(request: str, outcomes: list[str]) -> LLMResponse:
     return _text(_DEFAULT_TEXT)
 
 
+def demo_settings() -> Settings:
+    """Nothing of the person's: no environment and no `.env`, so neither their Mode nor their Identity."""
+    return load_settings(environ={}, env_file=Path(os.devnull))
+
+
 @contextmanager
 def demo_documents() -> Iterator[Documents]:
     """The documents of the demo, in a folder thrown away at the end, with simulated embeddings."""
     with tempfile.TemporaryDirectory(prefix="iris-demo-") as name:
         folder, embeddings = Path(name), WordEmbeddings()
-        settings = replace(load_settings(environ={}, env_file=Path(os.devnull)), index_path=folder / "index")
+        settings = replace(demo_settings(), index_path=folder / "index")
         for document, text in _DOCUMENTS.items():
             path = folder / document
             path.parent.mkdir(exist_ok=True)
@@ -299,14 +332,19 @@ def demo_documents() -> Iterator[Documents]:
 def demo_live(pause: float = 1.0, documents: Documents | None = None, **options: Any) -> LiveConversation:
     """The Conversation of the demo: the simulated model, the real identity, a small budget."""
     kept = kept_in(Database())  # in memory: the demo keeps nothing once it ends
-    added = [search_docs.SPEC] if documents else []
+    added = [load_skill.SPEC]
+    added += [search_docs.SPEC] if documents else []
     added += [read_document.SPEC] if options.get("files") else []
     added += [document_tool.SPEC] if options.get("workspace") else []
-    settings = load_settings(environ={}, env_file=Path(os.devnull))  # nothing of the person's
+    settings = demo_settings()
+    # The budget holds for the whole Conversation, so it counts the longer prompt of the two Modes.
+    prompt = max(estimate(open_mode(settings, name).prompt) for name in _MODES)
     return LiveConversation(
         DemoProvider(pause),
-        open_mode(settings, skills=False),  # the personal one
-        policy=ContextPolicy(max_tokens=_BUDGET + sum(_tool_tokens(spec) for spec in added)),
+        open_mode(settings),  # the personal one
+        policy=ContextPolicy(
+            max_tokens=_BUDGET + prompt + sum(_tool_tokens(spec) for spec in added), keep_recent=_KEEP_RECENT
+        ),
         controller=TurnController(max_turns=_MAX_TURNS),
         kept=kept,
         documents=documents,
@@ -345,6 +383,7 @@ def _serve(argv: list[str] | None, opened: ExitStack) -> int:
         folder = Path(opened.enter_context(tempfile.TemporaryDirectory(prefix="iris-demo-")))
         files, workspace = DemoFiles(folder, "local"), Workspace.for_user("local", root=folder)
         live = demo_live(documents=opened.enter_context(demo_documents()), files=files, workspace=workspace)
+        settings = demo_settings()  # where the page finds the Modes
     except ConfigError as error:
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
         return 1
@@ -354,10 +393,10 @@ def _serve(argv: list[str] | None, opened: ExitStack) -> int:
     try:
         try:
             print("The model is simulated: no key and no network, nothing is kept once it ends. Requests to try:", file=sys.stderr)
-            for request in (*REQUESTS, MEMORY_REQUEST, KNOWLEDGE_REQUEST, TABLE_REQUEST, DOCUMENT_REQUEST):
+            for request in (*REQUESTS, SKILL_REQUEST, MEMORY_REQUEST, KNOWLEDGE_REQUEST, TABLE_REQUEST, DOCUMENT_REQUEST):
                 print(f"  {request}", file=sys.stderr)
             print("  any text with an image or a PDF attached", file=sys.stderr)
-            serve(live, listener, port, files, workspace)
+            serve(live, listener, port, files, workspace, settings)
         finally:
             _ignore_interruptions()
     except KeyboardInterrupt:
