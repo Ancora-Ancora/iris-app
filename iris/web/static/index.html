@@ -45,7 +45,8 @@
   <p class="no-saved" id="no-saved" hidden>Nessuna conversazione salvata: la prima comincia scrivendo a IRIS.</p>
   <ul class="foot">
     <li><span class="entry off" title="Non ancora disponibile"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 12l8-8M6 4h6v6"/></svg><span>Operatore</span> <span class="sr">Non ancora disponibile</span></span></li>
-    <li><span class="entry off" title="Non ancora disponibile"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 6a2 2 0 100 4 2 2 0 000-4zM8 2v2M8 12v2M2 8h2M12 8h2M4 4l1 1M11 11l1 1M12 4l-1 1M5 11l-1 1"/></svg><span>Impostazioni</span> <span class="sr">Non ancora disponibile</span></span></li>
+    <li id="settings-on" hidden><a class="entry" href="#impostazioni" data-entry="impostazioni"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 6a2 2 0 100 4 2 2 0 000-4zM8 2v2M8 12v2M2 8h2M12 8h2M4 4l1 1M11 11l1 1M12 4l-1 1M5 11l-1 1"/></svg><span>Impostazioni</span></a></li>
+    <li id="settings-off"><span class="entry off" title="Non ancora disponibile"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 6a2 2 0 100 4 2 2 0 000-4zM8 2v2M8 12v2M2 8h2M12 8h2M4 4l1 1M11 11l1 1M12 4l-1 1M5 11l-1 1"/></svg><span>Impostazioni</span> <span class="sr">Non ancora disponibile</span></span></li>
     <li><button class="entry" id="theme" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2a6 6 0 100 12zM8 2a6 6 0 010 12"/></svg><span>Tema</span><small id="theme-name" data-system="Sistema" data-light="Chiaro" data-dark="Scuro">Sistema</small></button></li>
     <li><span class="entry off" title="Non ancora disponibile"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 3H3v10h4M7 8h7l-2-2M14 8l-2 2"/></svg><span>Esci</span> <span class="sr">Non ancora disponibile</span></span></li>
   </ul>
@@ -56,6 +57,7 @@
   <header class="top">
     <button class="icon" id="open-menu" type="button" aria-expanded="false" aria-controls="menu" aria-label="Apri il menu" data-marked-label="Apri il menu: qualcosa ti aspetta"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12"/></svg></button>
     <h1 id="title">Nuova conversazione</h1>
+    <a class="mode-chip" id="mode-chip" href="#impostazioni" hidden><span class="sr">Modalità </span><span class="name"></span></a>
   </header>
   <p class="alert" id="offline" hidden>IRIS non risponde. Riprovo da sola.</p>
   <main>
@@ -177,6 +179,21 @@
       <p class="nothing" hidden>Qui troverai i risultati delle prove di IRIS.</p>
       </div></div>
     </section>
+    <section class="view" data-view="impostazioni" data-title="Impostazioni" hidden>
+      <div class="scroll" tabindex="0" role="region" aria-label="Impostazioni"><div class="column" id="settings" data-changed="IRIS ora è in modalità">
+      <p class="alert" data-refusal="mode-busy" hidden>Modalità non cambiata: IRIS sta lavorando.</p>
+      <p class="alert" data-refusal="mode-closed" hidden>Modalità non cambiata: la conversazione che vedevi è finita. Scegli di nuovo.</p>
+      <p class="alert" data-refusal="mode-unsaved" hidden>Potrai cambiare modalità quando la conversazione sarà salvata.</p>
+      <p class="alert" data-refusal="mode-mode" hidden>Non riesco a leggere quella modalità. Resta quella di prima.</p>
+      <p class="alert" data-refusal="mode-memory" hidden>Non riesco a salvare la scelta. Resta la modalità di prima.</p>
+      <p class="alert" data-refusal="mode-silent" hidden>Non so se la modalità è cambiata: guarda quale è in uso qui sotto.</p>
+      <p class="alert" data-refusal="mode-other" hidden>Modalità non cambiata.</p>
+      <section class="pile" id="modes" hidden><h2>Modalità</h2><ul class="modes"></ul></section>
+      <p class="set-note" id="mode-wait" hidden>IRIS sta lavorando: puoi cambiare modalità quando ha finito.</p>
+      <p class="set-note" id="lasting" hidden></p>
+      <section class="pile" id="tables" hidden><h2>Tabelle nei PDF</h2><div class="thing"><b class="title"></b><span class="more"></span></div></section>
+      </div></div>
+    </section>
   </main>
 </div>
 
@@ -200,6 +217,7 @@
 <template id="exchange">
   <div>
     <p class="notice"></p>
+    <p class="mode-line" hidden>Da qui IRIS risponde in modalità <span class="name"></span></p>
     <article class="exchange">
       <p class="request" tabindex="-1"></p>
       <ul class="files" aria-label="File allegati"></ul>
@@ -272,6 +290,20 @@
 
 <template id="saved-one">
   <li><button class="entry" type="button" data-closes><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h10v8H8l-3 3v-3H3z"/></svg><span></span></button></li>
+</template>
+
+<template id="mode-card">
+  <li class="mode" tabindex="-1">
+    <h3><span class="name"></span><span class="in-use">In uso</span></h3>
+    <p class="manner"></p>
+    <p class="problem"></p>
+    <div class="skills"><h4>Sa fare anche</h4><ul></ul></div>
+    <button type="button">Passa a <span class="name"></span></button>
+  </li>
+</template>
+
+<template id="skill">
+  <li><b class="title"></b><span class="more"></span></li>
 </template>
 
 <template id="still">

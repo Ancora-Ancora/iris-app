@@ -98,7 +98,7 @@ def test_page_and_its_files(live):
 def test_state_is_the_one_of_the_page(asked):
     response = browser(asked, origin=None).get(STATE)
     assert response.status_code == 200
-    assert response.json() == {**page(asked.state(), asked.known()), "reports": []}
+    assert response.json() == {**page(asked.state(), asked.known()), "reports": [], "settings": None}
     assert response.json()["exchanges"][0]["request"] == SECRET
 
 
@@ -108,7 +108,7 @@ def test_state_is_the_one_of_the_page(asked):
 def test_request_is_pursued_and_answered_with_the_state(live):
     response = browser(live).post(REQUESTS, json=request_body(live, "Ciao\nIRIS 👋"))
     assert response.status_code == 200
-    assert response.json() == {**page(live.state(), live.known()), "reports": []}
+    assert response.json() == {**page(live.state(), live.known()), "reports": [], "settings": None}
     [exchange] = response.json()["exchanges"]
     assert (exchange["request"], exchange["answer"]) == ("Ciao\nIRIS 👋", "Fatto")
     assert exchange["kept"] is False
@@ -172,7 +172,7 @@ def test_new_conversation(asked):
     old = asked.state().id
     response = browser(asked).post(RESTART, json={"conversation": old})
     assert response.status_code == 200
-    assert response.json() == {**page(asked.state(), asked.known()), "reports": []}
+    assert response.json() == {**page(asked.state(), asked.known()), "reports": [], "settings": None}
     assert response.json()["id"] != old
     assert response.json()["exchanges"] == []
 
@@ -353,6 +353,21 @@ def test_change_of_mode_from_another_site_is_refused(asked, own_modes, origin):
     before, worn = asked.state(), asked.mode()
     assert_forbidden(browser(asked, origin=origin, settings=own_modes).post(MODE, json=mode_body(asked)))
     assert asked.state() is before and asked.mode() is worn
+
+
+def test_change_of_mode_on_a_page_no_longer_open_is_told_so_also_for_a_broken_mode(asked, own_modes):
+    body = mode_body(asked, "broken") | {"conversation": "gone"}
+    response = browser(asked, settings=own_modes).post(MODE, json=body)
+    assert (response.status_code, response.json()) == (409, {"error": "closed"})
+
+
+def test_the_state_holds_the_settings_when_the_modes_are_known(live, own_modes):
+    assert browser(live).get(STATE).json()["settings"] is None
+    shown = browser(live, settings=own_modes).get(STATE).json()["settings"]
+    assert shown["mode"] == "Personale"
+    assert [(c["key"], c["in_use"], c["problem"] is None) for c in shown["cards"]] == [
+        ("personal", True, True), ("professional", False, True), ("broken", False, False),
+    ]
 
 
 # Who may reach it

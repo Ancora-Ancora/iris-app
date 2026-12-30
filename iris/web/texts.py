@@ -45,6 +45,66 @@ FILES_UNREADABLE = "Non riesco a leggere la cartella dei file."
 FILES_PARTLY_READ = "Non riesco a leggere una parte della cartella dei file: qui può mancare qualcosa."
 INDEX_UNREADABLE = "Non riesco a leggere i documenti indicizzati. Prova a indicizzarli di nuovo."
 
+# The Modes and the Skills that ship; one of the person's own is told as its files say.
+MODE_NAMES = {"personal": "Personale", "professional": "Professionale"}
+MODE_MANNERS = {
+    "personal": "Ti dà del tu, risponde breve e pensa alle cose di ogni giorno.",
+    "professional": "Ti dà del lei, mette prima decisioni, scadenze e prossimi passi.",
+}
+_SKILL_NAMES = {
+    "journal": "Diario",
+    "shopping-list": "Lista della spesa",
+    "meeting-notes": "Resoconto di riunione",
+    "document-brief": "Sintesi di un documento",
+}
+SKILL_LINES = {
+    "journal": "Ti fa qualche domanda e scrive la pagina di oggi.",
+    "shopping-list": "Da una ricetta e dal numero di persone, divisa per reparto.",
+    "meeting-notes": "Dagli appunti a decisioni, responsabili e scadenze.",
+    "document-brief": "Che cosa chiede, entro quando, rischi e cosa decidere.",
+}
+
+
+def mode_name(name: str) -> str:
+    return MODE_NAMES.get(name, name)
+
+
+def skill_name(name: str) -> str:
+    return _SKILL_NAMES.get(name, name)
+
+
+def mode_unusable(problem: str) -> str:
+    return f"Non si può usare. {problem}"
+
+
+def lasting(next_start: str | None) -> str:
+    """Until when a choice holds; `next_start` names the Mode the configuration starts in, if any."""
+    if next_start is not None:
+        return (
+            f"Alla prossima apertura IRIS parte in modalità {next_start}: "
+            "lo dice la configurazione, che vale più di questa scelta."
+        )
+    return (
+        "La scelta vale dalla prossima richiesta, anche in questa conversazione, e resta quando riapri IRIS. "
+        "Memoria, note e conferme non cambiano."
+    )
+
+
+def tables_reading(by_the_model: bool) -> dict[str, str]:
+    """How the ruled tables of PDFs are read, and the line of `.env` for the other way."""
+    if by_the_model:
+        return {
+            "title": "Lette dal modello",
+            "text": "Le pagine con tabelle vengono mostrate al modello, a pagamento. Per leggerle su questo "
+            "computer, gratis, scrivi IRIS_RULED_TABLES=text nel file .env e riavvia IRIS.",
+        }
+    return {
+        "title": "Lette su questo computer",
+        "text": "Le tabelle vengono lette qui, gratis: al modello arriva solo il testo. Per mostrargli le pagine "
+        "con tabelle, a pagamento, scrivi IRIS_RULED_TABLES=visual nel file .env e riavvia IRIS.",
+    }
+
+
 _KINDS = {"event": "Evento", "decision": "Decisione", "person": "Persona", "detail": "Dettaglio"}
 
 _LEAST = Decimal("0.0001")
@@ -231,10 +291,21 @@ _STATUS_WORDS = {"done": "fatto", "denied": "negato", "failed": "non riuscito"}
 
 
 def step_text(
-    tool: str, status: str, *, query: str | None = None, name: str | None = None, file: str | None = None
+    tool: str,
+    status: str,
+    *,
+    query: str | None = None,
+    name: str | None = None,
+    file: str | None = None,
+    skill: str | None = None,
 ) -> str:
-    """The sentence of a step; `query`, `name` and `file` are left out of it when not known."""
+    """The sentence of a step; `query`, `name`, `file` and `skill` are left out of it when not known."""
     done = status == "done"
+    if tool == "load_skill":
+        what = f" di «{skill_name(skill)}»" if skill else ""
+        if done:
+            return f"Ha caricato {'le istruzioni' + what if what else 'delle istruzioni'}"
+        return f"Istruzioni{what} non caricate"
     if tool == "search_web":
         if done:
             return f"Ha cercato «{query}»" if query else "Ha cercato sul web"

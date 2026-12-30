@@ -1,11 +1,12 @@
 import json
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 
-from iris.config import ConfigError
+from iris.config import ConfigError, load_settings
 from iris.harness.gateway import ProviderError
 from iris.harness.scripted import ScriptedProvider, answer, calls
 from iris.harness.tool_turn import DENIED, Outcome
@@ -26,10 +27,12 @@ from iris.schemas.run import AgentRun, StopReason, Turn
 from iris.schemas.text import visible_only
 from iris.schemas.tools import ToolResult
 from iris.web import texts as words
-from iris.web.view import page, read_steps
+from iris.modes import list_modes, open_mode
+from iris.schemas.media import ExtractMode
+from iris.web.view import page, read_steps, settings_of
 from iris.workspace.workspace import Listing, WorkspaceFile
 from tests.fakes import Answering
-from tests.modes import a_mode
+from tests.modes import a_mode, own_folders, write_mode, write_skill
 
 NOTE = ("save_note", {"content": "Risotto", "tags": []})
 MESSAGE = ("send_message", {"to": "Marta", "text": "Arrivo alle 8"})
@@ -519,7 +522,7 @@ def test_the_page_is_json():
     assert set(view) == {"id", "working", "exchanges", "pending", "waiting", "records", "outbox", "memory", "unsaved", "kept", "saved", "runs", "knowledge", "files"}
     assert set(view["exchanges"][0]) == {
         "request", "kept", "notice", "steps", "steps_title", "messages", "stopped", "answer",
-        "details", "ended", "sources", "pages", "attachments", "documents",
+        "details", "ended", "sources", "pages", "attachments", "documents", "mode_changed",
     }
     assert set(view["exchanges"][0]["steps"][0]) >= {"status", "text", "detail"}
 
@@ -944,3 +947,150 @@ def test_what_cannot_be_seen_in_a_heading_is_shown():
     [source] = sources(f"«{ROW}» [scheda.md#0]", TABLE.replace("VB-10 X", "VB-10\u202eX"))
     assert source["columns"] == visible_only("Colonne: Modalità, VB-10, VB-10\u202eX")
     assert "\u202e" not in source["columns"]
+
+
+# the Modes in the settings
+
+
+def configured(tmp_path, **changes):
+    """The settings of nobody: the Modes and the Skills that ship, unless the test has its own."""
+    return replace(load_settings(environ={}, env_file=tmp_path / "none"), **changes)
+
+
+def cards_of(settings, name="personal"):
+    mode = open_mode(settings, name)
+    return settings_of(mode, list_modes(settings), settings)
+
+
+def test_two_cards_with_the_manner_and_the_skills_of_each_mode(tmp_path):
+    shown_ = cards_of(configured(tmp_path))
+    assert shown_["mode"] == "Personale"
+    first, second = shown_["cards"]
+    assert (first["key"], first["name"], first["in_use"], first["problem"]) == ("personal", "Personale", True, None)
+    assert first["manner"] == "Ti dà del tu, risponde breve e pensa alle cose di ogni giorno."
+    assert first["skills"] == [
+        {"name": "Diario", "text": "Ti fa qualche domanda e scrive la pagina di oggi."},
+        {"name": "Lista della spesa", "text": "Da una ricetta e dal numero di persone, divisa per reparto."},
+    ]
+    assert (second["name"], second["in_use"]) == ("Professionale", False)
+    assert second["manner"] == "Ti dà del lei, mette prima decisioni, scadenze e prossimi passi."
+    assert [s["name"] for s in second["skills"]] == ["Resoconto di riunione", "Sintesi di un documento"]
+    json.dumps(shown_)
+
+
+def test_the_card_in_use_comes_first_then_ours_then_the_others_by_name(tmp_path, monkeypatch):
+    modes, _ = own_folders(monkeypatch, tmp_path)
+    identity = tmp_path / "io.md"
+    identity.write_text("Sei IRIS.", encoding="utf-8")
+    for name in ("zaino", "professional", "auto", "personal"):
+        write_mode(modes, name, identity=str(identity))
+    settings = configured(tmp_path)
+    assert [c["key"] for c in cards_of(settings)["cards"]] == ["personal", "professional", "auto", "zaino"]
+    assert [c["key"] for c in cards_of(settings, "zaino")["cards"]] == ["zaino", "personal", "professional", "auto"]
+
+
+def test_a_mode_of_ones_own_is_told_as_its_files_say(tmp_path, monkeypatch):
+    modes, skills = own_folders(monkeypatch, tmp_path)
+    identity = tmp_path / "viaggio.md"
+    identity.write_text("Sei IRIS in viaggio.", encoding="utf-8")
+    write_skill(skills, "valigia", description="Prepara\u202ela valigia.")
+    write_mode(modes, "personal", identity=str(identity))
+    write_mode(modes, "viaggio", identity=str(identity), skills=["valigia"])
+    card = cards_of(configured(tmp_path))["cards"][1]
+    assert (card["name"], card["manner"]) == ("viaggio", str(identity))
+    assert card["skills"] == [{"name": "valigia", "text": "Prepara la valigia."}]
+
+
+def test_a_mode_that_cannot_be_read_says_why_and_hides_no_other(tmp_path, monkeypatch):
+    modes, _ = own_folders(monkeypatch, tmp_path)
+    identity = tmp_path / "io.md"
+    identity.write_text("Sei IRIS.", encoding="utf-8")
+    write_mode(modes, "personal", identity=str(identity))
+    (modes / "professional.toml").write_text("other = 1", encoding="utf-8")
+    first, broken = cards_of(configured(tmp_path))["cards"]
+    assert first["problem"] is None
+    assert (broken["name"], broken["in_use"], broken["skills"]) == ("Professionale", False, [])
+    assert broken["problem"] == "Non si può usare. modes/professional.toml: other: unknown key"
+
+
+@pytest.mark.parametrize("content", ["other = 1", None])
+def test_the_card_in_use_stays_when_its_file_is_broken_or_gone(tmp_path, monkeypatch, content):
+    modes, _ = own_folders(monkeypatch, tmp_path)
+    identity = tmp_path / "io.md"
+    identity.write_text("Sei IRIS.", encoding="utf-8")
+    path = write_mode(modes, "personal", identity=str(identity))
+    settings = configured(tmp_path)
+    held = open_mode(settings)
+    path.unlink() if content is None else path.write_text(content, encoding="utf-8")
+    (card,) = settings_of(held, list_modes(settings), settings)["cards"]
+    assert (card["name"], card["in_use"], card["problem"]) == ("Personale", True, None)
+
+
+@pytest.mark.parametrize(
+    ("configured_mode", "sentence"),
+    [
+        (None, "La scelta vale dalla prossima richiesta, anche in questa conversazione, e resta quando riapri IRIS. "
+               "Memoria, note e conferme non cambiano."),
+        ("personal", "Alla prossima apertura IRIS parte in modalità Personale: lo dice la configurazione, "
+                     "che vale più di questa scelta."),
+    ],
+)  # fmt: skip
+def test_the_settings_say_until_when_the_choice_holds(tmp_path, configured_mode, sentence):
+    settings = configured(tmp_path, mode=configured_mode)
+    assert cards_of(settings, "professional")["lasting"] == sentence
+
+
+@pytest.mark.parametrize(
+    ("way", "title", "cost", "line"),
+    [
+        (ExtractMode.VISUAL, "Lette dal modello", "a pagamento", "IRIS_RULED_TABLES=text"),
+        (ExtractMode.TEXT, "Lette su questo computer", "gratis", "IRIS_RULED_TABLES=visual"),
+    ],
+)
+def test_the_settings_say_how_the_tables_are_read(tmp_path, way, title, cost, line):
+    tables = cards_of(configured(tmp_path, ruled_tables=way))["tables"]
+    assert tables["title"] == title and cost in tables["text"] and line in tables["text"]
+
+
+# the line where the Mode changes
+
+
+def changes(*modes):
+    exchanges = tuple(Exchange("Richiesta", mode=mode) for mode in modes)
+    state = ConversationState("id", True, Limits(8, None, None), exchanges)
+    return [e["mode_changed"] for e in page(state)["exchanges"]]
+
+
+def test_the_line_is_above_the_request_where_the_mode_changes():
+    assert changes("personal", "personal", "professional", "professional") == [None, None, "Professionale", None]
+    assert changes("professional", "personal", "viaggio") == [None, "Personale", "viaggio"]
+
+
+def test_there_is_no_line_beside_a_request_without_a_mode():
+    assert changes(None, "personal") == [None, None]
+    assert changes("personal", None, "professional") == [None, None, None]
+
+
+# the step of a Skill
+
+
+@pytest.mark.parametrize(
+    "arguments", [{"name": "shopping-list"}, {"name": "shopping-list", "resource": "reparti.md"}]
+)
+def test_a_skill_loaded_is_told_by_its_name_and_its_text_is_not_shown(arguments):
+    exchange = by_hand(ok(call("load_skill", arguments), "Passo uno."))
+    assert exchange["steps"] == [
+        {"status": "done", "text": "Ha caricato le istruzioni di «Lista della spesa»", "detail": None}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "text"),
+    [
+        ({"name": "valigia"}, "Istruzioni di «valigia» non caricate"),
+        ("not json", "Istruzioni non caricate"),
+    ],
+)
+def test_a_skill_that_was_not_loaded_is_told_so(arguments, text):
+    (step,) = by_hand(bad(call("load_skill", arguments), "no skill"))["steps"]
+    assert (step["status"], step["text"], step["detail"]) == ("failed", text, "no skill")

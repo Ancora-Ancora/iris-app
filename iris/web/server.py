@@ -34,9 +34,9 @@ from iris.config import ConfigError, Settings
 from iris.files import LARGEST, Files, NotAttachable
 from iris.harness.database import DatabaseError
 from iris.live_conversation import Busy, Closed, LiveConversation, NotOpen, NotSaved, Unsaved
-from iris.modes import open_mode
+from iris.modes import list_modes, open_mode
 from iris.runtime import reports
-from iris.web.view import page, report_cases, report_list, trace
+from iris.web.view import page, report_cases, report_list, settings_of, trace
 from iris.workspace.workspace import Listing, Workspace, WorkspaceError
 
 _log = logging.getLogger(__name__)
@@ -288,7 +288,8 @@ def create_app(
             listing=None if workspace is None else _listing(workspace, logged),
             there=lambda path: _file_at(workspace, path) is not None,
         )
-        return JSONResponse({**now, "reports": shown})
+        modes = None if settings is None else settings_of(live.mode(), list_modes(settings), settings)
+        return JSONResponse({**now, "reports": shown, "settings": modes})
 
     @app.get("/api/runs/{run_id}")
     def one_run(run_id: str) -> JSONResponse:
@@ -343,6 +344,9 @@ def create_app(
     def change_mode(body: _OtherMode) -> JSONResponse:
         if settings is None:
             return _refusal(422, "mode")
+        # Before the files are read: a page no longer open is told so, whatever it asks for.
+        if body.conversation != live.state().id:
+            raise Closed
         try:
             mode = open_mode(settings, body.mode)
         except ConfigError:

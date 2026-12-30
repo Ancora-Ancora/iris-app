@@ -171,7 +171,7 @@ def test_menu_has_the_entries_of_the_reference_in_order():
         "Dati", "Archivio", "Posta in uscita", "Memoria", "Conoscenza", "File",
         "Controllo", "Esecuzioni", "Sicurezza", "Valutazioni", "Laboratorio",
         "Conversazioni", "Nessuna conversazione salvata: la prima comincia scrivendo a IRIS.",
-        "Operatore", "Impostazioni", "Tema", "Esci",
+        "Operatore", "Impostazioni", "Impostazioni", "Tema", "Esci",  # the second until the Modes are known
     ]  # fmt: skip
 
 
@@ -189,7 +189,8 @@ def test_entries_not_yet_available_say_so_and_cannot_be_chosen():
 def test_every_entry_that_leads_to_a_view_has_one(start):
     views = [attrs["data-view"] for _, attrs in start.tags if "data-view" in attrs]
     entries = [(attrs["data-entry"], attrs["href"]) for _, attrs in start.tags if "data-entry" in attrs]
-    assert views == ["", "attesa", "archivio", "posta", "memoria", "conoscenza", "file", "esecuzioni", "valutazioni"]
+    assert views == ["", "attesa", "archivio", "posta", "memoria", "conoscenza", "file", "esecuzioni", "valutazioni",
+                     "impostazioni"]  # fmt: skip
     assert sorted(name for name, _ in entries) == sorted(views)
     assert all(href == f"#{name}" for name, href in entries)
     assert all(attrs.get("data-title") for _, attrs in start.tags if "data-view" in attrs)
@@ -465,3 +466,73 @@ def test_the_headings_of_a_table_are_a_line_of_their_own_under_the_words_quoted(
     assert 'put(item, "columns", columns);' in script  # hidden when there are none
     rule = re.search(r"^\.sources \.columns \{(.*?)\}", style, re.MULTILINE).group(1)
     assert "display:block;" in rule and "color:var(--soft);" in rule
+
+
+# the Modes
+
+
+def source(name: str) -> str:
+    return (STATIC / name).read_text(encoding="utf-8")
+
+
+def test_the_settings_are_an_entry_and_a_view_once_the_modes_are_known():
+    page, script = source("index.html"), source("app.js")
+    assert re.search(r'<li id="settings-on" hidden><a class="entry" href="#impostazioni" data-entry="impostazioni">', page)
+    assert re.search(r'<li id="settings-off"><span class="entry off"', page)
+    assert 'byId("settings-on").hidden = settings === null;' in script
+    assert 'byId("settings-off").hidden = settings !== null;' in script
+    view = page.split('data-view="impostazioni"')[1].split("</section>\n    </section>")[0]
+    assert 'tabindex="0" role="region" aria-label="Impostazioni"' in view
+    for words in ("<h2>Modalità</h2>", "IRIS sta lavorando: puoi cambiare modalità quando ha finito.", "Tabelle nei PDF"):
+        assert words in view
+
+
+def test_a_card_has_its_words_and_a_button_named_by_the_mode():
+    page, script = source("index.html"), source("app.js")
+    card = page.split('<template id="mode-card">')[1].split("</template>")[0]
+    assert 'tabindex="-1"' in card  # where the focus goes after a change
+    for words in ('<span class="in-use">In uso</span>', "Sa fare anche", '<button type="button">Passa a <span class="name"></span></button>'):
+        assert words in card
+    assert '"/api/mode"' in script
+
+
+def test_the_header_names_the_mode_and_leads_to_the_settings():
+    page, style = source("index.html"), source("style.css")
+    header = re.search(r'<header class="top">(.*?)</header>', page, re.DOTALL).group(1)
+    assert '<a class="mode-chip" id="mode-chip" href="#impostazioni" hidden><span class="sr">Modalità </span><span class="name"></span></a>' in header
+    chip = re.search(r"^\.mode-chip \{(.*?)\}", style, re.MULTILINE).group(1)
+    assert "flex:none;" in chip and "text-overflow" not in chip  # never cut: the title gives way
+    phone = style.split("@media (max-width:760px)")[1]
+    assert "min-height:40px;" in re.search(r"\.mode-chip \{(.*?)\}", phone).group(1)
+    assert "min-width:0;" in re.search(r"^\.top h1 \{(.*?)\}", style, re.MULTILINE).group(1)
+
+
+def test_the_line_of_a_change_of_mode_stands_above_the_request():
+    page, script = source("index.html"), source("app.js")
+    exchange = page.split('<template id="exchange">')[1].split("</template>")[0]
+    assert 'Da qui IRIS risponde in modalità <span class="name"></span>' in exchange
+    assert exchange.index('class="mode-line"') < exchange.index('class="request"')
+    assert "exchange.mode_changed" in script
+
+
+def test_a_refused_change_of_mode_has_words_of_its_own_in_the_view():
+    page = source("index.html")
+    view = page.split('data-view="impostazioni"')[1].split("</main>")[0]
+    for code, words in {
+        "busy": "Modalità non cambiata: IRIS sta lavorando.",
+        "closed": "Modalità non cambiata: la conversazione che vedevi è finita. Scegli di nuovo.",
+        "unsaved": "Potrai cambiare modalità quando la conversazione sarà salvata.",
+        "mode": "Non riesco a leggere quella modalità. Resta quella di prima.",
+        "memory": "Non riesco a salvare la scelta. Resta la modalità di prima.",
+        "silent": "Non so se la modalità è cambiata: guarda quale è in uso qui sotto.",
+        "other": "Modalità non cambiata.",
+    }.items():
+        assert f'data-refusal="mode-{code}" hidden>{words}</p>' in view
+
+
+def test_a_change_of_mode_is_told_and_keeps_the_focus_in_the_view():
+    script = source("app.js")
+    change = re.search(r"async function changeMode\(.*?\n}", script, re.DOTALL).group(0)
+    assert "announce(" in change and ".focus(" in change and "updateNow();" in change
+    draw = re.search(r"function drawSettings\(.*?\n}", script, re.DOTALL).group(0)
+    assert "things.get(" in draw  # cards that did not change are not rebuilt
