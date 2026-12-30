@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 TABLE_ROWS = TABLE_COLUMNS = 2
@@ -35,6 +35,7 @@ class Piece:
     apart_whole: bool  # so in all those that can tell
     above: int  # lines of words over it
     below: int  # and under it
+    parted: bool = False  # a single row with another near it, as if a double line parted them
 
 
 @dataclass(frozen=True)
@@ -93,7 +94,7 @@ def _with_parted(found: list[Piece], boxes: list[Piece], words: list[dict]) -> l
     whole = []
     for run in _runs(sorted([*found, *boxes], key=_place), words):
         if len(run) == 1 or not any(piece.is_table for piece in run):  # single rows alone are text
-            whole += run
+            whole += [replace(piece, parted=len(run) > 1) for piece in run if piece not in boxes]
             continue
         first = run[0]
         x0, top, x1, bottom = zip(*(piece.box for piece in run))
@@ -102,7 +103,7 @@ def _with_parted(found: list[Piece], boxes: list[Piece], words: list[dict]) -> l
         apart = any(piece.apart for piece in run) or (first.apart if len(first.columns) == len(columns) else None)
         below = max(run, key=lambda piece: piece.box[3]).below
         whole.append(Piece((min(x0), min(top), max(x1), max(bottom)), columns, None, True, apart, False, first.above, below))
-    return sorted((piece for piece in whole if piece not in boxes), key=_place)
+    return sorted(whole, key=_place)
 
 
 def _runs(found: list[Piece], words: list[dict]) -> list[list[Piece]]:
@@ -232,7 +233,7 @@ def loses(page: Any, found: list[Piece], words: list[dict], *, after_table: bool
     the marks of its symbol fonts, `after_table` whether some page before has a table, and `before` what the last one leaves."""
     # a single row that may be left over from a table before: looked at when every table asks for the model, so not to be lost in silence
     left_over = after_table and found and not found[0].is_table and len(found[0].columns) > TABLE_COLUMNS and may_go_on(found[0])
-    if any(piece.is_table and piece.rows is None for piece in found) or left_over and found[0].rows is None:
+    if any(piece.is_table and piece.rows is None for piece in found) or left_over and (found[0].rows is None or found[0].parted):
         return "a table that its text cannot rebuild"
     if found and before and is_merged(found[0], before.table):
         return "a table that its text cannot rebuild"

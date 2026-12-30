@@ -917,6 +917,44 @@ def test_something_beside_a_last_row(tmp_path, beside):
     assert preferred(tmp_path, prose(PROSE), beside(grid([["Est", "Ugo", "3"]]))).rule == "only running text"
 
 
+def boxed(cells, *, over=("Est", "Ugo", "3"), gap=5, without=()):
+    """A last row, alone, and a row with borders of its own under it."""
+    return grid([cells], y=124 + gap, page=grid([list(over)]), without=without)
+
+
+BOXED = {
+    "the same columns": lambda: boxed(["Totale", "", "11"]),
+    "merged cells": lambda: boxed(["Totale", "", "11"], without=[("before", 0, 1)]),
+    "two totals": lambda: grid([["Media", "", "5"]], y=158, page=boxed(["Totale", "", "11"])),
+}
+
+
+@pytest.mark.parametrize("draw", BOXED.values(), ids=BOXED)
+def test_a_total_boxed_under_a_last_row(tmp_path, draw):
+    choice = preferred(tmp_path, grid(AREA), draw())
+    assert choice == Choice(VISUAL, f"page 2 has {NOT_REBUILT}", 2, (1, 2))
+
+
+def test_a_total_boxed_under_a_last_row_asked_by_name(tmp_path):
+    ref = made(tmp_path, pdf([grid(AREA, bold=(0,)), boxed(["Totale", "", "11"])]))
+    [_, second] = extract(ref, TEXT, ruled_tables=TEXT).pages
+    assert second.text == "| Area | Capo | Persone |\n|---|---|---|\n| Est | Ugo | 3 |\n\nTotale 11"
+
+
+@pytest.mark.parametrize(
+    "pages",
+    [
+        lambda: [prose(PROSE), boxed(["Totale", "", "11"])],
+        lambda: [grid(AREA), boxed(["Totale", "", "11"], gap=9)],
+        lambda: [grid(AREA), boxed(["Fine", "", ""], without=[("before", 0, 1), ("before", 0, 2)])],
+        lambda: [grid(AREA), grid([["Totale", "", "11"]], y=329, page=grid([["Est", "Ugo", "3"]], y=300, page=prose(PROSE[:2])))],
+    ],
+    ids=["no table before", "further away", "a box of one cell", "lines over them"],
+)
+def test_a_box_under_a_single_row_that_changes_nothing(tmp_path, pages):
+    assert preferred(tmp_path, *pages()).mode is TEXT
+
+
 def merged_row(cells, before, *, page=None, x=72):
     """The last row of a table, alone, with the border before column `before` left out."""
     return grid([cells], x=x, page=page, without=[("before", 0, before)])
