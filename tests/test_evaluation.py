@@ -9,7 +9,8 @@ import pytest
 
 from iris.config import load_settings
 from iris.harness.scripted import ScriptedProvider, answer
-from iris.runtime import reports
+from iris.modes import open_mode
+from iris.runtime import cases, reports
 from iris.runtime.cases import CASES, CaseError, CaseRunner, read_cases
 from iris.runtime.verification import CaseEvaluator, Evaluator, EvalSuite
 from iris.schemas.eval import EvalCase
@@ -17,6 +18,7 @@ from iris.schemas.llm import ToolCall, Usage
 from iris.schemas.run import AgentRun, StopReason, Turn
 from iris.schemas.tools import ToolResult
 from iris.verification.verifier import RubricJudge
+from tests.modes import own_folders, write_mode
 from tests.test_verification import run
 
 AT = datetime(2026, 12, 23, 12, tzinfo=timezone.utc)
@@ -134,7 +136,8 @@ def files():
 
 
 def suite(files):
-    runner = CaseRunner(files, "Sei IRIS.", load_settings(env_file=None))
+    settings = load_settings(env_file=None)
+    runner = CaseRunner(files, open_mode(settings), settings)
     return runner, EvalSuite(runner, CaseEvaluator(runner))
 
 
@@ -142,7 +145,7 @@ def test_the_cases_of_the_project_pass(files):
     runner, evals = suite(files)
     report = evals.run([f.case for f in files])
     assert report.passed == report.total >= 5, report.results
-    assert runner.spent() == 150 + 75 + 45  # the Runs; an earlier Conversation and the judge
+    assert runner.spent() == 210 + 75 + 45  # the Runs; an earlier Conversation and the judge
     assert any(f.content.before for f in files) and any("tools_not_used" in f.case.expectations for f in files)
 
 
@@ -160,6 +163,30 @@ def test_an_earlier_conversation_that_fails(files):
     )
     result = suite([replace(memory, content=broken)])[1].run([memory.case]).results[0]
     assert not result.passed and "earlier conversation ended as max_turns" in result.notes[0]
+
+
+SERVED, PLAIN = "08-lista-della-spesa", "09-promemoria-senza-skill"
+LOADS = [{"tool": "load_skill", "arguments": {"name": "shopping-list"}}]
+
+
+@pytest.mark.parametrize("case_id,change,note", [
+    (SERVED, lambda script: script[1:], "tools_used: not used with success: 'load_skill'"),
+    (PLAIN, lambda script: [LOADS, *script], "tools_not_used: used: 'load_skill'"),
+], ids=["not loaded where it serves", "loaded where it does not"])  # fmt: skip
+def test_a_skill_where_it_serves_and_only_there(files, case_id, change, note):
+    [file] = [f for f in files if f.case.id == case_id]
+    assert file.content.mode == "personal"
+    script = change(file.source["script"])
+    content = type(file.content).model_validate_json(json.dumps(file.source | {"script": script}))
+    [result] = suite([replace(file, content=content)])[1].run([file.case]).results
+    assert not result.passed and note in result.notes, result.notes
+
+
+def test_the_skill_loaded_is_the_one_called_for(files):
+    [file] = [f for f in files if f.case.id == SERVED]
+    other = [[{"tool": "load_skill", "arguments": {"name": "journal"}}], file.source["script"][-1]]
+    content = type(file.content).model_validate_json(json.dumps(file.source | {"script": other}))
+    assert not suite([replace(file, content=content)])[1].run([file.case]).results[0].passed
 
 
 GOOD = {"id": "a", "input": "x", "expectations": {"contains": ["y"]}, "kind": "result", "script": ["y"]}
@@ -243,9 +270,10 @@ def test_a_report_of_before_is_read(tmp_path):
     path = reports.write(report(), tmp_path)
     data = json.loads(path.read_text())
     data.pop("harness", None)
+    data.pop("mode", None)
     path.write_text(json.dumps(data))
     [(_, before)] = reports.latest(tmp_path)
-    assert before.harness == ""
+    assert before.harness == "" and before.mode == ""
 
 
 def test_the_outcomes_are_those_of_a_verification():
@@ -322,3 +350,73 @@ def test_a_document_that_cannot_be_indexed_fails_only_its_case(tmp_path):
     _, evals = suite(files)
     [result] = evals.run([files[0].case]).results
     assert not result.passed and "its date is not valid" in result.notes[0]
+
+
+# the Mode of the cases
+
+
+def systems(monkeypatch):
+    """The system message of the first request of each Conversation the simulated model is asked."""
+    asked, simulated = [], cases.simulated
+
+    def kept(script):
+        asked.append(simulated(script))
+        return asked[-1]
+
+    monkeypatch.setattr(cases, "simulated", kept)
+    return lambda: [str(provider.requests[0][0][0]) for provider in asked]
+
+
+def test_the_suite_in_another_mode(monkeypatch, files):
+    monkeypatch.setenv("IRIS_MODE", "professional")
+    seen = systems(monkeypatch)
+    settings = load_settings(env_file=None)
+    runner, evals = suite(files)
+    report = evals.run([f.case for f in files])
+    assert report.passed == report.total and runner.mode == "professional", report.results
+    named = [f.content.mode for f in files for _ in [*f.content.before, f]]
+    for mode, system in zip(named, seen(), strict=True):
+        # The names of its Skills tell one Mode from the other, whatever their Identities say.
+        professional = "- meeting-notes:" in system
+        assert professional is (mode is None) and ("- shopping-list:" in system) is (mode == "personal")
+    assert open_mode(settings).name == "professional" and None in named and "personal" in named
+
+
+def modes_of_the_test(monkeypatch, tmp_path):
+    """`piena` with `recall`, `vuota` with no Tool; each with an Identity of its own."""
+    modes, _ = own_folders(monkeypatch, tmp_path)
+    for name, mark, tools in (("piena", "PERSONALE", ["recall"]), ("vuota", "UFFICIO", [])):
+        identity = tmp_path / f"{name}.md"
+        identity.write_text(mark, encoding="utf-8")
+        write_mode(modes, name, identity=str(identity), tools=tools)
+
+
+RECALLS = {"expectations": {"tools_used": ["recall"]}, "kind": "path", "script": [[{"tool": "recall", "arguments": {"query": "x"}}], "y"]}
+
+
+def test_a_case_has_the_identity_and_the_tools_of_its_mode(monkeypatch, tmp_path):
+    modes_of_the_test(monkeypatch, tmp_path)
+    (tmp_path / "cases").mkdir()
+    files = written_cases(tmp_path / "cases", RECALLS | {"mode": "piena"}, RECALLS)
+    seen = systems(monkeypatch)
+    settings = load_settings(env_file=None)
+    runner = CaseRunner(files, open_mode(settings, "vuota"), settings)
+    results = EvalSuite(runner, CaseEvaluator(runner)).run([f.case for f in files]).results
+    assert [r.passed for r in results] == [True, False] and runner.mode == "vuota"
+    assert [("PERSONALE" in s, "UFFICIO" in s) for s in seen()] == [(True, False), (False, True)]
+
+
+def test_each_mode_a_case_names_is_opened_once(monkeypatch, tmp_path):
+    files = written_cases(tmp_path, {"mode": "personal"}, {"mode": "personal"}, {})
+    settings = load_settings(env_file=None)
+    mode, opened = open_mode(settings), []
+    monkeypatch.setattr(cases, "open_mode", lambda settings, name: opened.append(name) or mode)
+    CaseRunner(files, mode, settings)
+    assert opened == ["personal"]
+
+
+@pytest.mark.parametrize("name", ["ufficio", ""])
+def test_a_case_with_a_mode_that_does_not_exist(tmp_path, name):
+    files = written_cases(tmp_path, {}, {"mode": name})
+    with pytest.raises(CaseError, match="^1.json: mode: .*mode"):
+        suite(files)

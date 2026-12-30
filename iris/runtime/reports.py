@@ -53,6 +53,7 @@ class Report(_Part):
     model: str  # `simulated`, or the one asked
     versions: dict[str, str]
     harness: str = ""  # empty in the reports written before harnesses were named
+    mode: str = ""  # empty in the reports written before Modes were named
     complete: bool  # False when the suite was interrupted
     total: _Count
     passed: _Count

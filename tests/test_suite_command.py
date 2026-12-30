@@ -13,7 +13,7 @@ from iris.config import load_settings
 from iris.kept import open_kept
 from iris.runtime import reports, verification
 from iris.schemas.llm import LLMResponse, Usage
-from tests.test_evaluation import GOOD
+from tests.test_evaluation import GOOD, RECALLS, modes_of_the_test
 
 
 def written():
@@ -39,17 +39,18 @@ def folder(tmp_path, **change):
 def test_the_suite_without_a_key(capsys):
     assert verification.main([]) == 0
     out = capsys.readouterr().out
-    assert "7 of 7 cases passed" in out and out.count("\npassed") + out.startswith("passed") == 7 and "tokens" in out
+    assert "9 of 9 cases passed" in out and out.count("\npassed") + out.startswith("passed") == 9 and "tokens" in out
+    assert out.splitlines()[0] == "model simulated, harness deepagents, mode personal, 9 cases"
     [report] = written()
-    assert (report.model, report.complete, report.passed, report.total) == ("simulated", True, 7, 7)
-    assert report.other_tokens == 45 and "python" in report.versions  # an earlier Conversation, and the judge
+    assert (report.model, report.complete, report.passed, report.total) == ("simulated", True, 9, 9)
+    assert report.mode == "personal" and report.other_tokens == 45 and "python" in report.versions  # an earlier Conversation, and the judge
     assert open_kept(load_settings(env_file=None)).runs.latest() == []
 
 
 def test_the_minimal_harness(capsys):
     assert verification.main(["--minimal"]) == 0
     out = capsys.readouterr().out
-    assert "7 of 7 cases passed" in out and out.splitlines()[0] == "model simulated, harness minimal, 7 cases"
+    assert "9 of 9 cases passed" in out and out.splitlines()[0] == "model simulated, harness minimal, mode personal, 9 cases"
     assert written()[0].harness == "minimal"
 
 
@@ -57,7 +58,7 @@ def test_each_report_names_its_harness(tmp_path, capsys):
     verification.main([*folder(tmp_path), "--minimal"])
     capsys.readouterr()
     verification.main(folder(tmp_path))
-    assert capsys.readouterr().out.splitlines()[0] == "model simulated, harness deepagents, 1 cases"
+    assert capsys.readouterr().out.splitlines()[0] == "model simulated, harness deepagents, mode personal, 1 cases"
     assert [report.harness for report in written()] == ["deepagents", "minimal"]
 
 
@@ -69,6 +70,43 @@ def test_a_broken_case(tmp_path, capsys):
     assert "result: not passed, path: not passed" in out
     assert verification.main(folder(tmp_path)) == 0
     assert [r.passed for r in written()] == [1, 0]
+
+
+def test_the_suite_in_the_configured_mode(monkeypatch, capsys):
+    monkeypatch.setenv("IRIS_MODE", "professional")
+    assert verification.main([]) == 0
+    out = capsys.readouterr().out
+    assert "mode professional, 9 cases" in out.splitlines()[0] and "9 of 9 cases passed" in out
+    assert written()[0].mode == "professional"
+
+
+def test_the_live_model_is_offered_the_tools_of_the_mode(model, monkeypatch, tmp_path, capsys):
+    modes_of_the_test(monkeypatch, tmp_path)
+    monkeypatch.setenv("IRIS_MODE", "vuota")
+    provider = model(answer("y"))
+    assert verification.main([*folder(tmp_path), "--live"]) == 0
+    messages, tools = provider.requests[0]
+    assert "UFFICIO" in str(messages[0]) and "recall" not in str(tools)
+
+
+def one_line_of_error(capsys):
+    seen = capsys.readouterr()
+    [line] = seen.err.splitlines()
+    assert line.startswith("iris: ") and seen.out == "" and written() == []
+    return line
+
+
+def test_an_unknown_mode(monkeypatch, capsys):
+    monkeypatch.setenv("IRIS_MODE", "ufficio")
+    assert verification.main([]) == 1
+    assert "no mode is named ufficio" in one_line_of_error(capsys)
+
+
+def test_a_case_with_an_unknown_mode_stops_every_case(tmp_path, capsys):
+    folder(tmp_path)
+    (tmp_path / "z.json").write_text(json.dumps(GOOD | {"id": "z", "mode": "ufficio"}))
+    assert verification.main(["--dir", str(tmp_path)]) == 1
+    assert "z.json: mode: no mode is named ufficio" in one_line_of_error(capsys)
 
 
 def test_a_case_that_cannot_be_checked(tmp_path, capsys):
@@ -151,7 +189,7 @@ def test_the_output_is_closed(monkeypatch):
 
     monkeypatch.setattr("sys.stdout", Closed())
     assert verification.main([]) == 0
-    assert written()[0].passed == 7
+    assert written()[0].passed == 9
 
 
 def test_the_last_to_end_is_the_first(monkeypatch, capsys):

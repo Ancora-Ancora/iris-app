@@ -1,0 +1,27 @@
+{
+  "id": "08-lista-della-spesa",
+  "input": "Fammi la lista della spesa per il risotto allo zafferano per quattro",
+  "kind": "both",
+  "mode": "personal",
+  "expectations": {
+    "stop_reason": "completed",
+    "tools_used": [
+      "load_skill"
+    ],
+    "results_contain": [
+      "A shopping list from a recipe"
+    ],
+    "max_turns": 4
+  },
+  "script": [
+    [
+      {
+        "tool": "load_skill",
+        "arguments": {
+          "name": "shopping-list"
+        }
+      }
+    ],
+    "Con le dosi abituali: in casa hai già olio, burro, cipolla o riso?"
+  ]
+}

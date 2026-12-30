@@ -52,8 +52,7 @@ class Measured:
 
 
 def _runner(files: list[CaseFile], settings: Settings, minimal: bool) -> CaseRunner:
-    identity = open_mode(settings, skills=False).prompt
-    return CaseRunner(files, identity, settings, clock=lambda: _MEASURED_AT, minimal=minimal)
+    return CaseRunner(files, open_mode(settings), settings, clock=lambda: _MEASURED_AT, minimal=minimal)
 
 
 def measure(files: list[CaseFile], settings: Settings, *, minimal: bool) -> Measured:

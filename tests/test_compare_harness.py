@@ -10,12 +10,12 @@ import pytest
 
 from iris.config import load_settings
 from iris.harness import deep_agent, now
-from iris.modes import open_mode
 from iris.harness.scripted import ScriptedProvider, answer, calls
+from iris.modes import open_mode
 from iris.runtime import cases, compare_harness, reports, verification
 from iris.runtime.cases import CASES, CaseRunner, read_cases
 from iris.runtime.compare_harness import CaseMeasure, Measured, written
-from tests.test_evaluation import GOOD
+from tests.test_evaluation import GOOD, RECALLS, modes_of_the_test
 
 WITH_EARLIER = "02-memoria-tra-conversazioni"
 
@@ -28,7 +28,7 @@ def measured(minimal=True):
 def test_two_measures_give_the_same_tokens(minimal):
     first, second = measured(minimal), measured(minimal)
     assert [(c.case_id, c.peak, c.total) for c in first.cases] == [(c.case_id, c.peak, c.total) for c in second.cases]
-    assert len(first.cases) == 7 and first.failed == () and first.complete
+    assert len(first.cases) == 9 and first.failed == () and first.complete
     assert all(0 < c.peak <= c.total for c in first.cases)
     assert not {c.run_ref for c in first.cases} & {c.run_ref for c in second.cases}
 
@@ -37,7 +37,7 @@ def test_the_earlier_conversation_counts():
     files = read_cases(CASES)
     [file] = [f for f in files if f.case.id == WITH_EARLIER]
     settings = load_settings()
-    runner = CaseRunner(files, open_mode(settings, skills=False).prompt, settings)
+    runner = CaseRunner(files, open_mode(settings), settings)
     run = runner(file.case)
     sizes = runner.contexts(file.case)
     assert len(sizes) > len(run.turns)
@@ -78,7 +78,7 @@ def test_the_contexts_of_a_run_that_raises(tmp_path):
     (tmp_path / "caso.json").write_text(json.dumps(GOOD))
     [file] = read_cases(tmp_path)
     provider = Interrupted([calls(("recall", {"query": "x"})), answer("never")])
-    runner = CaseRunner([file], "Sei IRIS.", load_settings(), provider)
+    runner = CaseRunner([file], open_mode(load_settings()), load_settings(), provider)
     with pytest.raises(KeyboardInterrupt):
         runner(file.case)
     assert len(runner.contexts(file.case)) == 2
@@ -124,7 +124,7 @@ def test_both_harnesses(out, capsys):
     assert sorted(report.harness for report in found) == ["deepagents", "minimal"]  # the Runs thrown away are in none
     runs = {(r.harness, a.result.case_id): a.run.run_id[:8] for r in found for a in r.attempts}
     minimal, complete = measured(True).cases, measured(False).cases
-    assert len(minimal) == 7
+    assert len(minimal) == 9
     for less, more in zip(minimal, complete, strict=True):
         [line] = [l for l in printed.splitlines() if less.case_id in l]
         assert f"peak {less.peak} and {more.peak} (0)" in line and f"total {less.total} and {more.total} (0)" in line
@@ -206,6 +206,22 @@ def test_a_case_that_fails(monkeypatch, tmp_path, out, capsys):
     assert command(out) == 1
     err = capsys.readouterr().err
     assert "un-caso" in err and "ore 25" in err and untouched(out)
+
+
+def test_the_tools_are_those_of_the_mode(monkeypatch, tmp_path, out, capsys):
+    modes_of_the_test(monkeypatch, tmp_path)
+    monkeypatch.setenv("IRIS_MODE", "vuota")
+    the_only_case(monkeypatch, tmp_path, **RECALLS)
+    assert command(out) == 1
+    assert "tools_used" in capsys.readouterr().err and untouched(out)
+
+
+def test_an_unknown_mode(monkeypatch, out, capsys):
+    monkeypatch.setenv("IRIS_MODE", "ufficio")
+    assert command(out) == 1
+    seen = capsys.readouterr()
+    [line] = seen.err.splitlines()
+    assert line.startswith("iris: ") and "no mode is named ufficio" in line and seen.out == "" and untouched(out)
 
 
 def test_a_case_that_cannot_be_read(monkeypatch, tmp_path, out, capsys):

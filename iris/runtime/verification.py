@@ -261,6 +261,7 @@ def run_cases(
         model=model,
         versions=reports.versions(),
         harness=runner.harness,
+        mode=runner.mode,
         complete=complete,
         total=done.total,
         passed=done.passed,
@@ -275,9 +276,8 @@ def run_cases(
 
 def _suite(files: list[CaseFile], settings: Settings, provider: LLMProvider | None, minimal: bool) -> int:
     model = reports.SIMULATED if provider is None else settings.model
-    identity = open_mode(settings, skills=False).prompt
-    runner = CaseRunner(files, identity, settings, provider, minimal=minimal)
-    _say(f"model {one_line(model)}, harness {runner.harness}, {len(files)} cases")
+    runner = CaseRunner(files, open_mode(settings), settings, provider, minimal=minimal)
+    _say(f"model {one_line(model)}, harness {runner.harness}, mode {runner.mode}, {len(files)} cases")
     report, path = run_cases(files, runner, model, lambda case, result, run: _say(*_case_lines(result, run)))
     if not report.complete:
         print("iris: interrupted, the cases left were not run", file=sys.stderr)
