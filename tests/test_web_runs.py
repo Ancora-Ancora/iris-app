@@ -18,6 +18,7 @@ from iris.web import texts
 from iris.web.server import create_app
 from iris.web.view import page, trace
 from tests.fakes import Answering
+from tests.modes import a_mode
 
 HERE = "http://localhost:8700"
 PRICES = {"m": Price(Decimal(1), Decimal(4))}
@@ -35,7 +36,7 @@ def opened(*steps, approve=True, db=None, usage=Usage(1000, 100), model="m", pol
     spawn = Answering(approve=approve, timeout=10)
     spawn.live = LiveConversation(
         ScriptedProvider([used(s, usage) for s in steps or [answer("Ciao.")]]),
-        "You are IRIS.",
+        a_mode("You are IRIS."),
         policy=policy,
         controller=TurnController(clock=FakeClock(local_now())),  # no second passes during a Run
         kept=kept,

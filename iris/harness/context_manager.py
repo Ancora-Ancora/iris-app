@@ -178,6 +178,11 @@ class ContextManager:
             self._progress = replace(self._progress, shortened=shortened)
         self._progress_at_keep = self._progress
 
+    def drop(self) -> None:
+        """Close the open request, if any, without keeping its Run: nothing of it stays, as in `start`."""
+        self._request = None
+        self._progress = self._progress_at_keep
+
     def conversation(self) -> list[Message]:
         """The finished Runs as the next request would hold them, without the head: what to save."""
         shortened = self._progress_at_keep.shortened

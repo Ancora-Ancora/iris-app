@@ -29,6 +29,7 @@ from iris.web import texts as words
 from iris.web.view import page, read_steps
 from iris.workspace.workspace import Listing, WorkspaceFile
 from tests.fakes import Answering
+from tests.modes import a_mode
 
 NOTE = ("save_note", {"content": "Risotto", "tags": []})
 MESSAGE = ("send_message", {"to": "Marta", "text": "Arrivo alle 8"})
@@ -52,7 +53,7 @@ def live(provider, *, policy=ContextPolicy(), controller=None) -> LiveConversati
     spawn = Answering()
     spawn.live = LiveConversation(
         provider,
-        "You are IRIS.",
+        a_mode("You are IRIS."),
         policy=policy,
         controller=controller or TurnController(),
         spawn=spawn,

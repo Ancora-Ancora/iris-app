@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from iris.accounts import Accounts
-from iris.config import PROJECT_ROOT, ConfigError, load_settings
+from iris.config import ConfigError, load_settings
 from iris.files import Files
 from iris.harness.compaction import PENDING_INSTRUCTIONS, SUMMARY_INSTRUCTIONS
 from iris.harness.database import Database
@@ -37,12 +37,12 @@ from iris.harness.gateway import LLMProvider, ProviderError
 from iris.harness.images import Prepared, prepare
 from iris.harness.multimodal import INSTRUCTION
 from iris.harness.problems import one_line
-from iris.harness.prompt_loader import load_system_prompt
 from iris.harness.tokens import tools_tokens
 from iris.harness.tool_turn import DENIED
 from iris.harness.turn_controller import TurnController
 from iris.kept import kept_in
 from iris.live_conversation import LiveConversation
+from iris.modes import open_mode
 from iris.rag.documents import Documents
 from iris.rag.index import DocumentIndex
 from iris.rag.ingest import ingest
@@ -302,9 +302,10 @@ def demo_live(pause: float = 1.0, documents: Documents | None = None, **options:
     added = [search_docs.SPEC] if documents else []
     added += [read_document.SPEC] if options.get("files") else []
     added += [document_tool.SPEC] if options.get("workspace") else []
+    settings = load_settings(environ={}, env_file=Path(os.devnull))  # nothing of the person's
     return LiveConversation(
         DemoProvider(pause),
-        load_system_prompt(str(PROJECT_ROOT / "SOUL.md")),
+        open_mode(settings, skills=False),  # the personal one
         policy=ContextPolicy(max_tokens=_BUDGET + sum(_tool_tokens(spec) for spec in added)),
         controller=TurnController(max_turns=_MAX_TURNS),
         kept=kept,

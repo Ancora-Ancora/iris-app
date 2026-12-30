@@ -1,4 +1,4 @@
-"""What the commands keep for the Owner across programs: the store, the memory, the saved Conversations, the Runs."""
+"""What the commands keep for the Owner across programs: store, memory, saved Conversations, Runs, choices."""
 
 from __future__ import annotations
 
@@ -24,12 +24,31 @@ from iris.schemas.memory import SessionState
 _LATEST = 10
 
 
+class Choices:
+    """What the Owner chose in the page, for the next time it starts; the other commands do not follow it."""
+
+    def __init__(self, db: Database, user_id: str) -> None:
+        self._db = db
+        self._user_id = user_id
+
+    def mode(self) -> str | None:
+        """The name of the Mode last chosen, which may not be there any more."""
+        with self._db.reading() as run:
+            row = run.execute("SELECT mode FROM choices WHERE user_id = ?", (self._user_id,)).fetchone()
+        return None if row is None else row[0]
+
+    def choose(self, mode: str) -> None:
+        with self._db.transaction() as run:
+            run.execute("INSERT OR REPLACE INTO choices (user_id, mode) VALUES (?, ?)", (self._user_id, mode))
+
+
 @dataclass(frozen=True)
 class Kept:
     store: SqliteStore
     memory: MemoryStore
     states: StateManager
     runs: Telemetry
+    choices: Choices
 
     def snapshot(self) -> dict:
         """Everything kept, for `print_effects`."""
@@ -43,6 +62,7 @@ def kept_in(db: Database, user_id: str = DEFAULT_OWNER, embeddings: Embeddings |
         MemoryStore(db, user_id, embeddings),
         StateManager(db, user_id),
         Telemetry(db, user_id),
+        Choices(db, user_id),
     )
 
 

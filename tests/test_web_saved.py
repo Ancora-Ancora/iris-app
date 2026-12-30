@@ -6,20 +6,24 @@ import threading
 import pytest
 from fastapi.testclient import TestClient
 
-from iris.harness.database import Database
+from iris.harness.database import Database, DatabaseError
 from iris.harness.scripted import ScriptedProvider, answer, calls
 from iris.harness.state_manager import StateManager
 from iris.harness.turn_controller import TurnController
 from iris.kept import kept_in
-from iris.live_conversation import LiveConversation, NotSaved
+from iris.live_conversation import Closed, LiveConversation, NotSaved, Unsaved
 from iris.schemas.context import ContextPolicy
 from iris.web.server import create_app
 from iris.web.view import page
 from tests.fakes import Answering
+from tests.modes import a_mode
 
 HERE = "http://localhost:8700"
 NOTE = ("save_note", {"content": "Risotto"})
 MESSAGE = ("send_message", {"to": "Marta Rossi", "text": "Arrivo"})
+
+
+WORK = a_mode("You are IRIS at work.", name="professional")
 
 
 @pytest.fixture
@@ -33,7 +37,7 @@ def opened(path, *steps, approve=True, controller=None):
     provider = ScriptedProvider(steps or [answer("Ciao.")])
     spawn.live = LiveConversation(
         provider,
-        "You are IRIS.",
+        a_mode("You are IRIS."),
         policy=ContextPolicy(),
         controller=controller or TurnController(),
         kept=kept_in(db),
@@ -259,3 +263,193 @@ def test_at_most_fifty(path):
         live.restart(live.state().id)
     titles = [s["title"] for s in seen(live)["saved"]]
     assert len(titles) == 50 and titles[0] == "Numero 51"
+
+
+# The change of Mode
+
+
+def change(live):
+    live.change_mode(live.state().id, WORK)
+
+
+def system_text(live):
+    return live.provider.requests[-1][0][0]["content"]
+
+
+def chosen(path):
+    return kept_in(Database(path)).choices.mode()
+
+
+def test_a_change_of_mode_is_kept_and_so_is_the_conversation(path):
+    live = opened(path)
+    ask(live, "Uno")
+    name = live.state().id
+    change(live)
+    assert chosen(path) == "professional"
+    ask(live, "Due")
+    again = opened(path)
+    again.restart(again.state().id, name)
+    assert [(e.request, e.mode) for e in again.state().exchanges] == [("Uno", "personal"), ("Due", "professional")]
+
+
+def test_a_saved_one_is_opened_again_in_the_mode_in_use(path):
+    ask(first := opened(path), "Uno")
+    live = opened(path)
+    change(live)
+    live.restart(live.state().id, first.state().id)
+    ask(live, "Due")
+    assert live.mode() is WORK and system_text(live) == WORK.prompt
+    assert [e.mode for e in live.state().exchanges] == ["personal", "professional"]
+
+
+def test_no_change_of_mode_until_the_conversation_is_saved(path):
+    live = opened(path)
+    other = block(path)
+    ask(live, "Uno")
+    before, mode = live.state(), live.mode()
+    with pytest.raises(Unsaved):
+        change(live)
+    assert live.state() is before and live.mode() is mode and chosen(path) is None
+    live._open.loop.run = lambda request: 1 / 0
+    ask(live, "Due")  # it fails: what was not saved still is not
+    with pytest.raises(Unsaved):
+        change(live)
+    del live._open.loop.run
+    other.execute("DROP TRIGGER full")
+    other.commit()
+    ask(live, "Tre")
+    change(live)
+    assert live.mode() is WORK
+
+
+def test_a_failed_request_alone_does_not_keep_the_mode_from_changing(path):
+    live = opened(path)
+    ask(live, "Uno")
+    live._open.loop.run = lambda request: 1 / 0
+    ask(live, "Due")
+    change(live)
+    view = ask(live, "Tre")
+    assert [e["request"] for e in view["exchanges"]] == ["Uno", "Due", "Tre"] and not view["unsaved"]
+
+
+def test_a_choice_that_cannot_be_written_is_not_made(path):
+    live = opened(path)
+    ask(live, "Uno")
+    before, mode = live.state(), live.mode()
+    other = sqlite3.connect(path)
+    other.execute("CREATE TRIGGER full BEFORE INSERT ON choices BEGIN SELECT RAISE(ABORT, 'x'); END")
+    other.commit()
+    with pytest.raises(DatabaseError):
+        change(live)
+    assert live.state() is before and live.mode() is mode and chosen(path) is None
+    ask(live, "Due")
+    assert system_text(live) == "You are IRIS." and live.state().exchanges[-1].mode == "personal"
+
+
+class Held:
+    """A method that says when it is called and then waits to be let go."""
+
+    def __init__(self, owner, name):
+        self.arrived, self.go = threading.Event(), threading.Event()
+        real = getattr(owner, name)
+
+        def held(*args):
+            self.arrived.set()
+            assert self.go.wait(5)
+            return real(*args)
+
+        setattr(owner, name, held)
+
+
+class Meanwhile:
+    """A job in a thread of its own; `end` gives the error it ended with, if any."""
+
+    def __init__(self, job):
+        self.error = None
+
+        def run():
+            try:
+                job()
+            except Exception as error:
+                self.error = error
+
+        self.thread = threading.Thread(target=run, daemon=True)
+        self.thread.start()
+
+    def waits(self):
+        self.thread.join(0.2)
+        return self.thread.is_alive()
+
+    def end(self):
+        self.thread.join(5)
+        assert not self.thread.is_alive()
+        return self.error
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_change_while_the_conversation_is_being_saved_waits_for_the_outcome(path, fails):
+    live = opened(path)
+    if fails:
+        block(path)
+    held = Held(live._kept.states, "write")
+    live._spawn = lambda job: threading.Thread(target=job, daemon=True).start()
+    live.ask(live.state().id, "Uno")
+    assert held.arrived.wait(5)
+    changing = Meanwhile(lambda: change(live))
+    assert changing.waits() and live.mode().name == "personal"
+    held.go.set()
+    error = changing.end()
+    if fails:
+        assert isinstance(error, Unsaved) and live.mode().name == "personal" and chosen(path) is None
+    else:
+        assert error is None and live.mode() is WORK and live.state().kept
+
+
+def test_a_change_while_another_conversation_is_being_opened_comes_too_late(path):
+    ask(first := opened(path), "Uno")
+    live = opened(path)
+    held, old = Held(live._kept.states, "read"), live.state().id
+    opening = Meanwhile(lambda: live.restart(old, first.state().id))
+    assert held.arrived.wait(5)
+    changing = Meanwhile(lambda: live.change_mode(old, WORK))
+    assert changing.waits()
+    held.go.set()
+    assert opening.end() is None and isinstance(changing.end(), Closed)
+    assert live.state().id == first.state().id and live.mode().name == "personal" and chosen(path) is None
+    ask(live, "Due")
+    assert system_text(live) == "You are IRIS."
+
+
+def test_a_change_after_one_that_could_not_be_opened_is_made(path):
+    live = opened(path)
+    held, old = Held(live._kept.states, "read"), live.state().id
+    opening = Meanwhile(lambda: live.restart(old, "niente"))
+    assert held.arrived.wait(5)
+    changing = Meanwhile(lambda: live.change_mode(old, WORK))
+    held.go.set()
+    assert isinstance(opening.end(), NotSaved) and changing.end() is None
+    assert live.state().id == old and live.mode() is WORK
+
+
+@pytest.mark.parametrize("action", ["ask", "restart", "close"])
+def test_what_is_asked_during_a_change_comes_after_it(path, action):
+    live = opened(path)
+    held, old = Held(live._kept.choices, "choose"), live.state().id
+    # Without `state`, which would wait too: the Run is pursued in the thread that asks.
+    live._spawn = lambda job: job()
+    changing = Meanwhile(lambda: live.change_mode(old, WORK))
+    assert held.arrived.wait(5)
+    jobs = {"ask": lambda: live.ask(old, "Uno"), "restart": lambda: live.restart(old), "close": live.close}
+    acting = Meanwhile(jobs[action])
+    assert acting.waits()
+    held.go.set()
+    assert changing.end() is None and acting.end() is None and live.mode() is WORK
+    if action == "close":
+        with pytest.raises(Closed):
+            change(live)
+        return
+    if action == "restart":
+        assert live.state().id != old
+        ask(live, "Uno")
+    assert system_text(live) == WORK.prompt
+    assert [e.mode for e in live.state().exchanges] == ["professional"]

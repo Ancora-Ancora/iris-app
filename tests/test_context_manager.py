@@ -8,7 +8,7 @@ from iris.harness.context_manager import MAX_EXTRA, ContextManager
 from iris.harness.tokens import estimate, message_tokens, tools_tokens
 from iris.mock_backend.store import Store
 from iris.modes import Mode
-from iris.schemas.context import ContextBudgetExceeded, ContextPolicy, Message
+from iris.schemas.context import ContextBudgetExceeded, ContextMeasures, ContextPolicy, Message
 from iris.schemas.llm import ToolCall, Usage
 from iris.schemas.run import AgentRun, StopReason, Turn
 from iris.schemas.tools import RiskLevel, ToolResult
@@ -595,3 +595,23 @@ def test_no_change_of_mode_during_a_run():
     with pytest.raises(RuntimeError):
         m.change_system("NEW")
     assert m.build(run([]))[0].content == "ID"
+
+
+def test_a_request_dropped_leaves_nothing_and_lets_the_mode_change():
+    m = manager()
+    m.build(run([]))
+    m.drop()
+    assert m.conversation() == [] and m.measures == ContextMeasures()
+    with pytest.raises(RuntimeError):
+        m.build(run([]))
+    m.change_system("NEW")
+    m.start("again", at=AT)
+    assert [x.content for x in m.build(run([]))][0] == "NEW" and len(m.build(run([]))) == 2
+
+
+def test_dropping_with_no_request_open_changes_nothing():
+    m = ContextManager("ID")
+    answered(m, "hello")
+    before, measures = m.conversation(), m.measures
+    m.drop()
+    assert m.conversation() == before and m.measures == measures

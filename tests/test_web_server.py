@@ -1,4 +1,5 @@
 import asyncio
+import json
 import threading
 import time
 
@@ -7,19 +8,22 @@ from fastapi import WebSocket
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from iris.config import ConfigError
+from iris.config import ConfigError, load_settings
+from iris.harness.database import DatabaseError
 from iris.harness.gateway import ProviderError
 from iris.harness.scripted import ScriptedProvider, answer, calls
 from iris.harness.turn_controller import TurnController
-from iris.live_conversation import LiveConversation
+from iris.live_conversation import LiveConversation, Unsaved
 from iris.schemas.context import ContextPolicy
 from iris.web import server
 from iris.web.server import create_app
 from iris.web.view import page
+from tests.modes import a_mode, own_folders, write_mode
 
 WAIT = 5  # seconds: the most a test with a real thread waits for an event
 HERE = "http://localhost:8700"
 STATE, REQUESTS, RESTART = "/api/conversation", "/api/requests", "/api/conversation"
+MODE = "/api/mode"
 STYLE = "/static/style.css"
 SECRET = "Ricetta del risotto"
 HEADERS = {
@@ -39,17 +43,17 @@ HEADERS = {
 def open_live(provider=None, *, spawn=lambda job: job()) -> LiveConversation:
     return LiveConversation(
         provider or ScriptedProvider([answer("Fatto")]),
-        "You are IRIS.",
+        a_mode("You are IRIS."),
         policy=ContextPolicy(),
         controller=TurnController(),
         spawn=spawn,
     )
 
 
-def browser(live: LiveConversation, *, origin: str | None = HERE, **options) -> TestClient:
+def browser(live: LiveConversation, *, origin: str | None = HERE, settings=None, **options) -> TestClient:
     """A browser on the page of `live`; its requests declare `origin`."""
     headers = {} if origin is None else {"origin": origin}
-    return TestClient(create_app(live, 8700), base_url=HERE, headers=headers, **options)
+    return TestClient(create_app(live, 8700, settings=settings), base_url=HERE, headers=headers, **options)
 
 
 def request_body(live: LiveConversation, text: str = "Ciao", keep: bool = False) -> dict:
@@ -263,6 +267,92 @@ def test_lone_surrogate_of_the_model_is_shown_as_a_space():
     live = open_live(ScriptedProvider([answer("Fatto \ud83d!")]))
     response = browser(live).post(REQUESTS, json=request_body(live))
     assert response.json()["exchanges"][0]["answer"] == "Fatto  !"
+
+
+# The change of Mode
+
+
+@pytest.fixture
+def own_modes(tmp_path, monkeypatch):
+    """Settings with two Modes of the test, and one that cannot be read."""
+    modes, _ = own_folders(monkeypatch, tmp_path)
+    for name in ("personal", "professional"):
+        identity = tmp_path / f"{name}.md"
+        identity.write_text(f"I am {name}.", encoding="utf-8")
+        write_mode(modes, name, identity=str(identity), tools=["save_note"])
+    (modes / "broken.toml").write_text("other = 1", encoding="utf-8")
+    return load_settings(environ={}, env_file=tmp_path / "none")
+
+
+def mode_body(live, mode="professional") -> dict:
+    return {"conversation": live.state().id, "mode": mode}
+
+
+def test_change_of_mode_holds_from_the_next_request(own_modes):
+    provider = ScriptedProvider([answer("Uno"), answer("Due")])
+    live = open_live(provider)
+    client = browser(live, settings=own_modes)
+    client.post(REQUESTS, json=request_body(live, SECRET))
+    response = client.post(MODE, json=mode_body(live))
+    assert response.status_code == 200 and response.json() == client.get(STATE).json()
+    assert response.json()["exchanges"][0]["request"] == SECRET and live.mode().name == "professional"
+    client.post(REQUESTS, json=request_body(live, "E poi?"))
+    messages, tools = provider.requests[-1]
+    assert messages[0]["content"] == "I am professional."
+    assert SECRET in messages[1]["content"] and messages[2]["content"] == "Uno"
+    assert {tool["name"] for tool in tools} == {"save_note", "read_archive"}
+
+
+@pytest.mark.parametrize("mode", ["broken", "missing", "", "../professional", "\ud83d"])
+def test_change_to_a_mode_that_cannot_be_read_is_refused(asked, own_modes, mode):
+    before, worn = asked.state(), asked.mode()
+    body = json.dumps(mode_body(asked, mode))
+    response = browser(asked, settings=own_modes).post(
+        MODE, content=body, headers={"content-type": "application/json"}
+    )
+    assert (response.status_code, response.json()) == (422, {"error": "mode"})
+    assert asked.state() is before and asked.mode() is worn
+
+
+def test_change_of_mode_without_settings_is_refused(asked):
+    response = browser(asked).post(MODE, json=mode_body(asked))
+    assert (response.status_code, response.json()) == (422, {"error": "mode"})
+
+
+def test_change_of_mode_refused_as_any_other_action(own_modes):
+    live = open_live(spawn=lambda job: None)  # the Run never ends
+    client = browser(live, settings=own_modes)
+    old = mode_body(live)
+    client.post(RESTART, json={"conversation": live.state().id})
+    response = client.post(MODE, json=old)
+    assert (response.status_code, response.json()) == (409, {"error": "closed"})
+    client.post(REQUESTS, json=request_body(live))
+    response = client.post(MODE, json=mode_body(live))
+    assert (response.status_code, response.json()) == (409, {"error": "busy"})
+    assert live.mode().name == "personal" and live.mode().prompt == "You are IRIS."
+
+
+@pytest.mark.parametrize(("error", "status", "code"), [(Unsaved, 409, "unsaved"), (DatabaseError, 503, "memory")])
+def test_change_of_mode_that_cannot_be_made_says_why(live, own_modes, monkeypatch, error, status, code):
+    def refused(conversation, mode):
+        raise error("x")
+
+    monkeypatch.setattr(live, "change_mode", refused)
+    response = browser(live, settings=own_modes).post(MODE, json=mode_body(live))
+    assert (response.status_code, response.json()) == (status, {"error": code})
+
+
+@pytest.mark.parametrize("change", [{"mode": None}, {"mode": 7}, {"conversation": None}, {"other": SECRET}])
+def test_change_of_mode_with_another_body_is_refused(live, own_modes, change):
+    response = browser(live, settings=own_modes).post(MODE, json=mode_body(live) | change)
+    assert (response.status_code, response.json()) == (422, {"error": "invalid"})
+
+
+@pytest.mark.parametrize("origin", [None, "null", "http://evil.example", "http://127.0.0.1:8700"])
+def test_change_of_mode_from_another_site_is_refused(asked, own_modes, origin):
+    before, worn = asked.state(), asked.mode()
+    assert_forbidden(browser(asked, origin=origin, settings=own_modes).post(MODE, json=mode_body(asked)))
+    assert asked.state() is before and asked.mode() is worn
 
 
 # Who may reach it

@@ -14,6 +14,7 @@ from iris.live_conversation import LiveConversation
 from iris.schemas.context import ContextPolicy
 from iris.web import server
 from iris.web.server import create_app
+from tests.modes import a_mode
 
 STATIC = Path(server.__file__).parent / "static"
 OUTSIDE = re.compile(rb"https?:|//\S", re.IGNORECASE)  # a comment of the script has a space
@@ -44,7 +45,7 @@ class Tags(HTMLParser):
 def client() -> TestClient:
     live = LiveConversation(
         ScriptedProvider([]),
-        "You are IRIS.",
+        a_mode("You are IRIS."),
         policy=ContextPolicy(),
         controller=TurnController(),
         spawn=lambda job: job(),

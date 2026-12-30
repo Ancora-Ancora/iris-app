@@ -15,7 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from iris.accounts import open_accounts
-from iris.config import ConfigError, context_policy, load_settings
+from iris.config import ConfigError, Settings, context_policy, load_settings
 from iris.effects import print_documents, print_effects
 from iris.files import open_files
 from iris.harness.multimodal import Readings
@@ -23,10 +23,10 @@ from iris.harness.database import DatabaseError
 from iris.harness.gateway import ProviderError, create_provider
 from iris.harness.problems import one_line
 from iris.harness.turn_controller import TurnController
-from iris.kept import open_kept
+from iris.kept import Choices, open_kept
 from iris.live_conversation import LiveConversation
 from iris.mock_backend.store import Store
-from iris.modes import open_mode
+from iris.modes import Mode, open_mode
 from iris.rag.documents import Documents
 from iris.real.web_search import web_search
 from iris.run_output import context_log, documents_warning, limits_warning, measures_line, stop_line
@@ -43,6 +43,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         epilog="A message is sent, simulated, only after a yes in the page. Ctrl-C ends.",
     )
     parser.add_argument("--port", help="port of the page, from 1024 to 65535 (default 8700)")
+    parser.add_argument("--mode", help="Mode to start in (overrides IRIS_MODE and the one chosen in the page)")
     parser.add_argument("--model", help="model name (overrides IRIS_MODEL)")
     parser.add_argument("--identity", help="identity file (overrides IRIS_IDENTITY)")
     parser.add_argument(
@@ -130,12 +131,25 @@ def _discard_output() -> None:
     os.close(nowhere)
 
 
+def _chosen_mode(settings: Settings, choices: Choices) -> tuple[Mode, str | None]:
+    """The Mode last chosen in the page, else the default one, with a warning if it cannot be used."""
+    chosen = choices.mode()
+    if chosen is None:
+        return open_mode(settings), None
+    try:
+        return open_mode(settings, chosen), None
+    except ConfigError as error:
+        warning = f"iris: warning: the mode chosen in the page, {chosen}, cannot be used: {error}"
+        return open_mode(settings), one_line(warning)
+
+
 def _run(args: argparse.Namespace) -> int:
     """The whole command; on return interruptions are ignored."""
     report = _Report()
     try:
         settings = load_settings(
             {
+                "mode": args.mode,
                 "model": args.model,
                 "identity": args.identity,
                 "max_turns": args.max_turns,
@@ -145,16 +159,20 @@ def _run(args: argparse.Namespace) -> int:
             }
         )
         provider = create_provider(settings)
-        mode = open_mode(settings, skills=False)  # its Identity only, for now
+        if settings.mode is None:
+            kept = open_kept(settings)
+            mode, mode_warning = _chosen_mode(settings, kept.choices)
+        else:  # opened before the file of the memory is made
+            mode, mode_warning = open_mode(settings), None
+            kept = open_kept(settings)
         port = parse_port(args.port)
-        kept = open_kept(settings)
         documents = Documents(settings)
         indexed = documents.now()
         files = open_files(settings)
         workspace = Workspace.for_user(settings.user, root=settings.files_path)
         live = LiveConversation(
             provider,
-            mode.prompt,
+            mode,
             policy=context_policy(settings),
             controller=TurnController(
                 settings.max_turns, settings.max_seconds, settings.max_tokens
@@ -188,10 +206,10 @@ def _run(args: argparse.Namespace) -> int:
                         f"mode={mode.name} identity={mode.identity_label}]",
                         file=sys.stderr,
                     )
-                for warning in (limits_warning(settings), documents_warning(indexed)):
+                for warning in (mode_warning, limits_warning(settings), documents_warning(indexed)):
                     if warning:
                         print(warning, file=sys.stderr)
-                serve(live, listener, port, files, workspace)
+                serve(live, listener, port, files, workspace, settings)
             finally:
                 _ignore_interruptions()
         except KeyboardInterrupt:

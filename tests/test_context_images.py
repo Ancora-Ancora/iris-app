@@ -23,6 +23,7 @@ from iris.schemas.memory import SessionState
 from iris.schemas.run import AgentRun, StopReason
 from iris.tools import build_registry
 from tests.draw_fixtures import MEDIA
+from tests.modes import a_mode
 from PIL import Image
 
 NOTES = (MEDIA / "appunti.png").read_bytes()
@@ -194,7 +195,7 @@ def test_the_measures_load_no_image_and_count_what_is_repeated(files):
 
 def live(provider, files, **options):
     return LiveConversation(
-        provider, "I", policy=ContextPolicy(), controller=TurnController(), files=files,
+        provider, a_mode("I"), policy=ContextPolicy(), controller=TurnController(), files=files,
         spawn=lambda job: job(), **options,
     )  # fmt: skip
 

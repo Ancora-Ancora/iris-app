@@ -3,12 +3,26 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 
 import pytest
 
 from iris import config
+from iris.modes import Mode
+from iris.skills import Skill, with_skills
+from iris.tools import KNOWN_TOOLS
+
+
+def a_mode(
+    prompt: str = "Sei IRIS.",
+    *,
+    name: str = "personal",
+    tools: Collection[str] = KNOWN_TOOLS,
+    skills: Sequence[Skill] = (),
+) -> Mode:
+    """A Mode of no file; `prompt` is its Identity."""
+    return Mode(name, f"{name}.md", with_skills(prompt, skills), frozenset(tools), tuple(skills))
 
 
 def own_folders(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, Path]:

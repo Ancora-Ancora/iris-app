@@ -12,7 +12,7 @@ import logging
 import threading
 import traceback
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from pathlib import Path
@@ -38,6 +38,7 @@ from iris.harness.turn_controller import Stop, TurnController
 from iris.kept import Kept, checkpoint
 from iris.mock_backend.sqlite_store import SqliteStore
 from iris.mock_backend.store import Store
+from iris.modes import Mode
 from iris.rag.documents import Documents, Indexed
 from iris.real.web_search import Tool
 from iris.runtime.telemetry import RecordedRun
@@ -68,6 +69,10 @@ class Closed(Exception):
 
 class NotSaved(Exception):
     """No Conversation is saved with that id."""
+
+
+class Unsaved(Exception):
+    """The open Conversation could not be saved, and what was asked needs it saved."""
 
 
 class NotOpen(Exception):
@@ -162,6 +167,10 @@ class _Watched:
     def specs(self) -> list[ToolSpec]:
         return self._registry.specs()
 
+    def only(self, names: Iterable[str]) -> _Watched:
+        """As that of the registry, and still watched."""
+        return _Watched(self._registry.only(names), self._record, self._abandoned)
+
     def risk(self, name: str) -> RiskLevel | None:
         return self._registry.risk(name)
 
@@ -248,7 +257,7 @@ class _Conversation:
     def __init__(
         self,
         provider: LLMProvider,
-        identity: str,
+        mode: Mode,
         policy: ContextPolicy,
         shared: TurnController,
         on_turn: Callable[[_Conversation, Turn], None],
@@ -265,7 +274,10 @@ class _Conversation:
         writer: Callable[..., str] | None = None,
         ruled_tables: ExtractMode = ExtractMode.VISUAL,
     ) -> None:
-        controller = self.controller = _PausingController(shared)
+        self.controller = _PausingController(shared)
+        self._on_turn, self._on_step, self._ask_and_wait = on_turn, on_step, ask_and_wait
+        self._model = model
+        self._images = open_image if files is None else files.image
         memory = None if kept is None else kept.memory
         self.store = Store() if kept is None else kept.store
         self.snapshot = self.store.snapshot if kept is None else kept.snapshot
@@ -276,46 +288,53 @@ class _Conversation:
         self.archive = archive
         self.title = None if found is None else found.title
         self.saved_at = None if found is None else found.state.updated_at
-        registry = _Watched(
-            build_registry(
-                self.store,
-                archive,
-                memory,
-                None if documents is None else documents.now().retriever,
-                web and web(self.meter),
-                files and read_document.make(files, self.meter, model, readings, ruled_tables),
-                writer,
-            ),
-            lambda outcome: on_step(self, outcome),
-            lambda: self.provider.abandoned,
+        self._whole = build_registry(  # every Tool: each Mode takes its own from here
+            self.store,
+            archive,
+            memory,
+            None if documents is None else documents.now().retriever,
+            web and web(self.meter),
+            files and read_document.make(files, self.meter, model, readings, ruled_tables),
+            writer,
         )
         self.context = ContextManager(
-            identity,
+            mode.prompt,
             policy,
             archive,
             complete=self.meter.complete,
-            risk=registry.risk,
+            risk=lambda name: self._worn.risk(name),  # of the Mode worn when it asks
             profile=None if memory is None else memory.profile_text,
         )
+        self.wear(mode)
         if found is not None:
             self.context.resume(found.state.messages, [e.run for e in exchanges if e.run is not None])
-        self.loop = AgentLoop(
-            self.provider,
-            registry,
-            _PageGate(registry, lambda call: ask_and_wait(self, call)),
-            self.context,
-            controller=controller,
-            on_turn=lambda turn: on_turn(self, turn),
-            model=model,
-            images=open_image if files is None else files.image,
-        )
         # The measures at the last Run kept: those of a Run not kept are dropped by the next one.
         self.last_measures = self.context.measures
-        limits = Limits(controller.max_turns, controller.max_seconds, controller.max_tokens)
+        limits = Limits(shared.max_turns, shared.max_seconds, shared.max_tokens)
         earlier = Earlier() if kept is None else _earlier(kept.store, exchanges)
         name = str(uuid.uuid4()) if found is None else found.state.session_id
         self.state = ConversationState(name, False, limits, exchanges, earlier, kept=found is not None)
         self.pending: _Pending | None = None  # the open one, while its Run waits for it
+
+    def wear(self, mode: Mode) -> None:
+        """Go on in `mode` from the next request; `RuntimeError`, and nothing changes, during one."""
+        self.context.change_system(mode.prompt)  # first: it is what may refuse
+        self.mode = mode
+        self._worn = _Watched(
+            mode.equip(self._whole),
+            lambda outcome: self._on_step(self, outcome),
+            lambda: self.provider.abandoned,
+        )
+        self.loop = AgentLoop(
+            self.provider,
+            self._worn,
+            _PageGate(self._worn, lambda call: self._ask_and_wait(self, call)),
+            self.context,
+            controller=self.controller,
+            on_turn=lambda turn: self._on_turn(self, turn),
+            model=self._model,
+            images=self._images,
+        )
 
     def abandon(self) -> None:
         """Called with the lock held: nothing more of this Conversation reaches its state."""
@@ -345,6 +364,8 @@ class LiveConversation:
     At most one Run of it is in progress. After `restart` or `close` nothing the Run left behind
     does reaches the state, and it sends no further request.
 
+    It goes on in `mode`, and so do the ones after it, until `change_mode`.
+
     Each Conversation has its own Mock store, or shares what is `kept` with the others. With a
     `workspace` IRIS can create documents in it; `created` lists them.
 
@@ -359,7 +380,7 @@ class LiveConversation:
     def __init__(
         self,
         provider: LLMProvider,
-        identity: str,
+        mode: Mode,
         *,
         policy: ContextPolicy,
         controller: TurnController,
@@ -377,7 +398,8 @@ class LiveConversation:
         self._on_run = on_run
         self._spawn = spawn
         self._lock = threading.Lock()  # held to read or replace a state, never during a Run
-        self._restarting = threading.Lock()  # one new Conversation at a time; taken before `_saving`
+        # One new Conversation, or change of Mode, at a time; taken before `_saving`.
+        self._restarting = threading.Lock()
         self._saving = threading.Lock()  # held to save, and to replace the open one; taken before `_lock`
         self._numbers = itertools.count(1)  # of the Pending calls, taken with the lock held
         self._kept = kept
@@ -387,9 +409,9 @@ class LiveConversation:
         self._created: list[Path] = []  # by every Conversation: the files outlive each one
         writer = None if workspace is None else document_tool.make(workspace, self._add_document)
         self._max_read_tokens = policy.max_tool_result_tokens
-        self._new = lambda found=None, exchanges=(): _Conversation(
+        self._new = lambda mode, found=None, exchanges=(): _Conversation(
             provider,
-            identity,
+            mode,
             policy,
             controller,
             self._add_turn,
@@ -406,7 +428,7 @@ class LiveConversation:
             writer,
             ruled_tables,
         )
-        self._open = self._new()
+        self._open = self._new(mode)
         self._at_start = None if kept is None else self._open.at_start  # what is kept outlives each one
         self._effects: tuple[dict, dict] | None = None  # set once closed
         self._memory = None if kept is None else kept.memory
@@ -414,6 +436,29 @@ class LiveConversation:
     def state(self) -> ConversationState:
         with self._lock:
             return self._open.state
+
+    def mode(self) -> Mode:
+        """The one in use: that of the next request."""
+        with self._lock:
+            return self._open.mode
+
+    def change_mode(self, conversation: str, mode: Mode) -> None:
+        """Go on in another Mode from the next request, and keep the choice for the Owner.
+
+        Raises `Closed`, `Busy`, `Unsaved`, or `DatabaseError` when the choice cannot be kept:
+        nothing changes then.
+        """
+        # `_restarting`: a Conversation being opened was made in the Mode in use, and would bring it back.
+        # `_saving`: a save going on ends first, and tells whether the Conversation is saved.
+        with self._restarting, self._saving, self._lock:
+            self._check_open(conversation)
+            if self._open.state.working:
+                raise Busy
+            if self._kept is not None:
+                if self._open.state.unsaved:
+                    raise Unsaved
+                self._kept.choices.choose(mode.name)
+            self._open.wear(mode)
 
     def created(self) -> tuple[Path, ...]:
         """The full path of each document created, in every Conversation."""
@@ -472,7 +517,7 @@ class LiveConversation:
             self._check_ready(conversation, request)
             current = self._open
             state = current.state
-            exchange = Exchange(request, protected, limits=state.limits, attachments=names)
+            exchange = Exchange(request, protected, limits=state.limits, attachments=names, mode=current.mode.name)
             exchanges = (*state.exchanges, exchange)
             current.state = replace(state, working=True, exchanges=exchanges)
         try:
@@ -505,7 +550,8 @@ class LiveConversation:
                 self._check_open(conversation)
             if saved == conversation:
                 return
-            new = self._new() if saved is None else self._saved(saved)  # it may read a file: not with the lock of the state held
+            # It may read a file: not with the lock of the state held. `_restarting` keeps the Mode still.
+            new = self._new(self._open.mode) if saved is None else self._saved(saved)
             # A save going on ends first: later it would replace what is saved after it.
             with self._saving, self._lock:
                 self._check_open(conversation)
@@ -521,7 +567,7 @@ class LiveConversation:
             replace(e, asked=tuple(replace(a, number=next(self._numbers)) for a in e.asked))
             for e in read_exchanges(found.record)
         )
-        return self._new(found, exchanges)
+        return self._new(self._open.mode, found, exchanges)
 
     def _save(self, conversation: _Conversation, last: Exchange) -> str | None:
         """Save the Conversation, its last exchange ended, with `_saving` held; the id it is saved with.
@@ -690,6 +736,8 @@ class LiveConversation:
             failure = Failure(Fault.ACCESS, one_line(str(error)))
         else:
             failure = Failure(Fault.UNEXPECTED, type(error).__name__)
+        # While IRIS is still at work, so nobody else uses the Context: a change of Mode needs it closed.
+        conversation.context.drop()
         shown = self._update(
             conversation, working=False, failure=failure, compacted=False, restarted=False
         )

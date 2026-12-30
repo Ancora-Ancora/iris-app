@@ -30,10 +30,11 @@ from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from starlette.websockets import WebSocketClose
 
-from iris.config import ConfigError
+from iris.config import ConfigError, Settings
 from iris.files import LARGEST, Files, NotAttachable
 from iris.harness.database import DatabaseError
-from iris.live_conversation import Busy, Closed, LiveConversation, NotOpen, NotSaved
+from iris.live_conversation import Busy, Closed, LiveConversation, NotOpen, NotSaved, Unsaved
+from iris.modes import open_mode
 from iris.runtime import reports
 from iris.web.view import page, report_cases, report_list, trace
 from iris.workspace.workspace import Listing, Workspace, WorkspaceError
@@ -133,6 +134,11 @@ class _NewConversation(_Body):
     saved: str | None = None  # the id of a saved one to open, in place of a new one
 
 
+class _OtherMode(_Body):
+    conversation: str
+    mode: str  # its name
+
+
 def _refusal(status: int, code: str) -> JSONResponse:
     return JSONResponse({"error": code}, status_code=status)
 
@@ -214,12 +220,16 @@ class _Download(FileResponse):
 
 
 def create_app(
-    live: LiveConversation, port: int, files: Files | None = None, workspace: Workspace | None = None
+    live: LiveConversation,
+    port: int,
+    files: Files | None = None,
+    workspace: Workspace | None = None,
+    settings: Settings | None = None,
 ) -> FastAPI:
     """The application that serves the page of `live` at `port` of this computer.
 
     `files` keeps what the page attaches, `workspace` holds the documents created: both must be
-    those `live` was given.
+    those `live` was given. `settings` say where the Modes are: without them none can be chosen.
     """
     app = _ProtectedApp(port)
     app.mount("/static", StaticFiles(directory=_STATIC))
@@ -232,6 +242,10 @@ def create_app(
     @app.exception_handler(Closed)
     def closed(request: Request, error: Exception) -> JSONResponse:
         return _refusal(409, "closed")
+
+    @app.exception_handler(Unsaved)
+    def unsaved(request: Request, error: Exception) -> JSONResponse:
+        return _refusal(409, "unsaved")
 
     @app.exception_handler(NotOpen)
     def not_open(request: Request, error: Exception) -> JSONResponse:
@@ -325,6 +339,17 @@ def create_app(
         live.restart(body.conversation, body.saved)
         return state()
 
+    @app.post("/api/mode")
+    def change_mode(body: _OtherMode) -> JSONResponse:
+        if settings is None:
+            return _refusal(422, "mode")
+        try:
+            mode = open_mode(settings, body.mode)
+        except ConfigError:
+            return _refusal(422, "mode")
+        live.change_mode(body.conversation, mode)
+        return state()
+
     return app
 
 
@@ -376,6 +401,7 @@ def serve(
     port: int,
     files: Files | None = None,
     workspace: Workspace | None = None,
+    settings: Settings | None = None,
 ) -> None:
     """Print the address of the page and serve it on `listener` until interrupted.
 
@@ -385,7 +411,7 @@ def serve(
     """
     server = uvicorn.Server(
         uvicorn.Config(
-            create_app(live, port, files, workspace),
+            create_app(live, port, files, workspace, settings),
             access_log=False,
             log_config=None,
             lifespan="off",
