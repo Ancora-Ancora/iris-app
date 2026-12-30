@@ -24,7 +24,7 @@ from iris.harness.pdf_tables import lines as _lines
 
 DPI = 150
 STRIP = 12  # points: an empty strip this wide, between words, parts two columns
-COLUMN_LINES = 3  # successive lines that must have the strip in common
+COLUMN_LINES = 3  # lines that must have the strip in common: successive on a page, not between two borders of a table
 _SAME_PLACE = 3  # points between the starts of two words one under the other
 _MARK = re.compile(r"[^\w\s]|o|\(?(?:\d{1,3}|[A-Za-z]|[ivx]{1,5})[.)]")  # what may mark an item of a list
 _NUMBER = re.compile(r"[0-9]{1,3}")  # that may count the lines
@@ -362,7 +362,7 @@ def _in_columns(words: list[dict], marks: list[dict], *, successive: bool = True
             first += 1
         gaps = [(left["x1"], right["x0"]) for left, right in zip(line[first:], line[first + 1:])]
         strips = [(start, end, 1) for start, end in gaps if end - start >= STRIP]
-        if only_marks or not successive:  # a dot between two lines does not part them
+        if only_marks or not successive:  # a dot between two lines does not part them, nor, in a table, a row with its gap elsewhere
             strips += open_strips
         for start, end, count in open_strips:
             for left, right in gaps:
