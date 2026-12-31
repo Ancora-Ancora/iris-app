@@ -11,6 +11,7 @@ import unicodedata
 import pytest
 
 from iris.gates.approval import ApprovalGate, ask_on_terminal, deny_all, description
+from iris.harness.tool_turn import DENIED, handle_calls
 from iris.mock_backend.store import Store
 from iris.schemas.effect import Effect, Shown
 from iris.schemas.llm import ToolCall
@@ -125,6 +126,22 @@ def test_a_side_effect_whose_effect_shows_something_needs_approval(registry):
     assert gate.requires_approval(call) is True
     assert gate.request(call) is True
     assert registry.execute(call) == ToolResult("c1", "replaced", None, approved=True)
+
+
+def test_a_denied_side_effect_whose_effect_shows_something_runs_neither_action(registry):
+    ran = []
+
+    class Overwrite:
+        def resolve(self):
+            return Effect(lambda: ran.append("run") or "", Shown("replace_file"), lambda: ran.append("yes") or "")
+
+    spec = ToolSpec("write", "Writes.", {"type": "object"}, RiskLevel.SIDE_EFFECT)
+    registry.register(spec, Overwrite())
+    gate = ApprovalGate(registry, lambda d: False)
+
+    (outcome,) = handle_calls([make_call("write")], "tool_calls", registry, gate)
+
+    assert (outcome.result.error, outcome.result.approved, ran) == (DENIED, False, [])
 
 
 @pytest.mark.parametrize("answer", [False, "yes", RuntimeError("boom"), SystemExit(3)])

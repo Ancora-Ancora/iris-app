@@ -60,9 +60,11 @@ def _schema_problems(error: SchemaValidationError) -> list[str]:
     return [_prefixed(path, f"does not satisfy {keyword}")]
 
 
-def _text_problems(value: Any, path: list[Any]) -> list[str]:
+def _text_problems(value: Any, path: list[Any], blank: Iterable[str] = ()) -> list[str]:
     if isinstance(value, str):
         problem = text_problem(value)
+        if len(path) == 1 and path[0] in blank and invisible(value) is None:
+            problem = None
         return [_prefixed(path, problem)] if problem else []
     found: list[str] = []
     if isinstance(value, dict):
@@ -71,7 +73,7 @@ def _text_problems(value: Any, path: list[Any]) -> list[str]:
             if code is not None:
                 message = f"key {position} holds the invisible character {code}"
                 found.append(_prefixed(path, message))
-            found += _text_problems(item, path + [key])
+            found += _text_problems(item, path + [key], blank)
     elif isinstance(value, list):
         for index, item in enumerate(value):
             found += _text_problems(item, path + [index])
@@ -95,7 +97,7 @@ def _json_problem(raw: str) -> str:
     return "arguments are not valid JSON"
 
 
-def _arguments_problems(raw: str, validator: Draft202012Validator) -> list[str]:
+def _arguments_problems(raw: str, validator: Draft202012Validator, blank: Iterable[str]) -> list[str]:
     """Why the raw arguments are refused, in order: duplicates, schema, text."""
     try:
         decoded = _decode(raw)
@@ -109,7 +111,7 @@ def _arguments_problems(raw: str, validator: Draft202012Validator) -> list[str]:
     schema: list[str] = []
     for error in sorted(validator.iter_errors(decoded), key=lambda e: list(e.absolute_path)):
         schema += _schema_problems(error)
-    return problems + list(dict.fromkeys(schema)) + _text_problems(decoded, [])
+    return problems + list(dict.fromkeys(schema)) + _text_problems(decoded, [], blank)
 
 
 
@@ -131,6 +133,8 @@ def _failure(exc: BaseException) -> str:
     return text or type(exc).__name__
 
 
+# A Tool may name in `may_be_blank` the arguments whose text may be empty or blank, as that of a
+# file; invisible characters are refused all the same.
 class Resolving(Protocol):
     """A Tool that says what a call will do before doing it."""
 
@@ -216,7 +220,7 @@ class ToolRegistry:
             return self._error(call, message)
         spec, fn, validator = entry
         try:
-            problems = _arguments_problems(call.arguments, validator)
+            problems = _arguments_problems(call.arguments, validator, getattr(fn, "may_be_blank", ()))
         except RecursionError:
             problems = ["arguments are nested too deeply"]
         except Exception:

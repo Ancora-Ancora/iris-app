@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 
 @dataclass(frozen=True)
@@ -26,3 +27,11 @@ class Effect:
     shown: Shown | None = None
     approved: Callable[[], str] | None = None  # what a yes runs; `run` when left out
     place: Path | None = None  # the full path, for the terminal only
+
+
+@dataclass(frozen=True)
+class FileChange:
+    """What a Tool did to a file of the Workspace, told as soon as it is done."""
+
+    what: Literal["created", "replaced", "changed", "deleted"]
+    path: Path  # the full path

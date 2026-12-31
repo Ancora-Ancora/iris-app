@@ -101,7 +101,7 @@ def test_two_documents_and_a_refusal(run, tmp_path, monkeypatch):
     out = run("documenti")
     pdf = out.index("riepilogo.pdf\n")
     docx = out.index("riepilogo.docx\n")
-    refusal = out.index('error: the name is already there, and nothing is replaced: choose another one, not "riepilogo.pdf"')
+    refusal = out.index("error: DENIED")
     assert pdf < docx < refusal
     for text in (out[pdf:docx], out[docx:refusal]):
         assert "Riepilogo di marzo" in text and "perché" in text and "€" in text and "Toner" in text

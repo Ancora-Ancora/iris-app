@@ -57,6 +57,10 @@ class ThroughLink(WorkspaceError):
         )
 
 
+class NotAFile(WorkspaceError):
+    pass
+
+
 class Changed(WorkspaceError):
     """The page tells it by its text, which is therefore always the same."""
 
@@ -421,9 +425,9 @@ def _no_hidden(path: Path) -> None:
 
 def _only_a_file(status: os.stat_result) -> None:
     if stat.S_ISDIR(status.st_mode):
-        raise WorkspaceError("that is a folder, not a file")
+        raise NotAFile("that is a folder, not a file")
     if not stat.S_ISREG(status.st_mode):
-        raise WorkspaceError("that is not a file that can be read or written")
+        raise NotAFile("that is not a file that can be read or written")
 
 
 def _identity_of(status: os.stat_result) -> tuple[int, ...]:

@@ -15,12 +15,14 @@ from iris.gates.approval import ApprovalGate, deny_all
 from iris.harness.budget import Meter
 from iris.harness.context_archive import ContextArchive
 from iris.harness.scripted import ScriptedProvider, answer
-from iris.harness.typeset import NotDrawable
+from iris.harness.tool_turn import DENIED, handle_calls
+from iris.harness.typeset import NotDrawable, typeset
 from iris.mock_backend.store import Store
 from iris.rag.embeddings import embedding_name
 from iris.rag.index import DocumentIndex
 from iris.rag.ingest import ingest, main
 from iris.rag.scripted import WordEmbeddings
+from iris.schemas.effect import FileChange
 from iris.schemas.llm import ToolCall
 from iris.schemas.tools import RiskLevel
 from iris.tools import build_registry, documents, read_document
@@ -35,13 +37,35 @@ class Desk:
 
     def __init__(self, workspace: Workspace) -> None:
         self.folder = workspace.folder
-        self.created: list[Path] = []
-        self.make = documents.make(workspace, self.created.append)
+        self.changes: list[FileChange] = []
+        self.make = documents.make(workspace, self.changes.append)
         self.registry = build_registry(Store(), writer=self.make)
+
+    @property
+    def created(self) -> list[Path]:
+        return [change.path for change in self.changes]
 
     def create(self, nome: str = "riepilogo", formato: str = "pdf", markdown: str = MARKDOWN, **more):
         arguments = {"markdown": markdown, "formato": formato, "nome": nome, **more}
         return self.registry.execute(ToolCall("c", "crea_documento", json.dumps(arguments)))
+
+    def ask(self, answer, nome: str = "riepilogo", formato: str = "pdf", markdown: str = MARKDOWN, meanwhile=None):
+        """The call as a turn handles it; `answer` None is a gate that by mistake asks nobody."""
+        self.asked: list[str] = []
+
+        def say(question: str) -> bool:
+            self.asked.append(question)
+            if meanwhile:
+                meanwhile()
+            return answer
+
+        gate = ApprovalGate(self.registry, say)
+        if answer is None:
+            gate.requires_approval = lambda call: False
+        arguments = {"markdown": markdown, "formato": formato, "nome": nome}
+        call = ToolCall("c", "crea_documento", json.dumps(arguments))
+        (outcome,) = handle_calls([call], "tool_calls", self.registry, gate)
+        return outcome.result
 
 
 @pytest.fixture
@@ -123,12 +147,68 @@ def test_names_refused(desk, tmp_path, nome):
     assert tree(tmp_path) == before and desk.created == []
 
 
-def test_the_same_name(desk, monkeypatch):  # AC11
-    desk.create()
+@pytest.mark.parametrize("answer", [True, False, None])
+def test_the_same_name(desk, monkeypatch, answer):  # AC11
+    assert desk.ask(answer).content == "riepilogo.pdf" and desk.asked == []
     before = (desk.folder / "riepilogo.pdf").read_bytes()
-    monkeypatch.setattr(documents, "typeset", lambda *args: pytest.fail("drawn again"))
-    assert "riepilogo.pdf" in desk.create(markdown="Altro").error
-    assert (desk.folder / "riepilogo.pdf").read_bytes() == before and len(desk.created) == 1
+    drawn = []
+
+    def draw(*args):
+        drawn.append(typeset(*args))
+        return drawn[-1]
+
+    monkeypatch.setattr(documents, "typeset", draw)
+    result = desk.ask(answer, markdown="Altro")
+
+    assert len(drawn) == 1  # once for the check, the question and the write
+    if answer:
+        assert (result.content, result.error, result.approved) == ("riepilogo.pdf", None, True)
+        assert (desk.folder / "riepilogo.pdf").read_bytes() == drawn[0]
+        assert [change.what for change in desk.changes] == ["created", "replaced"]
+    else:
+        assert result.error == DENIED if answer is False else "nothing is replaced" in result.error
+        assert (desk.folder / "riepilogo.pdf").read_bytes() == before and len(desk.changes) == 1
+    assert len(desk.asked) == (answer is not None)
+
+
+def test_the_question_names_the_format_and_shows_the_markdown(desk):
+    desk.create(formato="docx")
+    desk.ask(False, formato="docx", markdown="# Nuovo\nTesto")
+
+    first, place, *text = desk.asked[0].split("\n")
+    assert first.startswith("crea_documento replaces riepilogo.docx (")
+    assert first.endswith(") with a new DOCX; its content will be lost")
+    assert (place, text) == (str(desk.folder / "riepilogo.docx"), ["| # Nuovo", "| Testo"])
+
+
+def test_a_document_changed_while_the_question_waits(desk):
+    desk.create()
+    target = desk.folder / "riepilogo.pdf"
+
+    result = desk.ask(True, markdown="Altro", meanwhile=lambda: target.write_bytes(b"di un altro"))
+
+    assert "changed, removed or replaced" in result.error
+    assert target.read_bytes() == b"di un altro" and len(desk.changes) == 1
+
+
+@pytest.mark.parametrize("taken", ["folder", "link", "link nowhere", "link to a folder", "pipe"])
+def test_a_name_taken_by_what_is_no_file(desk, tmp_path, taken):
+    desk.create("altro")
+    place = desk.folder / "riepilogo.pdf"
+    if taken == "folder":
+        place.mkdir()
+    elif taken == "pipe":
+        os.mkfifo(place)
+    else:
+        target = {"link": desk.folder / "altro.pdf", "link nowhere": desk.folder / "manca", "link to a folder": desk.folder}
+        place.symlink_to(target[taken])
+    before = sorted(desk.folder.iterdir()), (desk.folder / "altro.pdf").read_bytes()
+
+    result = desk.ask(True)
+
+    assert "choose another" in result.error and "leads to" not in result.error
+    assert str(tmp_path) not in result.error and desk.asked == []
+    assert (sorted(desk.folder.iterdir()), (desk.folder / "altro.pdf").read_bytes()) == before
 
 
 def test_a_long_name_taken_is_told_with_its_reason(desk):
@@ -151,7 +231,7 @@ def test_on_the_read_only_view(tmp_path):  # AC9
 
 def test_limits(desk, monkeypatch):
     with pytest.raises(ValueError, match="blank"):
-        desk.make(markdown="  ", formato="pdf", nome="riepilogo")
+        desk.make.resolve(markdown="  ", formato="pdf", nome="riepilogo")
     assert desk.create(markdown="  ").error
     assert "200,000" in desk.create(markdown="a" * 200_001).error
     assert not desk.folder.exists() and desk.created == []
@@ -305,3 +385,13 @@ def test_a_folder_of_the_documents_that_is_a_workspace_is_told_and_the_index_sta
     assert out == ""
     assert str(home.docs_path) in err and "where IRIS writes its documents" in err
     assert indexed(home) == {"orari.md"}
+
+
+def test_a_replacement_that_cannot_be_drawn_is_not_asked_about(desk):
+    desk.create()
+    before = (desk.folder / "riepilogo.pdf").read_bytes()
+
+    result = desk.ask(True, markdown="Ciao 日")
+
+    assert "U+65E5" in result.error and desk.asked == []
+    assert (desk.folder / "riepilogo.pdf").read_bytes() == before and len(desk.changes) == 1

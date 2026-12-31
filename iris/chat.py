@@ -41,6 +41,7 @@ from iris.real.pages import page_lines
 from iris.real.web_search import web_search
 from iris.run_output import context_log, documents_warning, limits_warning, measures_line, print_turn, stop_line
 from iris.schemas.context import BUDGET_EXCEEDED
+from iris.schemas.effect import FileChange
 from iris.schemas.media import Content
 from iris.schemas.run import AgentRun, StopReason
 from iris.schemas.text import is_blank, visible_only, writable
@@ -202,9 +203,9 @@ def _open(
         files, meter, settings.model, Readings(settings.readings_path), settings.ruled_tables
     )
 
-    def said(path: Path) -> None:
-        created.append(path)
-        print(f"[document created: {path_shown(path)}]", file=sys.stderr)
+    def said(change: FileChange) -> None:
+        created.append(change.path)
+        print(f"[document created: {path_shown(change.path)}]", file=sys.stderr)
 
     writer = documents.make(Workspace.for_user(settings.user, root=settings.files_path), said)
     registry = mode.equip(build_registry(

@@ -44,7 +44,7 @@ from iris.real.web_search import Tool
 from iris.runtime.telemetry import RecordedRun
 from iris.schemas.context import ContextMeasures, ContextPolicy
 from iris.schemas.domain import Message, Note, Reminder
-from iris.schemas.effect import Effect
+from iris.schemas.effect import Effect, FileChange
 from iris.schemas.llm import LLMResponse, ToolCall
 from iris.schemas.memory import MemoryEntry, UserProfile
 from iris.schemas.media import Content, ExtractMode, text_of
@@ -294,7 +294,7 @@ class _Conversation:
         web: Callable[[Meter], Tool] | None = None,
         files: Files | None = None,
         readings: Readings | None = None,
-        writer: Callable[..., str] | None = None,
+        writer: RegisteredTool | None = None,
         ruled_tables: ExtractMode = ExtractMode.VISUAL,
     ) -> None:
         self.controller = _PausingController(shared)
@@ -492,9 +492,9 @@ class LiveConversation:
         with self._lock:
             return tuple(self._created)
 
-    def _add_document(self, path: Path) -> None:
+    def _add_document(self, change: FileChange) -> None:
         with self._lock:
-            self._created.append(path)
+            self._created.append(change.path)
 
     def known(self) -> Known:
         """What IRIS knows of the person and their documents, read now."""

@@ -15,6 +15,18 @@ def one_line(text: str) -> str:
     return " ".join(printable.split())
 
 
+def quoted(name: str) -> str:
+    """A name on one line and as it is: one holding what no line shows is quoted, that escaped.
+
+    Not `one_line`: it would make one of two names that differ by their spaces.
+    """
+    if name.isprintable():
+        return name
+    written = json.dumps(name, ensure_ascii=False)
+    # JSON leaves the line separators of Unicode as they are.
+    return "".join(c if c.isprintable() else json.dumps(c)[1:-1] for c in written)
+
+
 def describe(problems: Iterable[str]) -> str:
     """At most 10 problems of at most 200 characters each, on one line."""
     shown: list[str] = []

@@ -97,7 +97,9 @@ def main(argv: list[str] | None = None) -> int:
             files, meter, settings.model, Readings(settings.readings_path), settings.ruled_tables
         )
         created: list[Path] = []
-        writer = documents.make(Workspace.for_user(settings.user, root=settings.files_path), created.append)
+        writer = documents.make(
+            Workspace.for_user(settings.user, root=settings.files_path), lambda change: created.append(change.path)
+        )
         registry = mode.equip(build_registry(
             kept.store, archive, kept.memory, indexed.retriever, web and web(meter), reader, writer
         ))

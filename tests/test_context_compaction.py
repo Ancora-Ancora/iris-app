@@ -1,14 +1,17 @@
+import json
 import logging
 from dataclasses import replace
 from datetime import datetime
 
 import pytest
 
+from iris.gates.approval import ApprovalGate
 from iris.harness.compaction import render
 from iris.harness.context_archive import ContextArchive
 from iris.harness.context_manager import ContextManager
 from iris.harness.gateway import ProviderError
 from iris.harness.tokens import message_tokens, tools_tokens
+from iris.harness.tool_turn import handle_calls
 from iris.mock_backend.store import Store
 from iris.modes import Mode
 from iris.schemas.context import ContextBudgetExceeded, ContextPolicy, Message
@@ -16,7 +19,9 @@ from iris.schemas.llm import LLMResponse, ToolCall, Usage
 from iris.schemas.run import AgentRun, StopReason, Turn
 from iris.schemas.tools import RiskLevel, ToolResult
 from iris.skills import Skill
-from iris.tools import build_registry
+from iris.tools import build_registry, documents, files
+from iris.tools.registry import ToolRegistry
+from iris.workspace.workspace import Workspace
 
 AT = datetime.fromisoformat("2026-12-18T10:00:00+01:00")
 TOOLS = [{"type": "function", "function": {"name": "a", "parameters": {}}}]
@@ -559,3 +564,36 @@ def test_a_skill_loaded_again_after_a_compaction_is_whole():
     again = registry.execute(load)
     messages = m.build(open_run(Turn(1, [load], [again], None)))
     assert messages[-1].content == JOURNAL.instructions
+
+
+def test_a_file_replaced_or_deleted_stays_word_for_word_and_one_created_does_not(tmp_path):
+    workspace = Workspace.for_user("a", root=tmp_path / "files")
+    registry = ToolRegistry()
+    for spec, fn in files.make(workspace):
+        registry.register(spec, fn)
+    registry.register(documents.SPEC, documents.make(workspace))
+    for name in ("a.md", "b.md", "c.md"):
+        workspace.create(name, b"vecchio")
+    workspace.create("r.pdf", b"vecchio")
+    document = {"markdown": "Nuovo", "formato": "pdf", "nome": "r"}
+    asked = [
+        ("write_file", {"path": "a.md", "content": "replaced-by-text"}, True),
+        ("crea_documento", document, True),
+        ("delete_file", {"path": "b.md"}, True),
+        ("write_file", {"path": "c.md", "content": "denied-text"}, False),
+        ("write_file", {"path": "new.md", "content": "created-text"}, True),
+    ]
+    m = manager(Model(), risk=registry.risk)
+    for number, (tool, arguments, answer) in enumerate(asked):
+        call = ToolCall(f"call-{number}", tool, json.dumps(arguments))
+        gate = ApprovalGate(registry, lambda question, answer=answer: answer)
+        (outcome,) = handle_calls([call], "tool_calls", registry, gate)
+        exchange(m, str(number), Turn(1, [call], [outcome.result], None))
+    talk(m, 10, 8)
+
+    sent = ask(m)
+
+    kept = {message.tool_call_id for message in sent if message.role == "tool"}
+    assert kept == {"call-0", "call-1", "call-2", "call-3"}
+    assert any("replaced-by-text" in str(message.tool_calls) for message in sent)
+    assert not any("created-text" in str(message.tool_calls) for message in sent)

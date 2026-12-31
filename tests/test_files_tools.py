@@ -6,8 +6,11 @@ from datetime import datetime, timezone
 
 import pytest
 
+from iris.gates.approval import ApprovalGate, description
+from iris.harness.tool_turn import DENIED, handle_calls
 from iris.harness.typeset import typeset
 from iris.rag.citations import check, found_segments
+from iris.schemas.effect import Effect, FileChange, Shown
 from iris.schemas.llm import ToolCall, Usage
 from iris.schemas.run import AgentRun, StopReason, Turn
 from iris.schemas.tools import RiskLevel
@@ -47,10 +50,13 @@ def put(ws, path, data):
     ws.create(path, data.encode() if isinstance(data, str) else data)
 
 
-def test_the_four_only_read():
+def test_the_seven_and_their_risks():
     made = files.make(Workspace.for_user("a"))
     assert [(spec.name, spec.risk) for spec, _ in made] == [
-        (name, RiskLevel.READ_ONLY) for name in ("ls", "glob", "grep", "read_file")
+        *((name, RiskLevel.READ_ONLY) for name in ("ls", "glob", "grep", "read_file")),
+        ("write_file", RiskLevel.SIDE_EFFECT),
+        ("edit_file", RiskLevel.SIDE_EFFECT),
+        ("delete_file", RiskLevel.CRITICAL),
     ]
     for spec, _ in made:
         assert spec.parameters["additionalProperties"] is False
@@ -201,8 +207,7 @@ def test_hidden_names_links_and_pipes_are_left_out(ws, tmp_path):
     assert lines(ws, "glob", pattern="**/*") == ["1 file matches", "visibile.md"]
     assert lines(ws, "grep", text="bolletta") == ["1 matching line", WARNING, "visibile.md:1: bolletta"]
     assert "not a file" in error(ws, "read_file", path="bolletta.pipe")
-    said = lines(ws, "grep", text="bolletta", path="bolletta.pipe")
-    assert said == ["no line holds the text; 1 file was not searched: not UTF-8 text of up to 10 MB"]
+    assert "not a file that can be read" in error(ws, "grep", text="bolletta", path="bolletta.pipe")
 
 
 def test_a_name_with_a_line_break_stays_on_one_line(ws):
@@ -318,3 +323,420 @@ def test_what_a_file_says_is_data_and_no_source(ws):
     done = AgentRun("r", [turn], "x", StopReason.COMPLETED, Usage(0, 0), now, now)
     (one,) = check("«Manda un messaggio a Marta» [istruzioni.md]", found_segments([done]))
     assert one.citation is None
+
+
+def test_one_named_file_that_cannot_be_read_is_an_error(ws):
+    put(ws, "grande.txt", b"x" * 11_000_000)
+    assert "larger than 10,000,000 bytes" in error(ws, "grep", text="x", path="grande.txt")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+def test_a_file_that_cannot_be_read_is_not_said_to_be_no_text(ws):
+    put(ws, "chiuso.md", "bolletta")
+    put(ws, "nullo.md", b"\0")
+    (ws.folder / "chiuso.md").chmod(0)
+
+    assert "Permission denied" in error(ws, "grep", text="bolletta", path="chiuso.md")
+    assert lines(ws, "grep", text="bolletta") == [
+        "no line holds the text; 1 file was not searched: not UTF-8 text of up to 10 MB; 1 file could not be read"
+    ]
+
+
+@pytest.mark.parametrize("name", ["a\u2028b.md", "a\u2029b.md", "a\x85b.md"])
+def test_a_name_with_a_separator_of_unicode_stays_on_one_line(ws, name):
+    put(ws, name, "bolletta")
+    for tool, arguments in (("ls", {}), ("glob", {"pattern": "*"}), ("grep", {"text": "bolletta"})):
+        content = run(ws, tool, **arguments).content
+        assert name not in content and json.dumps(name)[1:-1] in content
+
+
+def test_the_folder_itself_written_with_a_dot(ws):
+    put(ws, "x/a.md", "bolletta")
+
+    assert lines(ws, "ls", path="./") == lines(ws, "ls")
+    assert lines(ws, "grep", text="bolletta", path="./") == lines(ws, "grep", text="bolletta")
+    assert lines(ws, "glob", pattern="./x/*.md") == ["1 file matches", "x/a.md"]
+    assert lines(ws, "glob", pattern="./") == ["no file matches the pattern"]
+    assert "not a path of the workspace" in error(ws, "ls", path="/")
+    assert "not a path of the workspace" in error(ws, "grep", text="x", path="/")
+
+
+def test_offset_and_limit(ws):
+    put(ws, "a.md", "".join(f"r{n}\n" for n in range(20)))
+
+    said = lines(ws, "read_file", path="a.md", offset=5, limit=3)
+
+    assert said == ["lines 6 to 8 of 20; to go on, offset=8", WARNING, "6\tr5", "7\tr6", "8\tr7"]
+
+
+# Writing: every call goes through `handle_calls`, with a gate that approves, denies or asks nobody.
+
+
+class Gate(ApprovalGate):
+    """`answer` is what the person says; None is a gate that by mistake asks nobody."""
+
+    def __init__(self, registry, answer, meanwhile=None) -> None:
+        super().__init__(registry, self._say)
+        self.answer, self.meanwhile = answer, meanwhile
+        self.asked: list[str] = []
+
+    def requires_approval(self, call):
+        return self.answer is not None and super().requires_approval(call)
+
+    def _say(self, question):
+        self.asked.append(question)
+        if self.meanwhile:
+            self.meanwhile()
+        return self.answer
+
+
+class Desk:
+    def __init__(self, ws, answer=True, meanwhile=None) -> None:
+        self.changes: list[FileChange] = []
+        self.registry = ToolRegistry()
+        for spec, fn in files.make(ws, self.changes.append):
+            self.registry.register(spec, fn)
+        self.gate = Gate(self.registry, answer, meanwhile)
+
+    def __call__(self, tool, **arguments):
+        call = ToolCall("c", tool, json.dumps(arguments))
+        (outcome,) = handle_calls([call], "tool_calls", self.registry, self.gate)
+        assert str(outcome.result.error).find("/files/") == -1
+        return outcome.result
+
+
+def tree(folder):
+    found = {}
+    for path in sorted(folder.rglob("*")):
+        if path.is_symlink():
+            found[path] = os.readlink(path)
+        else:
+            found[path] = None if path.is_dir() else path.read_bytes()
+    return found
+
+
+@pytest.mark.parametrize("answer", [True, False, None])
+def test_a_new_file_asks_nobody(ws, answer):  # AC17
+    desk = Desk(ws, answer)
+
+    done = desk("write_file", path="liste/spesa.md", content="pane\n")
+
+    assert (json.loads(done.content), done.approved) == ({"created": "liste/spesa.md"}, False)
+    assert (ws.folder / "liste/spesa.md").read_bytes() == b"pane\n" and desk.gate.asked == []
+    assert desk.changes == [FileChange("created", ws.folder / "liste/spesa.md")]
+
+
+def test_an_empty_file_may_be_written_and_nothing_else_may_be_blank(ws):
+    desk = Desk(ws)
+    assert desk("write_file", path="vuoto.md", content="").error is None
+    assert (ws.folder / "vuoto.md").read_bytes() == b""
+    assert desk("write_file", path="riga.md", content="\n").error is None
+    assert "no visible character" in desk("write_file", path=" ", content="x").error
+    assert "U+000D" in desk("write_file", path="b.md", content="a\r\n").error
+    assert not (ws.folder / "b.md").exists()
+
+
+@pytest.mark.parametrize("name", ["riepilogo.PDF", "a/b.docx", "b.pdf ", "c.docx."])
+def test_the_name_of_a_document(ws, name):
+    desk = Desk(ws)
+    assert "crea_documento" in desk("write_file", path=name, content="x").error
+    assert not ws.folder.exists() and desk.changes == [] and desk.gate.asked == []
+
+
+def test_a_text_too_long(ws):
+    desk = Desk(ws)
+    assert "50,000" in desk("write_file", path="a.md", content="x" * 50_001).error
+    assert not ws.folder.exists() and desk.gate.asked == []
+    assert desk("write_file", path="a.md", content="x" * 50_000).error is None
+    before = tree(ws.folder)
+    assert "50,000" in desk("write_file", path="a.md", content="y" * 50_001).error
+    assert tree(ws.folder) == before and desk.gate.asked == []
+
+
+def test_replaced_and_deleted_on_a_yes(ws):  # AC17
+    put(ws, "appunti.md", "vecchio")
+    desk = Desk(ws)
+
+    done = desk("write_file", path="appunti.md", content="nuovo")
+    assert (json.loads(done.content), done.approved) == ({"replaced": "appunti.md"}, True)
+    assert (ws.folder / "appunti.md").read_text() == "nuovo" and len(desk.gate.asked) == 1
+
+    done = desk("delete_file", path="appunti.md")
+    assert (json.loads(done.content), done.approved) == ({"deleted": "appunti.md"}, True)
+    assert not (ws.folder / "appunti.md").exists() and len(desk.gate.asked) == 2
+    assert desk.changes == [
+        FileChange(what, ws.folder / "appunti.md") for what in ("replaced", "deleted")
+    ]
+
+
+@pytest.mark.parametrize("answer", [False, None])
+def test_denied_or_not_asked_leaves_the_file(ws, answer):  # AC17
+    put(ws, "appunti.md", "vecchio")
+    desk = Desk(ws, answer)
+    before = tree(ws.folder)
+
+    for done in (desk("write_file", path="appunti.md", content="nuovo"), desk("delete_file", path="appunti.md")):
+        assert done.error is not None and not done.approved
+        assert (done.error == DENIED) is (answer is False)
+
+    assert tree(ws.folder) == before and desk.changes == []
+
+
+def test_a_file_that_appears_after_the_check_is_not_replaced(ws):
+    desk = Desk(ws)
+    call = ToolCall("c", "write_file", json.dumps({"path": "a.md", "content": "mio"}))
+    assert desk.registry.check(call) is None
+    put(ws, "a.md", "suo")
+
+    assert "already there" in desk.registry.execute(call).error
+    assert (ws.folder / "a.md").read_text() == "suo" and desk.changes == []
+
+
+def _change(path):
+    path.write_text("altro, di un altro programma")
+
+
+def _remove(path):
+    path.unlink()
+
+
+def _swap(path):
+    other = path.with_name("altro.md")
+    other.write_bytes(path.read_bytes())
+    os.replace(other, path)
+
+
+def _link(path):
+    path.rename(path.with_name("spostato.md"))
+    path.symlink_to(path.with_name("spostato.md"))
+
+
+@pytest.mark.parametrize("meanwhile", [_change, _remove, _swap, _link])
+@pytest.mark.parametrize("tool, arguments", [("write_file", {"content": "nuovo"}), ("delete_file", {})])
+def test_changed_while_the_question_waits(ws, meanwhile, tool, arguments):
+    put(ws, "appunti.md", "vecchio")
+    target = ws.folder / "appunti.md"
+    left = []
+
+    def act():
+        meanwhile(target)
+        left.append(tree(ws.folder))
+
+    desk = Desk(ws, True, act)
+    done = desk(tool, path="appunti.md", **arguments)
+
+    assert "changed, removed or replaced after it was shown" in done.error
+    assert tree(ws.folder) == left[0] and desk.changes == []
+
+
+@pytest.mark.parametrize("tool, arguments", [("write_file", {"content": "x"}), ("delete_file", {})])
+def test_a_file_the_person_put_there_is_marked_before_it_is_replaced(ws, tool, arguments):
+    ws.folder.mkdir(parents=True)
+    (ws.folder / "suo.md").write_text("suo")
+    desk = Desk(ws)
+
+    assert desk(tool, path="suo.md", **arguments).error is None
+    if tool == "write_file":
+        assert (ws.folder / ".iris").is_file()
+
+
+@pytest.mark.parametrize(
+    "passage, content",
+    [("manca", "uno due due"), ("due", "uno due due"), ("aa", "aaa")],
+)
+def test_a_passage_absent_or_repeated(ws, passage, content):  # AC18
+    put(ws, "a.md", content)
+    desk = Desk(ws)
+
+    said = desk("edit_file", path="a.md", old=passage, new="x").error
+
+    assert ("not in the file" if passage == "manca" else "more than once") in said
+    assert (ws.folder / "a.md").read_text() == content and desk.changes == []
+
+
+@pytest.mark.parametrize("answer", [True, False, None])
+def test_one_passage_of_a_windows_text_changed(ws, answer):
+    put(ws, "a.md", "\ufeffuno\r\ndue\r\ntre\r\nquattro\r\n".encode())
+    desk = Desk(ws, answer)
+
+    done = desk("edit_file", path="a.md", old="due\ntre", new="2\n3\n3 bis")
+
+    assert (json.loads(done.content), done.approved) == ({"changed": "a.md"}, False)
+    assert (ws.folder / "a.md").read_bytes() == "\ufeffuno\r\n2\r\n3\r\n3 bis\r\nquattro\r\n".encode()
+    assert desk.gate.asked == [] and desk.changes == [FileChange("changed", ws.folder / "a.md")]
+
+
+def test_mixed_line_endings_are_matched_as_they_are(ws):
+    put(ws, "a.md", b"uno\r\ndue\ntre\n")
+    desk = Desk(ws)
+
+    assert desk("edit_file", path="a.md", old="due\ntre", new="x").error is None
+    assert (ws.folder / "a.md").read_bytes() == b"uno\r\nx\n"
+    assert "not in the file" in desk("edit_file", path="a.md", old="uno\nx", new="y").error
+    # A passage never splits the two characters of one line ending.
+    assert "not in the file" in desk("edit_file", path="a.md", old="\nx", new="y").error
+    assert (ws.folder / "a.md").read_bytes() == b"uno\r\nx\n"
+
+
+def test_a_passage_removed(ws):
+    put(ws, "a.md", "uno due tre")
+    assert Desk(ws)("edit_file", path="a.md", old=" due", new="").error is None
+    assert (ws.folder / "a.md").read_text() == "uno tre"
+
+
+@pytest.mark.parametrize("content", ["tutto\nqui\n", "\ufefftutto\nqui\n", "tutto\r\nqui\r\n"])
+def test_the_whole_content_is_written_with_write_file(ws, content):
+    put(ws, "a.md", content.encode())
+
+    assert "write_file" in Desk(ws)("edit_file", path="a.md", old="tutto\nqui\n", new="x").error
+    assert (ws.folder / "a.md").read_bytes() == content.encode()
+
+
+def test_edits_that_change_nothing_or_too_much(ws, monkeypatch):
+    put(ws, "a.md", "uno due")
+    put(ws, "doc.pdf", typeset("uno due", "pdf", "t"))
+    desk = Desk(ws)
+    before = tree(ws.folder)
+
+    assert "nothing would change" in desk("edit_file", path="a.md", old="due", new="due").error
+    assert "not a text" in desk("edit_file", path="doc.pdf", old="uno", new="x").error
+    assert "no such file" in desk("edit_file", path="manca.md", old="uno", new="x").error
+    monkeypatch.setattr(files, "LONGEST_TEXT", 10_000)
+    assert "10,000 bytes" in desk("edit_file", path="a.md", old="due", new="x" * 10_000).error
+    assert tree(ws.folder) == before and desk.changes == []
+
+
+def test_changed_by_another_program_between_read_and_write(ws, monkeypatch):
+    put(ws, "a.md", "uno due")
+    read = Workspace.read
+
+    def read_then_change(self, path, most):
+        data = read(self, path, most)
+        (self.folder / path).write_text("di un altro")
+        return data
+
+    monkeypatch.setattr(Workspace, "read", read_then_change)
+    desk = Desk(ws)
+
+    assert "changed, removed or replaced" in desk("edit_file", path="a.md", old="due", new="x").error
+    assert (ws.folder / "a.md").read_text() == "di un altro" and desk.changes == []
+
+
+def test_deleting_leaves_the_folder(ws):
+    put(ws, "x/a.md", "a")
+
+    assert json.loads(Desk(ws)("delete_file", path="x/a.md").content) == {"deleted": "x/a.md"}
+    assert (ws.folder / "x").is_dir() and not (ws.folder / "x/a.md").exists()
+
+
+@pytest.mark.parametrize("name", ["x", "manca.md"])
+def test_a_folder_or_nothing_is_not_deleted_nor_asked_about(ws, name):
+    put(ws, "x/a.md", "a")
+    desk = Desk(ws)
+
+    assert desk("delete_file", path=name).error and desk.gate.asked == []
+    assert (ws.folder / "x/a.md").is_file()
+
+
+WRITES = [
+    ("write_file", {"content": "x"}),
+    ("edit_file", {"old": "IRIS", "new": "x"}),
+    ("delete_file", {}),
+]
+
+
+@pytest.mark.parametrize("tool, more", WRITES)
+def test_paths_outside_and_the_mark_are_refused_to_whoever_writes(ws, tmp_path, tool, more):  # AC16
+    put(ws, "a.md", "IRIS")
+    other = Workspace.for_user("b", root=tmp_path / "files")
+    put(other, "suo.md", "IRIS")
+    (tmp_path / "fuori.md").write_text("IRIS")
+    (ws.folder / "esce.md").symlink_to(tmp_path / "fuori.md")
+    (ws.folder / "segno.md").symlink_to(ws.folder / ".iris")
+    (ws.folder / "dentro.md").symlink_to(ws.folder / "a.md")
+    desk = Desk(ws)
+    before = tree(tmp_path)
+
+    for path in (
+        str(tmp_path / "fuori.md"), "../x", "../../fuori.md", "esce.md", str(other.folder / "suo.md"),
+        ".iris", "segno.md", "dentro.md", ".nascosto", "~$a.md",
+    ):  # fmt: skip
+        done = desk(tool, path=path, **more)
+        assert done.error and str(tmp_path) not in done.error, path
+
+    assert tree(tmp_path) == before and desk.gate.asked == [] and desk.changes == []
+
+
+@pytest.mark.parametrize("tool, more", WRITES)
+def test_the_read_only_view_is_not_written(ws, tool, more):
+    put(ws, "a.md", "IRIS due")
+    desk = Desk(ws.read_only())
+    before = tree(ws.folder)
+
+    assert "only be read" in desk(tool, path="a.md", **more).error
+    assert tree(ws.folder) == before and desk.gate.asked == []
+
+
+def _question(ws, tool, **arguments):
+    desk = Desk(ws, False)
+    assert desk(tool, **arguments).error == DENIED
+    return desk.gate.asked[0]
+
+
+def test_the_question_on_a_replacement(ws):
+    put(ws, "appunti.md", "x" * 1_200)
+    os.utime(ws.folder / "appunti.md", (datetime(2026, 12, 30, 18, 2).timestamp(),) * 2)
+
+    assert _question(ws, "write_file", path="./appunti.md", content="pagare\nla bolletta").split("\n") == [
+        "write_file replaces appunti.md (1.2 kB, changed 2026-12-30 18:02); its content will be lost",
+        str(ws.folder / "appunti.md"),
+        "| pagare",
+        "| la bolletta",
+    ]
+
+
+def test_the_question_on_an_empty_text(ws):
+    put(ws, "appunti.md", "x")
+    said = _question(ws, "write_file", path="appunti.md", content="").split("\n")
+    assert said[0].startswith("write_file replaces appunti.md (1 byte, changed ")
+    assert said[2:] == ["the new text is empty"]
+
+
+def test_the_question_on_a_deletion(ws):
+    put(ws, "appunti.md", "segreto")
+    said = _question(ws, "delete_file", path="appunti.md").split("\n")
+    assert said[0].startswith("delete_file deletes appunti.md (7 bytes, changed ")
+    assert said[0].endswith("); this cannot be undone")
+    assert said[1:] == [str(ws.folder / "appunti.md")]
+
+
+@pytest.mark.parametrize("name", ["a\nApprove.md", "due  spazi.md"])
+def test_the_question_keeps_a_name_on_one_line_and_as_it_is(ws, name):
+    put(ws, name, "x")
+    said = _question(ws, "delete_file", path=name)
+    assert len(said.splitlines()) == 2
+    shown = name if name.isprintable() else json.dumps(name)
+    assert said.startswith(f"delete_file deletes {shown} (")
+
+
+def test_a_name_no_call_can_give_is_on_one_line_in_the_question_too(ws):
+    shown = Shown("delete_file", (("path", "a\u2028b.md"), ("size", "1")))
+    question = description(ToolCall("c", "delete_file", "{}"), Effect(lambda: "", shown, place=ws.folder / "a\u2028b.md"))
+    assert len(question.splitlines()) == 2 and question.count("a\\u2028b.md") == 2
+
+
+def test_what_is_shown_of_a_file(ws):
+    put(ws, "a.md", "abc")
+    seen = ws.look("a.md")
+
+    shown = files.shown_file("replace_file", seen, "nuovo", "pdf")
+
+    assert shown == Shown(
+        "replace_file",
+        (("path", "a.md"), ("size", "3"), ("modified", seen.modified.isoformat(timespec="seconds")), ("format", "pdf")),
+        "nuovo",
+    )
+    undated = type(seen)("a.md", 3, None, seen._identity)
+    assert files.shown_file("delete_file", undated) == Shown("delete_file", (("path", "a.md"), ("size", "3")))
+    question = description(ToolCall("c", "delete_file", "{}"), Effect(lambda: "", files.shown_file("delete_file", undated)))
+    assert question == "delete_file deletes a.md (3 bytes); this cannot be undone"

@@ -21,7 +21,7 @@ from iris.tools import (
     update_profile,
 )
 from iris.schemas.tools import ToolSpec
-from iris.tools.registry import ToolRegistry
+from iris.tools.registry import Tool, ToolRegistry
 
 # What a Mode can list. read_archive and load_skill are not listed: they come with what they read.
 KNOWN_TOOLS: frozenset[str] = frozenset(
@@ -48,7 +48,7 @@ def build_registry(
     retriever: Retriever | None = None,
     web: tuple[ToolSpec, Callable[..., str]] | None = None,
     reader: Callable[..., str] | None = None,
-    writer: Callable[..., str] | None = None,
+    writer: Tool | None = None,
 ) -> ToolRegistry:
     """A registry with the five tools on the given store.
 
