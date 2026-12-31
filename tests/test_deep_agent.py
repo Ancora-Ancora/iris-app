@@ -15,6 +15,7 @@ from iris.harness.agent import build_agent
 from iris.harness.context_manager import ContextManager
 from iris.harness.deep_agent import build_deep_agent
 from iris.harness.loop import AgentLoop
+from iris.mock_backend.store import Store
 from iris.harness.scripted import FakeClock, ScriptedProvider, answer, calls
 from iris.harness.turn_controller import TurnController
 from iris.runtime import verification
@@ -22,7 +23,8 @@ from iris.schemas.context import ContextPolicy
 from iris.schemas.llm import LLMResponse, Usage
 from iris.schemas.run import StopReason
 from iris.skills import Skill, with_skills
-from iris.tools import load_skill
+from iris.tools import build_registry, load_skill
+from iris.workspace.workspace import Workspace
 from tests import test_agent
 from tests.test_agent import ask, registry
 
@@ -249,3 +251,31 @@ def test_the_exact_version_of_the_framework_is_pinned():
     # The harness leans on what deepagents does not promise from a version to the next.
     lines = (Path(__file__).parents[1] / "requirements.txt").read_text().split()
     assert f"deepagents=={version('deepagents')}" in lines
+
+
+@pytest.mark.parametrize("build", [build_deep_agent, build_agent], ids=["complete", "minimal"])
+def test_the_tools_named_as_those_of_the_framework_are_ours(tmp_path, build):
+    workspace = Workspace.for_user("a", root=tmp_path)
+    workspace.create("appunti.md", b"vecchio\n")
+    tools = build_registry(Store(), workspace=workspace)
+    asked = []
+    gate = ApprovalGate(tools, lambda question: asked.append(question) or True)
+    steps = [
+        calls(("write_file", {"path": "appunti.md", "content": "nuovo\n"})),
+        calls(("write_todos", {"todos": [{"text": "Scrivi", "status": "DONE"}]})),
+        answer("Fatto."),
+    ]
+    provider = ScriptedProvider(steps)
+    more = {"provider": provider, "gate": gate}
+    agent = (
+        build([], tools, "Sei IRIS.", [], **more) if build is build_deep_agent else build(tools, "Sei IRIS.", **more)
+    )
+
+    run = ask(agent)
+
+    names = [tool["name"] for tool in provider.requests[0][1]]
+    assert names.count("write_file") == 1 and names.count("write_todos") == 1 and "task" not in names
+    assert [turn.results[0].error for turn in run.turns[:2]] == [None, None]
+    assert len(asked) == 1 and asked[0].startswith("write_file replaces appunti.md ")
+    assert (workspace.folder / "appunti.md").read_text("utf-8") == "nuovo\n"
+    assert "Scrivi (fatto)" in (workspace.folder / "plan.md").read_text("utf-8")

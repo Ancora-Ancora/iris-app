@@ -252,7 +252,7 @@ def test_a_document_created_from_the_page(started, monkeypatch, capsys, known):
     assert started(calls(PDF), answer("Fatto."), visit=visit, end=KeyboardInterrupt())[0] == 0
     path = Workspace.for_user("local").folder / "riepilogo.pdf"
     before = "" if known else "iris: the effects are not known: locked\n"
-    assert capsys.readouterr().err == f"\n{before}[documents created, real files on this computer]\n  {path}\n"
+    assert capsys.readouterr().err == f"\n{before}[files of the workspace, real files on this computer]\n  {path}: created\n"
 
 
 @pytest.fixture
@@ -555,7 +555,7 @@ def test_verbose(tmp_path):
     ids=["request", "final request after a denial", "summary"],
 )
 def test_error_text_of_the_provider_is_never_printed(tmp_path, options, requests, stop):
-    with Child(tmp_path, "--budget", "6000", *options, IRIS_MAX_TOOL_RESULT_TOKENS="1000") as child:
+    with Child(tmp_path, "--budget", "7600", *options, IRIS_MAX_TOOL_RESULT_TOKENS="1000") as child:
         child.line()
         for text in requests:
             ask(child.client, text)

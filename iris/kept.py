@@ -5,10 +5,9 @@ from __future__ import annotations
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path
 
 from iris.config import DEFAULT_OWNER, Settings
-from iris.effects import print_documents, print_effects
+from iris.effects import print_effects, print_files
 from iris.exchange import Exchange, exchanges_as_text, title_of
 from iris.harness.context_archive import ContextArchive
 from iris.harness.context_manager import ContextManager
@@ -19,6 +18,7 @@ from iris.harness.state_manager import Checkpoint, StateManager
 from iris.mock_backend.sqlite_store import SqliteStore
 from iris.rag.embeddings import Embeddings, hurried_embeddings
 from iris.runtime.telemetry import Telemetry
+from iris.schemas.effect import FileChange
 from iris.schemas.memory import SessionState
 
 _LATEST = 10
@@ -91,14 +91,14 @@ def checkpoint(
     )
 
 
-def print_kept_effects(kept: Kept, before: dict, documents: Sequence[Path] = ()) -> None:
+def print_kept_effects(kept: Kept, before: dict, files: Sequence[FileChange] = ()) -> None:
     try:
         after = kept.snapshot()
     except DatabaseError as error:
         print(f"iris: the effects are not known: {one_line(str(error))}", file=sys.stderr)
-        print_documents(documents)  # known all the same: they were told as they were written
+        print_files(files)  # known all the same: they were told as they were written
     else:
-        print_effects(before, after, kept=True, documents=documents)
+        print_effects(before, after, kept=True, files=files)
 
 
 def memory_lines(memory: MemoryStore) -> list[str]:

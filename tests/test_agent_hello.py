@@ -186,12 +186,16 @@ def test_call_proposed_after_a_denial_is_shown_as_not_run(script, ask, capsys):
 READ = ("read_archive", {"ref": "arc-9"})
 
 
-def test_first_request_offers_eleven_tools_and_reading_asks_nobody(script, ask):
+def test_first_request_offers_nineteen_tools_and_reading_asks_nobody(script, ask):
     provider = script(calls(READ), answer("Done."))
     assert main(["Read it"]) == 0
     names = offered(provider)
-    assert len(names) == 11
-    assert names[-6:] == ["read_archive", "read_document", "crea_documento", "remember", "update_profile", "load_skill"]
+    assert len(names) == 19
+    assert names[-14:] == [
+        "read_archive", "read_document", "crea_documento",
+        "ls", "glob", "grep", "read_file", "write_file", "edit_file", "delete_file", "write_todos",
+        "remember", "update_profile", "load_skill",
+    ]
     assert ask == []
 
 
@@ -333,7 +337,7 @@ def test_compaction_is_shown_only_with_verbose(context, ask, capsys):
 
 
 def test_restart_is_shown_once_by_default(context, ask, capsys):
-    context(5741, 1, *searches(5))
+    context(7340, 1, *searches(5))
     assert main(["Search"]) == 0
     err = capsys.readouterr().err
     lines = [line for line in err.splitlines() if "restart:" in line]
@@ -347,7 +351,7 @@ def test_restart_is_shown_once_by_default(context, ask, capsys):
 
 
 def test_restart_in_the_measures_and_the_trace(context, ask, capsys):
-    context(5741, 1, *searches(5))
+    context(7340, 1, *searches(5))
     assert main(["--verbose", "--trace", "Search"]) == 0
     err = capsys.readouterr().err
     assert re.search(r"; 0 compactions, 1 restarts, summaries", err)
@@ -365,14 +369,15 @@ def test_failed_summary_is_one_line_and_the_run_goes_on(context, ask, capsys):
 
 
 def test_limits_warning_when_the_threshold_is_above_half_the_budget(script, ask, capsys, monkeypatch, tmp_path):
-    monkeypatch.setenv("IRIS_CONTEXT_MAX_TOKENS", "3114")
+    monkeypatch.setenv("IRIS_CONTEXT_MAX_TOKENS", "4670")
+    monkeypatch.setenv("IRIS_MAX_TOOL_RESULT_TOKENS", "2500")
     (tmp_path / "identity.md").write_text("You are IRIS.")  # the real one does not fit with the Tools
     script(answer("Done."))
     assert main(["--identity", str(tmp_path / "identity.md"), "Search"]) == 0
     err = capsys.readouterr().err
     warning = (
-        "iris: warning: IRIS_MAX_TOOL_RESULT_TOKENS (2000) is above half of "
-        "IRIS_CONTEXT_MAX_TOKENS (3114): one result may fill the context"
+        "iris: warning: IRIS_MAX_TOOL_RESULT_TOKENS (2500) is above half of "
+        "IRIS_CONTEXT_MAX_TOKENS (4670): one result may fill the context"
     )
     assert err.splitlines().count(warning) == 1
     assert err.index(warning) < err.index("turn 1")
@@ -419,7 +424,7 @@ def root_handler():
 def test_restart_and_failed_summary_lines_are_printed_once_with_a_root_handler(
     context, ask, capsys, root_handler, verbose
 ):
-    context(5741, 1, *searches(5))
+    context(7340, 1, *searches(5))
     assert main([*verbose, "Search"]) == 0
     err = capsys.readouterr().err
     assert err.count("restart: the conversation goes on") == 1
@@ -486,7 +491,7 @@ def test_what_cannot_be_attached_stops_before_any_request(script, ask, capsys, t
 
 
 PDF = ("crea_documento", {"markdown": "# Riepilogo", "formato": "pdf", "nome": "riepilogo"})
-CREATED = "[documents created, real files on this computer]"
+CREATED = "[files of the workspace, real files on this computer]"
 
 
 def document() -> Path:
@@ -499,7 +504,7 @@ def test_a_document_of_a_run(script, ask, capsys):
     assert main(["Prepara il riepilogo"]) == 0
     captured = capsys.readouterr()
     assert captured.out == "È in riepilogo.pdf.\n"
-    assert captured.err.splitlines()[-2:] == [CREATED, f"  {document()}"]
+    assert captured.err.splitlines()[-2:] == [CREATED, f"  {document()}: created"]
     assert "simulated" not in captured.err and "[no effects]" not in captured.err
     assert document().is_file() and ask == []
 
@@ -532,7 +537,7 @@ def test_a_document_of_a_run_that_does_not_end_is_told(script, ask, capsys, end)
         assert main(["Prepara il riepilogo"]) == 1
     assert len(provider.requests) == 2
     err = capsys.readouterr().err
-    assert f"{CREATED}\n  {document()}\n" in err and "[no effects]" not in err
+    assert f"{CREATED}\n  {document()}: created\n" in err and "[no effects]" not in err
 
 
 def test_a_document_is_told_when_the_effects_are_not_known(script, ask, capsys, monkeypatch):
@@ -548,7 +553,33 @@ def test_a_document_is_told_when_the_effects_are_not_known(script, ask, capsys, 
     script(calls(PDF), answer("Fatto."))
     assert main(["Prepara il riepilogo"]) == 0
     err = capsys.readouterr().err
-    assert f"iris: the effects are not known: locked\n{CREATED}\n  {document()}\n" in err
+    assert f"iris: the effects are not known: locked\n{CREATED}\n  {document()}: created\n" in err
+
+
+def test_what_was_done_to_each_file_is_listed_once(script, capsys, monkeypatch):
+    workspace = Workspace.for_user("local")
+    for name in ("b.md", "c.md", "d.md"):
+        workspace.create(name, b"vecchio\n")
+    monkeypatch.setattr(iris.agent_hello, "ask_on_terminal", lambda question: "deletes d.md" not in question)
+    script(
+        calls(("write_file", {"path": "a.md", "content": "uno due\n"})),
+        calls(("edit_file", {"path": "a.md", "old": "uno", "new": "1"})),
+        calls(("edit_file", {"path": "a.md", "old": "due", "new": "2"})),
+        calls(("write_file", {"path": "b.md", "content": "nuovo\n"})),
+        calls(("delete_file", {"path": "c.md"})),
+        calls(("delete_file", {"path": "d.md"})),
+        answer("Fatto."),
+    )
+
+    assert main(["Riordina"]) == 0
+
+    err = capsys.readouterr().err
+    folder = workspace.folder
+    assert err.endswith(
+        f"{CREATED}\n  {folder / 'a.md'}: created and changed\n"
+        f"  {folder / 'b.md'}: replaced\n  {folder / 'c.md'}: deleted\n"
+    )
+    assert "[no effects]" not in err and (folder / "d.md").is_file()
 
 
 # The Mode of the command

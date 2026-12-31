@@ -15,7 +15,6 @@ import uuid
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import timedelta
-from pathlib import Path
 from typing import Any
 
 from iris.config import ConfigError
@@ -51,7 +50,7 @@ from iris.schemas.media import Content, ExtractMode, text_of
 from iris.schemas.run import AgentRun, Turn
 from iris.schemas.text import is_blank, writable
 from iris.schemas.tools import RiskLevel, ToolResult, ToolSpec
-from iris.tools import build_registry, documents as document_tool, read_document, send_message
+from iris.tools import build_registry, read_document, send_message
 from iris.tools.registry import Tool as RegisteredTool, ToolRegistry
 from iris.workspace.workspace import Workspace
 
@@ -294,7 +293,8 @@ class _Conversation:
         web: Callable[[Meter], Tool] | None = None,
         files: Files | None = None,
         readings: Readings | None = None,
-        writer: RegisteredTool | None = None,
+        workspace: Workspace | None = None,
+        on_file: Callable[[FileChange], None] | None = None,
         ruled_tables: ExtractMode = ExtractMode.VISUAL,
     ) -> None:
         self.controller = _PausingController(shared)
@@ -318,7 +318,8 @@ class _Conversation:
             None if documents is None else documents.now().retriever,
             web and web(self.meter),
             files and read_document.make(files, self.meter, model, readings, ruled_tables),
-            writer,
+            workspace,
+            on_file,
         )
         self.context = ContextManager(
             mode.prompt,
@@ -394,7 +395,7 @@ class LiveConversation:
     It goes on in `mode`, and so do the ones after it, until `change_mode`.
 
     Each Conversation has its own Mock store, or shares what is `kept` with the others. With a
-    `workspace` IRIS can create documents in it; `created` lists them.
+    `workspace` IRIS can read and write its files and create documents; `files` lists what it did to them.
 
     Each critical call of a Run waits, as the state's `pending`, for `decide`; `restart` and
     `close` wake it with a denial.
@@ -433,8 +434,7 @@ class LiveConversation:
         self._accounts = accounts
         self._documents = documents
         self._files = files
-        self._created: list[Path] = []  # by every Conversation: the files outlive each one
-        writer = None if workspace is None else document_tool.make(workspace, self._add_document)
+        self._written: list[FileChange] = []  # by every Conversation: the files outlive each one
         self._max_read_tokens = policy.max_tool_result_tokens
         self._new = lambda mode, found=None, exchanges=(): _Conversation(
             provider,
@@ -452,7 +452,8 @@ class LiveConversation:
             web,
             files,
             readings,
-            writer,
+            workspace,
+            self._add_file,
             ruled_tables,
         )
         self._open = self._new(mode)
@@ -487,14 +488,14 @@ class LiveConversation:
                 self._kept.choices.choose(mode.name)
             self._open.wear(mode)
 
-    def created(self) -> tuple[Path, ...]:
-        """The full path of each document created, in every Conversation."""
+    def files(self) -> tuple[FileChange, ...]:
+        """Each file written or deleted, as it was done, in every Conversation."""
         with self._lock:
-            return tuple(self._created)
+            return tuple(self._written)
 
-    def _add_document(self, change: FileChange) -> None:
+    def _add_file(self, change: FileChange) -> None:
         with self._lock:
-            self._created.append(change.path)
+            self._written.append(change)
 
     def known(self) -> Known:
         """What IRIS knows of the person and their documents, read now."""

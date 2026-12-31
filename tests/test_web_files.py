@@ -319,8 +319,9 @@ def test_a_name_taken_shows_nothing_under_the_answer(ws):
     ws.create("riepilogo.pdf", b"x")
     exchange = ask(opened(ws, calls(CREATED), answer("No.")))
     assert exchange["documents"] == []
-    [step] = exchange["steps"]
-    assert step["text"] == "Documento non creato" and "riepilogo.pdf" in step["detail"]
+    # Replacing asks, and the page cannot show that question yet: it denies.
+    assert [step["status"] for step in exchange["steps"]] == ["denied"]
+    assert (ws.folder / "riepilogo.pdf").read_bytes() == b"x"
 
 
 def test_deleted_since_and_opened_again(ws, tmp_path):

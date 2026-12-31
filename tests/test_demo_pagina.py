@@ -15,7 +15,8 @@ import iris.demo_pagina as demo
 from iris.config import PROJECT_ROOT
 from iris.harness.compaction import SUMMARY_INSTRUCTIONS
 from iris.harness.gateway import ProviderError
-from iris.tools import documents, send_message
+from iris.planning import todos
+from iris.tools import documents, files, send_message
 from iris.web.server import create_app
 from iris.web.view import page
 from iris.workspace.workspace import Workspace
@@ -423,9 +424,10 @@ def test_the_demo_with_a_workspace_still_summarises_and_never_restarts(with_work
     assert any(n and "riassunti" in n for n in notices) and not any(n and "ricominciato" in n for n in notices)
 
 
-def test_the_budget_of_the_demo_grows_by_the_tool_of_the_documents(tmp_path, monkeypatch):
+def test_the_budget_of_the_demo_grows_by_the_tools_of_the_workspace(tmp_path, monkeypatch):
     budgets = []
     monkeypatch.setattr(demo, "LiveConversation", lambda *args, policy, **options: budgets.append(policy.max_tokens))
     demo.demo_live()
     demo.demo_live(workspace=Workspace.for_user("local", root=tmp_path))
-    assert budgets[1] - budgets[0] == demo._tool_tokens(documents.SPEC)
+    specs = [documents.SPEC, todos.SPEC, *(spec for spec, _ in files.make(Workspace.for_user("local", root=tmp_path)))]
+    assert budgets[1] - budgets[0] == sum(map(demo._tool_tokens, specs))

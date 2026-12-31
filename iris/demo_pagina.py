@@ -52,7 +52,8 @@ from iris.rag.scripted import WordEmbeddings
 from iris.schemas.context import ContextPolicy
 from iris.schemas.llm import LLMResponse, Price, ToolCall, Usage
 from iris.schemas.tools import ToolSpec
-from iris.tools import documents as document_tool
+from iris.planning import todos
+from iris.tools import documents as document_tool, files as file_tools
 from iris.tools import load_skill, read_document, search_docs
 from iris.web.server import open_socket, parse_port, serve
 from iris.workspace.workspace import Workspace
@@ -336,7 +337,8 @@ def demo_live(pause: float = 1.0, documents: Documents | None = None, **options:
     added = [load_skill.SPEC]
     added += [search_docs.SPEC] if documents else []
     added += [read_document.SPEC] if options.get("files") else []
-    added += [document_tool.SPEC] if options.get("workspace") else []
+    if workspace := options.get("workspace"):
+        added += [document_tool.SPEC, *(spec for spec, _ in file_tools.make(workspace)), todos.SPEC]
     settings = demo_settings()
     # The budget holds for the whole Conversation, so it counts the longer prompt of the two Modes.
     prompt = max(estimate(open_mode(settings, name).prompt) for name in _MODES)

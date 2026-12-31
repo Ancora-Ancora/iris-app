@@ -138,3 +138,15 @@ def test_the_professional_identity_is_formal_and_drafts_first():
     assert "formal" in found["Tone"] and "`Lei`" in found["Tone"]
     assert "the decision, the deadline and the next step first" in found["Tone"]
     assert "show the draft before proposing to send it" in found["Priorities"]
+
+
+PLAN_LINE = (
+    "- Before a task of more than two actions, write your plan with the tool offered for it, if any, "
+    "and keep it up to date."
+)
+
+
+@pytest.mark.parametrize("name", SHIPPED)
+def test_the_rules_say_to_plan_before_a_long_task(name):
+    assert PLAN_LINE in sections(name)["Rules"].splitlines()
+    assert "write_todos" not in (ROOT / name).read_text(encoding="utf-8")

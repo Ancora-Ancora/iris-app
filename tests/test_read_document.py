@@ -357,7 +357,7 @@ def test_the_commands_offer_it(fake_provider, capsys):
 
     agent_hello.main(["ciao"])
     offered = [t["name"] for t in fake_provider.tools_seen[-1]]
-    assert len(offered) == 11 and "read_document" in offered
+    assert len(offered) == 19 and "read_document" in offered
     tools_hello.main(["ciao"])
     assert len(fake_provider.tools_seen[-1]) == 5
     assert load_settings().files_path.name == "files"

@@ -148,7 +148,7 @@ def _docx_text(path: Path) -> str:
 def _documents() -> None:
     with tempfile.TemporaryDirectory(prefix="iris-demo-") as folder:
         workspace = Workspace.for_user("demo", root=Path(folder))
-        registry = build_registry(Store(), writer=documents.make(workspace))
+        registry = build_registry(Store(), workspace=workspace)
         print("=== crea_documento: a PDF, a DOCX, then the same name again, with a simulated no")
         asked = ({"markdown": _DOCUMENT, "formato": kind, "nome": "riepilogo"} for kind in ("pdf", "docx", "pdf"))
         calls = [ToolCall(f"call-{n}", documents.NAME, json.dumps(given)) for n, given in enumerate(asked, start=1)]

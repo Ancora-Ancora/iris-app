@@ -18,7 +18,14 @@ from typing import TYPE_CHECKING, Any
 from iris.schemas.effect import FileChange
 from iris.schemas.text import is_blank
 from iris.schemas.tools import RiskLevel, ToolError, ToolSpec
-from iris.workspace.workspace import Workspace, WorkspaceError
+from iris.workspace.workspace import (
+    NameTaken,
+    NotAFile,
+    OutsideWorkspace,
+    ThroughLink,
+    Workspace,
+    WorkspaceError,
+)
 
 if TYPE_CHECKING:
     from iris.tools.registry import Tool
@@ -28,6 +35,10 @@ MOST_STEPS = 20
 MOST_OF_A_STEP = 200  # characters
 _LARGEST = 1_000_000  # bytes of a plan.md whose first line is looked at
 _HEAD = "# Piano di IRIS, aggiornato da lei a ogni passo"
+_NOT_OURS = (
+    f"the {PLAN} of the workspace was not written by write_todos: it is the person's, and is left as it is; "
+    "they can rename it so that you can write your plan"
+)
 
 
 class Status(StrEnum):
@@ -154,13 +165,19 @@ def make(workspace: Workspace, on_file: Callable[[FileChange], None] | None = No
             if seen is None:
                 what, path = "created", workspace.create(PLAN, data)
             else:
+                if seen.size > _LARGEST:
+                    raise ToolError(_NOT_OURS)
                 first = workspace.read(seen.path, _LARGEST).decode("utf-8-sig", "replace").splitlines()[:1]
                 if first != [_HEAD]:
-                    raise ToolError(
-                        f"the {PLAN} of the workspace was not written by write_todos: it is the person's, and is "
-                        "left as it is; they can rename it so that you can write your plan"
-                    )
+                    raise ToolError(_NOT_OURS)
                 what, path = "changed", workspace.replace(seen, data)
+        # What the Workspace says of these is for a file the model named: it cannot name another for the Plan.
+        except (ThroughLink, NotAFile, OutsideWorkspace):
+            raise ToolError(_NOT_OURS) from None
+        except NameTaken:
+            raise ToolError(
+                f"a {PLAN} appeared in the workspace meanwhile, and nothing is replaced: call write_todos again"
+            ) from None
         except WorkspaceError as error:
             raise ToolError(f"{PLAN}: {error}") from None
         if on_file is not None:

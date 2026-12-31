@@ -1,6 +1,7 @@
 """A Mode, from its files to the Tools a model is offered."""
 
 from dataclasses import FrozenInstanceError, replace
+from pathlib import Path
 
 import pytest
 
@@ -16,6 +17,7 @@ from iris.modes import Mode, list_modes, open_mode
 from iris.schemas.llm import ToolCall
 from iris.schemas.tools import RiskLevel
 from iris.tools import KNOWN_TOOLS, build_registry
+from iris.workspace.workspace import Workspace
 from tests.modes import write_mode, write_skill
 
 
@@ -55,7 +57,7 @@ def everything(archive=None):
         MemoryStore(Database()),
         retriever=object(),
         reader=_no_reader,
-        writer=_no_reader,
+        workspace=Workspace(Path("nowhere"), "a"),  # registering writes nothing
     )
 
 
@@ -105,6 +107,7 @@ def test_the_tools_a_mode_can_list_are_those_built_but_the_two_it_has_unlisted(s
     assert KNOWN_TOOLS == {
         "recall", "search_web", "save_note", "set_reminder", "send_message",
         "read_document", "crea_documento", "remember", "update_profile", "search_docs",
+        "ls", "glob", "grep", "read_file", "write_file", "edit_file", "delete_file", "write_todos",
     }
 
 

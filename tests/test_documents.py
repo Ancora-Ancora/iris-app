@@ -39,7 +39,7 @@ class Desk:
         self.folder = workspace.folder
         self.changes: list[FileChange] = []
         self.make = documents.make(workspace, self.changes.append)
-        self.registry = build_registry(Store(), writer=self.make)
+        self.registry = build_registry(Store(), workspace=workspace, on_file=self.changes.append)
 
     @property
     def created(self) -> list[Path]:

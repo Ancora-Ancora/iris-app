@@ -20,6 +20,12 @@ from tests.test_files_tools import Gate, tree
 HEAD = "# Piano di IRIS, aggiornato da lei a ogni passo"
 
 
+NOT_OURS = (
+    "the plan.md of the workspace was not written by write_todos: it is the person's, and is left as it is; "
+    "they can rename it so that you can write your plan"
+)
+
+
 def step(text, status="PENDING"):
     return {"text": text, "status": status}
 
@@ -225,8 +231,39 @@ def test_what_the_person_has_with_that_name_stays(ws, make):
 
     said = desk.plan(*THREE).error
 
-    assert "plan.md" in said
+    assert said == NOT_OURS
     assert tree(ws.folder) == before and desk.changes == [] and desk.gate.asked == []
+
+
+def _too_large(path):
+    path.write_text(f"{HEAD}\n" + "x" * 1_000_000)
+
+
+def _leads_outside(path):
+    path.symlink_to("/dev/null")
+
+
+@pytest.mark.parametrize("make", [_too_large, _leads_outside])
+def test_what_is_too_large_or_leads_outside_is_no_plan_of_iris_either(ws, make):
+    ws.folder.mkdir(parents=True)
+    make(ws.folder / PLAN)
+    desk = Desk(ws)
+    before = tree(ws.folder)
+
+    assert desk.plan(*THREE).error == NOT_OURS
+    assert tree(ws.folder) == before and desk.changes == []
+
+
+def test_a_plan_that_appears_meanwhile_asks_to_call_again(ws, monkeypatch):
+    ws.folder.mkdir(parents=True)
+    (ws.folder / PLAN).write_text("la mia lista\n")
+    monkeypatch.setattr(ws, "look", lambda path: None)  # it was not there when looked for
+    desk = Desk(ws)
+
+    said = desk.plan(*THREE).error
+
+    assert said == "a plan.md appeared in the workspace meanwhile, and nothing is replaced: call write_todos again"
+    assert (ws.folder / PLAN).read_text("utf-8") == "la mia lista\n" and desk.changes == []
 
 
 def test_a_plan_of_iris_saved_by_a_windows_editor_is_rewritten(ws):

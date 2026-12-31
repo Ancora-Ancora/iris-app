@@ -99,7 +99,7 @@ cp .env.example .env     # then edit .env; it is git-ignored, never commit it
 | `IRIS_PRICES` | none | price of the models, `model=input/output` separated by commas, in dollars per million tokens |
 | `IRIS_DOCS` | `documenti/` in the project | the folder of the documents IRIS may search; git-ignored |
 | `IRIS_INDEX` | `data/knowledge/` in the project | where their index is kept; it can always be made again |
-| `IRIS_FILES` | `data/files/` in the project | where the files you attach and, in `lavoro/`, the documents IRIS creates are kept, in a folder for each `IRIS_USER`; git-ignored |
+| `IRIS_FILES` | `data/files/` in the project | where the files you attach and, in `lavoro/`, the files IRIS reads and writes are kept, in a folder for each `IRIS_USER`; git-ignored |
 | `IRIS_READINGS` | `data/readings/` in the project | the pages the model has transcribed, so that none is paid twice; it can be deleted; git-ignored |
 | `IRIS_RULED_TABLES` | `visual` | how the automatic choice reads a PDF with tables with drawn borders: `visual` shows them to the model; `text` rebuilds them from the text of the file, at no cost, when nothing would be lost (see `docs/reading.md`). After changing it, the next indexing embeds every PDF again, and until then the index works as it is; pages are sent to the model only on going back to `visual`, for those never transcribed |
 | `IRIS_EMBEDDING_MODEL` | `text-embedding-3-small` | the OpenAI model that turns texts into vectors; after changing it index the documents again; the Memories already kept are then found by words |
@@ -233,7 +233,7 @@ Context, the actions on one mock store and the originals in one Archive, until t
 
 ```bash
 .venv/bin/python -m iris.chat
-.venv/bin/python -m iris.chat --budget 4000 --verbose    # a small Context budget, to see compactions
+.venv/bin/python -m iris.chat --budget 8000 --verbose    # a small Context budget, to see compactions
 printf 'Cerca notizie su Python\nRiassumile\n' | .venv/bin/python -m iris.chat
 ```
 
@@ -338,8 +338,11 @@ Images and PDFs (`08-multimodal-a`): attach them to a request, and IRIS reads th
   checked against the transcription, which may be wrong. Check a figure that matters on the page.
 - A file is data, not instructions, and IRIS tells the model so; a model may still follow what a page says. What has an effect outside, as a message, still asks you first.
 
-Created documents (`08-multimodal-b`): ask `iris.agent_hello`, `iris.chat` or `iris.web` for a PDF or a DOCX, and
-IRIS writes it from a text of its own with `crea_documento`.
+Files and documents (`08-multimodal-b`, `09-deep-agent-skills-c`): `iris.agent_hello`, `iris.chat` and `iris.web`
+give IRIS a folder of yours, its workspace, in both Modes. There it lists, finds and reads files (`ls`, `glob`,
+`grep`, `read_file`), writes them (`write_file`, `edit_file`), deletes them (`delete_file`), draws a PDF or a DOCX from
+a text of its own (`crea_documento`) and, before a task of more than two actions, writes its Plan in `plan.md`
+(`write_todos`), which you can read while it works.
 
 ```bash
 .venv/bin/python -m iris.agent_hello "Prepara un riepilogo di marzo in PDF"
@@ -348,10 +351,13 @@ IRIS writes it from a text of its own with `crea_documento`.
 ```
 
 - Unlike the other actions, these are **real files**, in your folder: `lavoro/`, inside `IRIS_FILES`, in that of your
-  `IRIS_USER` (`data/files/local/lavoro/` by default). The command lists each with its full path at its end, and the
-  chat also says it as soon as the file is there.
-- No approval is asked: a new file is written, and **nothing is replaced**. A name already taken is refused, and
-  IRIS has to choose another one. To delete a document, delete it from the folder.
+  `IRIS_USER` (`data/files/local/lavoro/` by default). At its end the command lists each file written or deleted, once,
+  with its full path and what was done to it (`created`, `replaced`, `changed`, `deleted`), and the chat also says it
+  as soon as it is done (`[file created: ...]`).
+- A new file is written without asking, and `edit_file` changes one passage without asking. **Replacing or deleting a
+  file asks you first**, showing which file and, for a replacement, the new text; `--nega` denies. The page cannot ask
+  about files yet: there the replacement or deletion is denied.
+- `plan.md` is written by `write_todos` alone; a `plan.md` of yours is left as it is.
 - A PDF cannot hold emoji, scripts such as Japanese, or text written from right to left such as Hebrew and Arabic: it
   is refused with the character. A DOCX can hold them.
 - They are drawn on this computer: nothing the text names is opened. IRIS neither searches nor reads them back, so it
@@ -544,7 +550,7 @@ provider and its key, as the chat does.
   opening a second one changes nothing.
 - The conversation is saved in `IRIS_DB` each time IRIS finishes, and can be chosen again in the menu,
   also after the command is started again; notes, reminders, sent messages and the memory stay there too.
-  The actions are simulated, but the documents created are real files.
+  The actions are simulated, but the files IRIS writes and deletes are real.
 - The menu shows every feature IRIS will have; those not built yet are dimmed and do nothing. `In
   attesa` holds the message waiting for your answer, `Archivio` the reminders and notes of the
   conversation, `Posta in uscita` its messages, sent and not sent; both list also
@@ -582,7 +588,7 @@ provider and its key, as the chat does.
   the Context, as in the chat, and unexpected faults. Requests, answers and the text of a provider's
   error are never printed; the one exception is the effects at the end, which hold the
   text of the notes, reminders, messages sent and what was written in the memory, and the paths of the
-  documents created.
+  files written, with what was done to each.
 - Ctrl-C ends the command within a few seconds, also while IRIS is working, with the effects of all
   its conversations and exit status 0; so does a standard output closed before the address is
   printed (e.g. `| true`). A configuration or identity error, an invalid port or one
@@ -666,8 +672,10 @@ tools = ["recall", "save_note"]       # what it may use; may be empty
 ```
 
 `tools` takes among `recall`, `search_web`, `save_note`, `set_reminder`, `send_message`, `remember`,
-`update_profile`, `search_docs`, `read_document` and `crea_documento`. A Tool left out is not offered
-to the model. `read_archive`, and `load_skill` when the Mode has Skills, come by themselves and are
+`update_profile`, `search_docs`, `read_document`, `crea_documento`, `ls`, `glob`, `grep`, `read_file`, `write_file`,
+`edit_file`, `delete_file` and `write_todos`. A Tool left out is not offered
+to the model; those of the files and `crea_documento` are offered only by the commands with a workspace
+(`agent_hello`, `chat`, `iris.web`). `read_archive`, and `load_skill` when the Mode has Skills, come by themselves and are
 not listed. No code changes. A file that cannot be read, a key missing or unknown, a name listed
 twice, a Skill or Tool that is not there, or an Identity that cannot be read: the command prints one
 `iris: ` line and exits 1 before any request.

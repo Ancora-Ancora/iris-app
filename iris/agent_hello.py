@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from pathlib import Path
 
 from iris.accounts import open_accounts
 from iris.config import ConfigError, context_policy, load_settings
@@ -28,9 +27,10 @@ from iris.real.pages import page_lines
 from iris.real.web_search import web_search
 from iris.run_output import context_log, documents_warning, limits_warning, measures_line, print_turn, stop_line
 from iris.schemas.context import measures_as_dict
+from iris.schemas.effect import FileChange
 from iris.schemas.run import StopReason, run_as_dict
 from iris.schemas.text import visible_only
-from iris.tools import build_registry, documents, read_document
+from iris.tools import build_registry, read_document
 from iris.verification.goal import Goal, with_marker, without_marker
 from iris.verification.verifier import Verifier
 from iris.workspace.workspace import Workspace
@@ -39,7 +39,7 @@ from iris.workspace.workspace import Workspace
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="iris.agent_hello",
-        description="Ask IRIS to pursue a request over several Turns (actions are simulated, but the documents created are real files; all is kept on this computer).",
+        description="Ask IRIS to pursue a request over several Turns (actions are simulated, but the files it writes and deletes are real; all is kept on this computer).",
     )
     parser.add_argument(
         "--verbose",
@@ -96,12 +96,10 @@ def main(argv: list[str] | None = None) -> int:
         reader = read_document.make(
             files, meter, settings.model, Readings(settings.readings_path), settings.ruled_tables
         )
-        created: list[Path] = []
-        writer = documents.make(
-            Workspace.for_user(settings.user, root=settings.files_path), lambda change: created.append(change.path)
-        )
+        written: list[FileChange] = []
+        workspace = Workspace.for_user(settings.user, root=settings.files_path)
         registry = mode.equip(build_registry(
-            kept.store, archive, kept.memory, indexed.retriever, web and web(meter), reader, writer
+            kept.store, archive, kept.memory, indexed.retriever, web and web(meter), reader, workspace, written.append
         ))
         gate = ApprovalGate(registry, deny_all if args.nega else ask_on_terminal)
         context = ContextManager(
@@ -162,7 +160,7 @@ def main(argv: list[str] | None = None) -> int:
             data = {**run_as_dict(run), "context": measures_as_dict(context.measures)}
             print(json.dumps(data, indent=2), file=sys.stderr)
     finally:
-        print_kept_effects(kept, before, created)
+        print_kept_effects(kept, before, written)
     print(visible_only(without_marker(run.final_message or "")))
     return 1 if run.stop_reason is StopReason.ERROR else 0
 

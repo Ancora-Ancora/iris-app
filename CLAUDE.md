@@ -79,6 +79,12 @@ an empty value counts as unset. See `README.md`.
   `safe_load`; nothing a Skill holds is run, and what the model writes is never used as a path. `iris/config/` imports
   none of `iris.modes`, `iris.skills`, `iris.tools`. The four sections the shipped Identities share word for word (Rules,
   Boundaries, What to remember, What you cannot do yet) change together.
+- Files of the Workspace (ADR-0022, ADR-0023): `build_registry(..., workspace=None, on_file=None)`
+  (`iris/tools/__init__.py`) registers `crea_documento`, the seven file Tools (`ls`, `glob`, `grep`, `read_file`,
+  `write_file`, `edit_file`, `delete_file`; `iris/tools/files.py`) and `write_todos` only with a `workspace`, and
+  `on_file` is told of each `FileChange` as it is done. `plan.md` is written by `write_todos` alone
+  (`iris/planning/todos.py`, which imports nothing of `iris.tools`). The commands list on standard error what was done
+  to each file (`file_lines`, `print_files` in `iris/effects.py`; `LiveConversation.files()`).
 - Documents: only `iris/rag/index.py` imports Chroma, lazily and with its telemetry off; only
   `iris/rag/citations.py` says that a Citation holds. Reading an
   index never writes on the disk, and a rebuild goes aside until `commit`. The model finds a passage of the documents with

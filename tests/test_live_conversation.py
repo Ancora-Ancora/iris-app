@@ -30,6 +30,7 @@ from iris.schemas.context import BUDGET_EXCEEDED, ContextPolicy
 from iris.schemas.llm import ToolCall
 from iris.schemas.run import StopReason
 from iris.skills import Skill
+from iris.schemas.effect import FileChange
 from iris.tools import KNOWN_TOOLS
 from iris.workspace.workspace import Workspace
 from tests.fakes import Answering
@@ -1101,14 +1102,14 @@ def test_the_documents_created_outlive_their_conversation(tmp_path):
     live = opened(Model(calls(PDF), answer("Fatto.")), workspace=workspace)
     ask(live, "Prepara il riepilogo")
     live.restart(live.state().id)
-    assert live.created() == (workspace.folder / "riepilogo.pdf",)
+    assert live.files() == (FileChange("created", workspace.folder / "riepilogo.pdf"),)
 
 
 def test_without_a_workspace_nothing_is_created():
     live = opened(Model(calls(PDF), answer("Non posso.")))
     exchange = ask(live, "Prepara il riepilogo")
     assert "unknown tool crea_documento" in exchange.turns[0].results[0].error
-    assert live.created() == ()
+    assert live.files() == ()
 
 
 # the change of Mode
