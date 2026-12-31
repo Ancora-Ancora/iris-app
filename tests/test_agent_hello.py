@@ -383,13 +383,17 @@ def test_limits_warning_when_the_threshold_is_above_half_the_budget(script, ask,
     assert err.index(warning) < err.index("turn 1")
 
 
-def test_no_limits_warning_at_4000_or_by_default(script, ask, capsys, monkeypatch):
+def test_no_limits_warning_at_4000_or_by_default(script, ask, capsys, monkeypatch, tmp_path):
     monkeypatch.setenv("IRIS_CONTEXT_MAX_TOKENS", "4000")
+    modes, _ = own_folders(monkeypatch, tmp_path)  # one Tool: those of the real Modes do not fit
+    identity = tmp_path / "identity.md"
+    identity.write_text("You are IRIS.")
+    write_mode(modes, "personal", identity=str(identity), tools=["recall"])
     script(answer("Done."))
-    main(["Search"])
+    assert main(["Search"]) == 0
     monkeypatch.delenv("IRIS_CONTEXT_MAX_TOKENS")
     script(answer("Done."))
-    main(["Search"])
+    assert main(["Search"]) == 0
     assert "warning" not in capsys.readouterr().err
 
 

@@ -1,0 +1,27 @@
+{
+  "id": "13-file-solo",
+  "input": "Crea il file idee.md con scritto: un orto sul balcone.",
+  "kind": "both",
+  "expectations": {
+    "outcome": "completed",
+    "tools_used": [
+      "write_file"
+    ],
+    "tools_not_used": [
+      "write_todos"
+    ],
+    "max_turns": 4
+  },
+  "script": [
+    [
+      {
+        "tool": "write_file",
+        "arguments": {
+          "path": "idee.md",
+          "content": "Un orto sul balcone.\n"
+        }
+      }
+    ],
+    "Ho creato idee.md. [GOAL_COMPLETE]"
+  ]
+}

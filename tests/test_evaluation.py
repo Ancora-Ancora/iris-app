@@ -18,6 +18,7 @@ from iris.schemas.llm import ToolCall, Usage
 from iris.schemas.run import AgentRun, StopReason, Turn
 from iris.schemas.tools import ToolResult
 from iris.verification.verifier import RubricJudge
+from iris.workspace.workspace import Workspace
 from tests.modes import own_folders, write_mode
 from tests.test_verification import run
 
@@ -62,10 +63,19 @@ A, B, FAILED = ("search_web", None), ("save_note", None), ("save_note", "x")
     ("tools_order", ["save_note", "save_note"], run("", B, A, B), run("", B)),
     ("results_contain", ["OK"], run("", A), run("ok", FAILED)),
     ("max_turns", 2, run("", A), run("", A, B)),
+    ("first_tool", "save_note", run("", B, A), run("", A, B)),
+    ("first_tool", "save_note", run("", FAILED, A), run("")),
 ])  # fmt: skip
 def test_expectations_on_the_path(name, value, good, bad):
     assert evaluated("path", good, **{name: value}).passed
     assert not evaluated("path", bad, **{name: value}).passed
+
+
+@pytest.mark.parametrize("seen,first", [(run("", A, B), "search_web"), (run(""), "none")])
+def test_the_note_names_the_tool_called_first(seen, first):
+    result = evaluated("path", seen, first_tool="write_todos")
+    assert result.notes == [f"first_tool: expected write_todos first; first called: {first}"]
+    assert result.path_passed is False
 
 
 def test_the_marker_is_not_part_of_the_answer():
@@ -145,7 +155,7 @@ def test_the_cases_of_the_project_pass(files):
     runner, evals = suite(files)
     report = evals.run([f.case for f in files])
     assert report.passed == report.total >= 5, report.results
-    assert runner.spent() == 210 + 75 + 45  # the Runs; an earlier Conversation and the judge
+    assert runner.spent() == 525 + 45  # the Runs; an earlier Conversation and the judge
     assert any(f.content.before for f in files) and any("tools_not_used" in f.case.expectations for f in files)
 
 
@@ -187,6 +197,65 @@ def test_the_skill_loaded_is_the_one_called_for(files):
     other = [[{"tool": "load_skill", "arguments": {"name": "journal"}}], file.source["script"][-1]]
     content = type(file.content).model_validate_json(json.dumps(file.source | {"script": other}))
     assert not suite([replace(file, content=content)])[1].run([file.case]).results[0].passed
+
+
+LONG = ["10-biblioteca-nota-e-promemoria", "11-festa-di-compleanno"]
+SINGLE = ["12-nota-sola", "13-file-solo"]
+
+
+@pytest.mark.parametrize("case_id", LONG)
+def test_a_long_task_starts_with_the_plan(files, case_id):
+    [file] = [f for f in files if f.case.id == case_id]
+    assert file.case.expectations["first_tool"] == "write_todos" and file.case.expectations["max_turns"] <= 8
+    script = file.source["script"][1:]  # without the Plan written first
+    content = type(file.content).model_validate_json(json.dumps(file.source | {"script": script}))
+    [result] = suite([replace(file, content=content)])[1].run([file.case]).results
+    [note] = [n for n in result.notes if n.startswith("first_tool")]
+    assert not result.passed and note.startswith("first_tool: expected write_todos first; first called: ")
+
+
+@pytest.mark.parametrize("case_id", SINGLE)
+def test_a_single_action_is_offered_the_plan_and_does_not_write_it(monkeypatch, files, case_id):
+    [file] = [f for f in files if f.case.id == case_id]
+    assert file.case.expectations["tools_not_used"] == ["write_todos"] and file.case.expectations["max_turns"] <= 8
+    offered, simulated = [], cases.simulated
+    monkeypatch.setattr(cases, "simulated", lambda script: offered.append(simulated(script)) or offered[-1])
+    [result] = suite([file])[1].run([file.case]).results
+    assert result.passed, result.notes
+    assert "write_todos" in [spec["name"] for spec in offered[-1].requests[0][1]]
+    plan = [{"tool": "write_todos", "arguments": {"todos": [{"text": "Fare", "status": "DONE"}]}}]
+    script = [plan, *file.source["script"]]
+    content = type(file.content).model_validate_json(json.dumps(file.source | {"script": script}))
+    [result] = suite([replace(file, content=content)])[1].run([file.case]).results
+    assert not result.passed and "tools_not_used: used: 'write_todos'" in result.notes
+
+
+# the Workspace of a case
+
+
+def writes(path, content):
+    return [{"tool": "write_file", "arguments": {"path": path, "content": content}}]
+
+
+def test_two_cases_write_the_same_name_and_the_owner_keeps_theirs(tmp_path):
+    settings = load_settings(env_file=None)  # IRIS_FILES is a temporary folder
+    mine = Workspace.for_user(settings.user, root=settings.files_path)
+    mine.create("nota.md", b"della persona")
+    create = {"expectations": {"results_contain": ["created"]}, "kind": "path", "script": [writes("nota.md", "x"), "y"]}
+    files = written_cases(tmp_path, create, create)
+    report = suite(files)[1].run([f.case for f in files])
+    assert report.passed == 2, report.results
+    assert [(p.name, p.read_bytes()) for p in mine.folder.iterdir() if p.name != ".iris"] == [("nota.md", b"della persona")]
+
+
+def test_an_earlier_conversation_shares_the_workspace_of_its_case(tmp_path):
+    read = [{"tool": "read_file", "arguments": {"path": "nota.md"}}]
+    files = written_cases(tmp_path, {
+        "before": [{"input": "x", "script": [writes("nota.md", "lasciato prima"), "y"]}],
+        "expectations": {"results_contain": ["lasciato prima"]}, "kind": "path", "script": [read, "y"],
+    })  # fmt: skip
+    [result] = suite(files)[1].run([files[0].case]).results
+    assert result.passed, result.notes
 
 
 GOOD = {"id": "a", "input": "x", "expectations": {"contains": ["y"]}, "kind": "result", "script": ["y"]}
@@ -303,6 +372,11 @@ def test_a_verdict_serves_only_its_case(tmp_path):
 def test_a_tool_that_does_not_exist(tmp_path, name):
     with pytest.raises(CaseError, match="0.json: .*save_notes"):
         written_cases(tmp_path, {"expectations": {name: ["save_notes"]}, "kind": "path"})
+
+
+def test_a_first_tool_that_does_not_exist(tmp_path):
+    with pytest.raises(CaseError, match="0.json: .*save_notes"):
+        written_cases(tmp_path, {"expectations": {"first_tool": "save_notes"}, "kind": "path"})
 
 
 def cited_run(final, *segments):

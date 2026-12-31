@@ -85,7 +85,7 @@ def test_each_question_has_one_cell(one):
 
 def test_the_corpus_is_apart_from_the_suite():
     cases = read_cases(CASES)
-    assert len(cases) == 9
+    assert len(cases) == 13
     asked = {text for file in cases for text in (file.case.input, *(earlier.input for earlier in file.content.before))}
     live = "\n".join(path.read_text(encoding="utf-8") for path in (Path(__file__).parent / "live").glob("*.py"))
     assert not [one["id"] for one in QUESTIONS if one["question"] in asked or one["question"] in live]

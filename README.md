@@ -467,7 +467,8 @@ Is it done, and is it right (`06-verification-b`):
   `approve`, `verdicts` (of the simulated judge), `documents` (name and text, indexed for the case alone) and `mode` (the Mode
   the case depends on; without it, the configured one). Expectations on the result: `contains`, `not_contains`,
   `stop_reason`, `outcome`, `judge`, `cites` (documents with a citation that holds), `dated` (a text allowed only with its date); on the path: `tools_used` (with success), `tools_not_used`, `tools_order`,
-  `results_contain`, `max_turns`. Any other is an error. Each case runs on a new temporary file.
+  `first_tool` (the Tool of the first call, done or not), `results_contain`, `max_turns`. Any other is an error. Each
+  case runs on a new temporary file and on a Workspace of its own, never yours, thrown away afterwards.
 - With the simulated model the suite proves the program, not the model: only `--live` does that. A case that
   fails is not to be repeated until it passes: decide whether the case or IRIS is wrong.
 - In the page `Valutazioni` shows the latest twenty reports, read only.

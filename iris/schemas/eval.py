@@ -37,6 +37,7 @@ PATH: dict[str, Callable[[Any], bool]] = {
     "tools_used": _texts,
     "tools_not_used": _texts,
     "tools_order": _texts,
+    "first_tool": lambda value: isinstance(value, str) and not is_blank(value),  # the first proposed, done or not
     "results_contain": _texts,
     "max_turns": lambda value: type(value) is int and value > 0,
 }
