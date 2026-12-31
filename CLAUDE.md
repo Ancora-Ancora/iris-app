@@ -3,7 +3,7 @@
 Python code repo of IRIS. Specs, ADRs and the roadmap live in the orchestrator repo, not here.
 Everything written here (code, comments, docs, commits) is in English. Italian, what the person
 reads in the page, is written only in `iris/web/texts.py`, `iris/web/static/index.html` and the
-demo of the page (`iris/demo_pagina.py`), with these exceptions: `UNDATED` of `iris/rag/citations.py`, which the course fixes, and three names of the Attachments, the folder `allegati/`, the option `--allegato` and the file name `allegato`; `crea_documento` with its arguments `formato` and `nome`, and the folder `lavoro`; the evaluation cases (`evals/`) and the example data of the
+demo of the page (`iris/demo_pagina.py`), with these exceptions: `UNDATED` of `iris/rag/citations.py`, which the course fixes, and three names of the Attachments, the folder `allegati/`, the option `--allegato` and the file name `allegato`; `crea_documento` with its arguments `formato` and `nome`, and the folder `lavoro`; the words of the file of the Plan (`iris/planning/todos.py`); the evaluation cases (`evals/`) and the example data of the
 demos and tests are in Italian too, as the person's requests are.
 
 ## Commands

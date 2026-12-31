@@ -19,6 +19,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 from iris.harness.problems import quoted
+from iris.planning.todos import is_plan
 from iris.schemas.effect import Effect, FileChange, Shown
 from iris.schemas.tools import RiskLevel, ToolError, ToolSpec
 from iris.tools.registry import Tool
@@ -136,6 +137,15 @@ def one_line_name(name: str) -> None:
         raise ToolError("the name is on one line, without control characters")
 
 
+def _not_the_plan(path: str) -> None:
+    """Before anything is asked: only `write_todos` writes the Plan."""
+    if is_plan(path):
+        raise ToolError(
+            "plan.md, by whatever capitals, is the name of your plan: only write_todos writes it, "
+            "and a file of the person with that name is left alone; read_file reads it"
+        )
+
+
 def shown_file(action: str, seen: Seen, text: str | None = None, format: str | None = None) -> Shown:
     """What a person is shown before the file `seen` is replaced or deleted."""
     facts = [("path", seen.path), ("size", str(seen.size))]
@@ -153,6 +163,7 @@ class _WriteFile:
         self._workspace, self._done = workspace, done
 
     def resolve(self, path: str, content: str) -> Effect:
+        _not_the_plan(path)
         if len(content) > MOST_WRITTEN:
             raise ToolError(
                 f"the text is too long: write_file writes at most {MOST_WRITTEN:,} characters; "
@@ -187,6 +198,7 @@ class _DeleteFile:
         self._workspace, self._done = workspace, done
 
     def resolve(self, path: str) -> Effect:
+        _not_the_plan(path)
         with _told():
             seen = self._workspace.look(path)
         if seen is None:
@@ -214,6 +226,7 @@ def make(
         return json.dumps({what: path}, ensure_ascii=False)
 
     def edit_file(path: str, old: str, new: str) -> str:
+        _not_the_plan(path)
         with _told():
             # Seen before it is read: a change made from here on is found by `replace`.
             seen = workspace.look(path)
