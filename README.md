@@ -99,7 +99,7 @@ cp .env.example .env     # then edit .env; it is git-ignored, never commit it
 | `IRIS_PRICES` | none | price of the models, `model=input/output` separated by commas, in dollars per million tokens |
 | `IRIS_DOCS` | `documenti/` in the project | the folder of the documents IRIS may search; git-ignored |
 | `IRIS_INDEX` | `data/knowledge/` in the project | where their index is kept; it can always be made again |
-| `IRIS_FILES` | `data/files/` in the project | where the files you attach and, in `lavoro/`, the files IRIS reads and writes are kept, in a folder for each `IRIS_USER`; git-ignored |
+| `IRIS_FILES` | `data/files/` in the project | where the files you attach and, in `lavoro/`, the files IRIS reads and writes, the documents it creates among them, are kept, in a folder for each `IRIS_USER`; git-ignored |
 | `IRIS_READINGS` | `data/readings/` in the project | the pages the model has transcribed, so that none is paid twice; it can be deleted; git-ignored |
 | `IRIS_RULED_TABLES` | `visual` | how the automatic choice reads a PDF with tables with drawn borders: `visual` shows them to the model; `text` rebuilds them from the text of the file, at no cost, when nothing would be lost (see `docs/reading.md`). After changing it, the next indexing embeds every PDF again, and until then the index works as it is; pages are sent to the model only on going back to `visual`, for those never transcribed |
 | `IRIS_EMBEDDING_MODEL` | `text-embedding-3-small` | the OpenAI model that turns texts into vectors; after changing it index the documents again; the Memories already kept are then found by words |
@@ -883,4 +883,5 @@ yet run.
 | 09-deep-agent-skills R6 / AC9, page | `Impostazioni` shows the Modes and changes that of the open Conversation; the choice is kept, and `--mode` or `IRIS_MODE` wins over it | `iris/web/`, `iris/kept.py`, `iris/live_conversation.py` | `tests/test_web_server.py`, `tests/test_web_view.py`, `tests/test_web_static.py`, `tests/test_web_command.py`, `tests/test_web_saved.py`, `tests/test_kept.py` |
 | Page demo, Modes | the demo of the page loads a Skill and answers in the way of the Mode in use | `iris/demo_pagina.py` | `tests/test_demo_pagina.py` |
 | Modes demo | `iris.demo_modi` with a scripted model: what the model receives in each Mode, and what naming the Skills saves | `iris/demo_modi.py` | `tests/test_demo_modi.py` |
+| Files demo | `iris.demo_file` with a scripted model: a file created with no question, a replacement denied and one approved, a deletion, a path that leads outside, a task with its Plan that ends in a document | `iris/demo_file.py` | `tests/test_demo_file.py` |
 | 07-framework-rag-b, page | view `Conoscenza`, sources under an answer | `iris/web/view.py`, `iris/web/static/` | `tests/test_web_knowledge.py` |

@@ -53,7 +53,16 @@ def test_the_folder_of_the_files_is_said_to_hold_the_created_documents():
     example = " ".join((ROOT / ".env.example").read_text(encoding="utf-8").replace("\n# ", " ").split())
     assert "Files attached to a request and documents IRIS creates" in example
     guide = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
-    assert "the Attachments and the Created documents, and the pages transcribed" in guide
+    # The folder holds more than what IRIS creates, and both guides say so.
+    assert (
+        "the files IRIS reads and writes, among them the Attachments and the Created documents, "
+        "and the pages transcribed" in guide
+    )
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert (
+        "where the files you attach and, in `lavoro/`, the files IRIS reads and writes, "
+        "the documents it creates among them, are kept" in readme
+    )
 
 
 def test_file_is_said_to_list_the_whole_folder():
