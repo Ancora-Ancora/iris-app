@@ -4,9 +4,12 @@ import pytest
 from pydantic import BaseModel, ValidationError
 
 from iris.schemas.effect import Effect, Shown
+from iris.mock_backend.store import Store
 from iris.schemas.llm import ToolCall
 from iris.schemas.tools import RiskLevel, ToolError, ToolResult, ToolSpec
+from iris.tools import build_registry, files
 from iris.tools.registry import ToolRegistry
+from iris.workspace.workspace import Workspace
 
 ECHO_PARAMETERS = {
     "type": "object",
@@ -608,3 +611,13 @@ def test_a_withheld_name_can_be_registered_again():
     assert some.risk("send") is RiskLevel.READ_ONLY
     assert [spec.name for spec in some.specs()] == ["first", "send"]
     assert some.only([]).risk("send") is RiskLevel.READ_ONLY
+
+
+def test_blank_content_of_a_file(tmp_path):
+    registry = build_registry(Store())
+    for spec, fn in files.make(Workspace.for_user("a", root=tmp_path)):
+        registry.register(spec, fn)
+
+    assert registry.check(ToolCall("1", "write_file", '{"path": "a.md", "content": ""}')) is None
+    refused = registry.check(ToolCall("2", "save_note", '{"content": " "}'))
+    assert "no visible character" in refused.error

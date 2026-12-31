@@ -133,8 +133,6 @@ def _failure(exc: BaseException) -> str:
     return text or type(exc).__name__
 
 
-# A Tool may name in `may_be_blank` the arguments whose text may be empty or blank, as that of a
-# file; invisible characters are refused all the same.
 class Resolving(Protocol):
     """A Tool that says what a call will do before doing it."""
 
@@ -142,6 +140,8 @@ class Resolving(Protocol):
         """Changes nothing; raises for a call that cannot succeed."""
 
 
+# Either may name in `may_be_blank` the arguments whose text may be empty or blank, as that of a
+# file; invisible characters are refused all the same.
 Tool = Callable[..., str] | Resolving
 
 

@@ -12,9 +12,11 @@ from __future__ import annotations
 import json
 import re
 import sys
+import unicodedata
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from fnmatch import fnmatchcase
+from pathlib import Path
 
 from iris.harness.problems import quoted
 from iris.schemas.effect import Effect, FileChange, Shown
@@ -128,6 +130,12 @@ DELETE_FILE = _spec(
 )
 
 
+def one_line_name(name: str) -> None:
+    """For a file about to be made: its name is read on one line, wherever it is told."""
+    if any(unicodedata.category(char) in ("Cc", "Zl", "Zp") for char in name):
+        raise ToolError("the name is on one line, without control characters")
+
+
 def shown_file(action: str, seen: Seen, text: str | None = None, format: str | None = None) -> Shown:
     """What a person is shown before the file `seen` is replaced or deleted."""
     facts = [("path", seen.path), ("size", str(seen.size))]
@@ -141,8 +149,8 @@ def shown_file(action: str, seen: Seen, text: str | None = None, format: str | N
 class _WriteFile:
     may_be_blank = frozenset({"content"})
 
-    def __init__(self, workspace: Workspace, told: Callable[[str, str], str]) -> None:
-        self._workspace, self._told = workspace, told
+    def __init__(self, workspace: Workspace, done: Callable[[str, str], str]) -> None:
+        self._workspace, self._done = workspace, done
 
     def resolve(self, path: str, content: str) -> Effect:
         if len(content) > MOST_WRITTEN:
@@ -151,7 +159,8 @@ class _WriteFile:
                 "write less, or in several files"
             )
         # A disk of Windows drops the dots and spaces at the end of a name.
-        if path.rstrip(" .").lower().endswith(_DOCUMENTS):
+        # `Path` drops an ending `/` and `/.`, as the write does: the name judged is the one written.
+        if Path(path).name.rstrip(" .").lower().endswith(_DOCUMENTS):
             raise ToolError("write_file writes plain text only: a PDF or a DOCX is made with crea_documento")
         data = content.encode("utf-8")
         with _told():
@@ -159,22 +168,23 @@ class _WriteFile:
 
         def create() -> str:
             with _told():
-                return self._told("created", self._workspace.create(path, data))
+                return self._done("created", self._workspace.create(path, data))
 
         if seen is None:
+            one_line_name(path)  # a file of the person with such a name may still be replaced
             return Effect(create)
 
         def replace() -> str:
             with _told():
-                return self._told("replaced", self._workspace.replace(seen, data))
+                return self._done("replaced", self._workspace.replace(seen, data))
 
         place = self._workspace.folder / seen.path
         return Effect(create, shown_file("replace_file", seen, content), replace, place)
 
 
 class _DeleteFile:
-    def __init__(self, workspace: Workspace, told: Callable[[str, str], str]) -> None:
-        self._workspace, self._told = workspace, told
+    def __init__(self, workspace: Workspace, done: Callable[[str, str], str]) -> None:
+        self._workspace, self._done = workspace, done
 
     def resolve(self, path: str) -> Effect:
         with _told():
@@ -188,7 +198,7 @@ class _DeleteFile:
         def delete() -> str:
             with _told():
                 self._workspace.delete(seen)
-            return self._told("deleted", seen.path)
+            return self._done("deleted", seen.path)
 
         return Effect(refuse, shown_file("delete_file", seen), delete, self._workspace.folder / seen.path)
 
@@ -198,7 +208,7 @@ def make(
 ) -> list[tuple[ToolSpec, Tool]]:
     """`on_file` is told of each file as soon as it is written, so a Run cut short still tells it."""
 
-    def told(what: str, path: str) -> str:
+    def done(what: str, path: str) -> str:
         if on_file is not None:
             on_file(FileChange(what, workspace.folder / path))
         return json.dumps({what: path}, ensure_ascii=False)
@@ -215,9 +225,9 @@ def make(
             data = _edited(text, old, new).encode("utf-8")
             if len(data) > LONGEST_TEXT:
                 raise ToolError(f"the file would be larger than {LONGEST_TEXT:,} bytes")
-            return told("changed", workspace.replace(seen, data))
+            return done("changed", workspace.replace(seen, data))
 
-    edit_file.may_be_blank = frozenset({"new"})  # type: ignore[attr-defined]
+    edit_file.may_be_blank = frozenset({"old", "new"})  # type: ignore[attr-defined]
 
     def ls(path: str = ".") -> str:
         path = _plain(path)
@@ -332,9 +342,9 @@ def make(
         (GLOB, glob),
         (GREP, grep),
         (READ_FILE, read_file),
-        (WRITE_FILE, _WriteFile(workspace, told)),
+        (WRITE_FILE, _WriteFile(workspace, done)),
         (EDIT_FILE, edit_file),
-        (DELETE_FILE, _DeleteFile(workspace, told)),
+        (DELETE_FILE, _DeleteFile(workspace, done)),
     ]
 
 
@@ -374,7 +384,9 @@ def _edited(text: str, old: str, new: str) -> str:
         raise ToolError("the passage is not in the file: give it exactly as the file has it")
     if len(at) > 1:
         raise ToolError("the passage is in the file more than once: give a longer one, that is there once")
-    if old == text.removeprefix("\ufeff"):
+    # All but blank space: `read_file` does not show whether the last line ends, so it is often left out.
+    around = text[: at[0]].removeprefix("\ufeff") + text[at[0] + len(old) :]
+    if not around.strip():
         raise ToolError("the passage is the whole file: write the new text with write_file")
     return text[: at[0]] + new + text[at[0] + len(old) :]
 

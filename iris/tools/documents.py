@@ -3,7 +3,6 @@
 A file that is there is replaced only with a yes, by the document drawn before asking.
 """
 
-import unicodedata
 from collections.abc import Callable
 from pathlib import Path
 
@@ -11,7 +10,7 @@ from iris.harness.typeset import NotDrawable, typeset
 from iris.schemas.effect import Effect, FileChange
 from iris.schemas.text import is_blank
 from iris.schemas.tools import RiskLevel, ToolError, ToolSpec
-from iris.tools.files import shown_file
+from iris.tools.files import one_line_name, shown_file
 from iris.workspace.workspace import NotAFile, ThroughLink, Workspace, WorkspaceError
 
 NAME = "crea_documento"
@@ -103,8 +102,7 @@ def _path(nome: str, formato: str) -> str:
     *folders, last = Path(name).parts
     if any(map(is_blank, (*folders, Path(last).stem))):
         raise ToolError("a part of the name cannot be seen: write it with visible characters")
-    if any(unicodedata.category(char) in ("Cc", "Zl", "Zp") for char in name):
-        raise ToolError("the name is on one line, without control characters")
+    one_line_name(name)
     extension = Path(name).suffix.lower().removeprefix(".")
     if extension == formato:
         return name

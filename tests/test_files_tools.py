@@ -740,3 +740,62 @@ def test_what_is_shown_of_a_file(ws):
     assert files.shown_file("delete_file", undated) == Shown("delete_file", (("path", "a.md"), ("size", "3")))
     question = description(ToolCall("c", "delete_file", "{}"), Effect(lambda: "", files.shown_file("delete_file", undated)))
     assert question == "delete_file deletes a.md (3 bytes); this cannot be undone"
+
+
+@pytest.mark.parametrize("name", ["r.pdf/", "r.docx/.", "r.pdf /", "r.PDF./", "x/r.pdf//"])
+def test_the_name_of_a_document_however_it_is_written(ws, name):
+    desk = Desk(ws)
+    assert "crea_documento" in desk("write_file", path=name, content="x").error
+    assert not ws.folder.exists() and desk.gate.asked == []
+
+
+def test_a_document_is_not_given_plain_text_by_a_path_ending_in_a_slash(ws):
+    put(ws, "doc.pdf", typeset("uno", "pdf", "t"))
+    desk = Desk(ws)
+    before = tree(ws.folder)
+
+    assert "crea_documento" in desk("write_file", path="doc.pdf/", content="x").error
+    assert tree(ws.folder) == before and desk.gate.asked == []
+
+
+@pytest.mark.parametrize("name", ["r4.pdf\n", "a\nb.md", "x\ty/a.md"])
+def test_a_new_file_has_a_name_on_one_line(ws, name):
+    desk = Desk(ws)
+    assert "without control characters" in desk("write_file", path=name, content="x").error
+    assert not ws.folder.exists() and desk.gate.asked == []
+
+
+def test_a_file_the_person_named_on_two_lines_is_still_replaced(ws):
+    put(ws, "a\nb.md", "x")
+    assert Desk(ws)("write_file", path="a\nb.md", content="y").error is None
+    assert (ws.folder / "a\nb.md").read_text() == "y"
+
+
+@pytest.mark.parametrize(
+    "content, old",
+    [
+        (b"uno\ndue\n", "uno\ndue"),
+        (b"uno\ndue\n", "uno\ndue\n"),
+        (b"uno\ndue", "uno\ndue"),
+        (b"uno\r\ndue\r\n", "uno\ndue"),
+        (b"uno\r\ndue\r\n", "uno\ndue\n"),
+        (b"uno\r\ndue", "uno\ndue"),
+        (b"\xef\xbb\xbf\n\n  uno due \n\n", "uno due"),
+    ],
+)
+def test_all_but_the_blank_space_around_is_the_whole_content(ws, content, old):
+    put(ws, "a.md", content)
+    desk = Desk(ws)
+
+    assert "write_file" in desk("edit_file", path="a.md", old=old, new="").error
+    assert (ws.folder / "a.md").read_bytes() == content and desk.changes == []
+
+
+@pytest.mark.parametrize("old, left", [("\n\n\n", "uno\ndue\n"), ("   ", "unodue\n")])
+def test_a_blank_passage_that_is_there_once_is_replaced(ws, old, left):
+    put(ws, "a.md", f"uno{old}due\n")
+    desk = Desk(ws)
+
+    assert desk("edit_file", path="a.md", old=old, new="\n" if "\n" in old else "").error is None
+    assert (ws.folder / "a.md").read_text() == left
+    assert desk("edit_file", path="a.md", old="", new="x").error
