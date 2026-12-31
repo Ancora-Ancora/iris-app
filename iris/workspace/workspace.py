@@ -237,6 +237,23 @@ class Workspace:
             raise WorkspaceError(f"the file is larger than {most:,} bytes")
         return data
 
+    def find(self, path: str) -> tuple[str, bool]:
+        """Where a path to be read leads: its path in the Workspace, `""` for itself, and whether it is a folder.
+
+        `""` and `"."` are the Workspace itself, there or not.
+        """
+        if path in ("", "."):
+            return "", True
+        found = self._to_read(path)
+        try:
+            status = os.stat(found)
+        except (FileNotFoundError, NotADirectoryError):
+            raise WorkspaceError("there is no such file or folder") from None
+        except OSError as error:
+            raise _of_the_disk(error) from None
+        inside = found.relative_to(self._folder.resolve()).as_posix()
+        return "" if inside == "." else inside, stat.S_ISDIR(status.st_mode)
+
     def entries(self, path: str = "") -> list[Entry]:
         """What one folder holds, by name; `""` and `"."` are the Workspace itself, empty when not there yet."""
         itself = path in ("", ".")
@@ -253,8 +270,10 @@ class Workspace:
                             found.append(Entry(entry.name, True, None))
                         elif entry.is_file(follow_symlinks=False):  # neither a link nor a pipe
                             found.append(Entry(entry.name, False, entry.stat(follow_symlinks=False).st_size))
-                    except OSError:  # gone meanwhile, or the disk says nothing of it
+                    except FileNotFoundError:  # gone meanwhile
                         continue
+                    except OSError as error:
+                        raise _of_the_disk(error) from None  # left out, the folder would pass for empty
         except FileNotFoundError:
             if itself:
                 return []
