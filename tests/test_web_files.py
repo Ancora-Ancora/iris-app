@@ -73,7 +73,7 @@ def test_no_files_yet_and_no_folder_made(client, ws, tmp_path):
 def test_files_listed_the_newest_above(client, ws):
     put(ws, "riepilogo.pdf", 1_000_000_000, b"x" * 24_000)
     put(ws, "relazioni/marzo.docx", 1_100_000_000)
-    put(ws, ".nascosto", 1_200_000_000)
+    (ws.folder / ".nascosto").write_bytes(b"x")  # the newest, and hidden
     (ws.folder / "link.pdf").symlink_to(ws.folder / "riepilogo.pdf")
     shown = listed(client)["list"]
     assert [(file["name"], file["path"]) for file in shown] == [("relazioni/marzo.docx",) * 2, ("riepilogo.pdf",) * 2]
@@ -228,9 +228,10 @@ def assert_not_there(response):
 def around(ws, tmp_path):
     """A Workspace with something to steal beside it."""
     ws.create("buono.pdf", b"x")
-    ws.create(".nascosto", b"x")
-    ws.create(".cartella/x.pdf", b"x")
     ws.create("cartella/x.pdf", b"x")
+    (ws.folder / ".nascosto").write_bytes(b"x")  # by the person: IRIS writes no hidden file
+    (ws.folder / ".cartella").mkdir()
+    (ws.folder / ".cartella" / "x.pdf").write_bytes(b"x")
     beside = ws.folder.parent / "allegati"
     beside.mkdir()
     (beside / "foto.png").write_bytes(b"secret")

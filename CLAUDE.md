@@ -144,6 +144,8 @@ an empty value counts as unset. See `README.md`.
 - A path that comes from the model or from the page becomes a file only through `Files` (`iris/files.py`, ADR-0018) or,
   for what IRIS produces, `Workspace` (`iris/workspace/workspace.py`), each of one Owner, whom the program names.
   The page gives a file of the `Workspace` only as a download (`GET /api/files/`), one answer for every path that is not one.
+  A file there is replaced or deleted only as `look` saw it (`replace`/`delete`, else `Changed`); nothing is written,
+  changed or deleted through a link or under a hidden name, and every write is whole.
   The bytes of its mark `.iris` are a lasting format: changed, the Workspaces already there are no longer known. Only
   `in_a_workspace` decides what is in a Workspace, and so is never a source.
 - The real web search (ADR-0016): `iris/real/web_search.py` declares the Tool and charges the budget (`RunBudget.spend`), a

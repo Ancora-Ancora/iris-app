@@ -7,7 +7,7 @@ from pathlib import Path
 from iris.harness.typeset import NotDrawable, typeset
 from iris.schemas.text import is_blank
 from iris.schemas.tools import RiskLevel, ToolError, ToolSpec
-from iris.workspace.workspace import LEFT_OUT, Workspace, WorkspaceError
+from iris.workspace.workspace import NameTaken, Workspace, WorkspaceError
 
 NAME = "crea_documento"
 LONGEST = 200_000  # characters of Markdown
@@ -49,7 +49,8 @@ def make(workspace: Workspace, on_created: Callable[[Path], None] | None = None)
             raise ToolError("the text is blank: there is nothing to write")
         path = _path(nome, formato)
         try:
-            workspace.check_free(path)  # spares the drawing; `create` decides
+            if workspace.look(path) is not None:  # spares the drawing; `create` decides
+                raise NameTaken(path)
             data = typeset(markdown, formato, Path(path).stem)
             created = workspace.create(path, data)
         except (WorkspaceError, NotDrawable) as error:
@@ -71,8 +72,6 @@ def _path(nome: str, formato: str) -> str:
         raise ToolError("a part of the name cannot be seen: write it with visible characters")
     if any(unicodedata.category(char) in ("Cc", "Zl", "Zp") for char in name):
         raise ToolError("the name is on one line, without control characters")
-    if any(part.startswith(LEFT_OUT) and part != ".." for part in Path(name).parts):  # `..` is the Workspace's to refuse
-        raise ToolError("no part of the name may start with a dot or with ~$: the file would not be listed")
     extension = Path(name).suffix.lower().removeprefix(".")
     if extension == formato:
         return name
