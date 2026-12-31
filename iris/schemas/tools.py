@@ -23,6 +23,7 @@ class ToolResult:
     call_id: str
     content: str
     error: str | None = None
+    approved: bool = False  # a person said yes to this call before it ran (ADR-0024)
 
 
 class ToolError(ValueError):

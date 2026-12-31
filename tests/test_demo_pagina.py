@@ -5,6 +5,7 @@ import socket
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from datetime import datetime
 
 import pytest
@@ -159,10 +160,15 @@ def test_a_message_approved_and_said_sent():
 
 def test_a_message_approved_that_fails_is_said_not_sent_in_iris_voice(monkeypatch):
     """IRIS speaks of herself in the feminine, as in the texts of the page."""
-    def down(self, to, text, channel=None):
+    real = send_message._SendMessage.resolve
+
+    def fail():
         raise RuntimeError("telegram is down")
 
-    monkeypatch.setattr(send_message._SendMessage, "__call__", down)
+    def down(self, to, text, channel=None):  # the recipient is found, and then the sending fails
+        return replace(real(self, to, text, channel), run=fail)
+
+    monkeypatch.setattr(send_message._SendMessage, "resolve", down)
     client = TestClient(create_app(answering_live(approve=True), 8700), base_url=HERE, headers={"origin": HERE})
     exchange = send(client, MESSAGE)
     assert [step["status"] for step in exchange["steps"]] == ["failed"]

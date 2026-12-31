@@ -1,4 +1,5 @@
 import logging
+from dataclasses import replace
 from datetime import datetime
 
 import pytest
@@ -171,6 +172,37 @@ def test_protected_turns_stay_word_for_word():
     assert after[2:7] == [x for x in before if x.pinned and x.role != "system"][:5]
     assert after[2].tool_calls == denied.proposed_calls
     assert after[5].tool_calls == performed.proposed_calls and after[6].content == "sent to Marta"
+
+
+def approved(name: str, content: str, error: str | None = None, index: int = 1) -> Turn:
+    """A Turn with one call a person said yes to."""
+    handled = turn((name, content, error), index=index)
+    return replace(handled, results=[replace(handled.results[0], approved=True)])
+
+
+@pytest.mark.parametrize(("handled", "protected"), [
+    (approved("note", "replaced"), True),
+    (approved("send", "sent"), True),
+    (approved("note", "", "no longer as shown"), False),
+    (turn(("note", "", "DENIED")), True),
+    (turn(("note", "created", None)), False),
+    (turn(("send", "sent", None)), True),
+])  # fmt: skip
+def test_a_turn_is_protected_by_what_the_person_said_yes_to(handled, protected):
+    m = manager(Model())
+    exchange(m, "it", handled)
+    talk(m, 0, 8)
+    messages = ask(m)
+    assert m.measures.compactions == 1
+    assert any(x.tool_calls == handled.proposed_calls for x in messages) is protected
+
+
+@pytest.mark.parametrize("risk", [None, RISKS.get])
+def test_an_approved_result_stays_whole(risk):
+    long = "\n".join(f"line {i} blah blah blah" for i in range(200))
+    m = manager(Model(), ContextPolicy(max_tool_result_tokens=500), risk=risk)
+    exchange(m, "it", approved("note", long))
+    assert any(x.content == long for x in ask(m))
 
 
 def test_pending_group_stays():

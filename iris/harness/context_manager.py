@@ -542,11 +542,15 @@ class ContextManager:
 
         Without `risk` any successful call may be critical: it is pinned, but Excerpts still apply.
         """
-        denied = any(result.error == DENIED for result in turn.results)
+        # What the person decided on: a denial, or a yes whose call did what it said.
+        decided = any(
+            result.error == DENIED or (result.approved and result.error is None)
+            for result in turn.results
+        )
         done = [c.name for c, result in zip(turn.proposed_calls, turn.results) if result.error is None]
         if self._risk is None:
-            return denied or bool(done), denied
-        protected = denied or any(self._risk(name) is RiskLevel.CRITICAL for name in done)
+            return decided or bool(done), decided
+        protected = decided or any(self._risk(name) is RiskLevel.CRITICAL for name in done)
         return protected, protected
 
     def _excerpt(self, run_id: str, turn: int, position: int, content: str) -> str | None:

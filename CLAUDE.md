@@ -97,7 +97,7 @@ an empty value counts as unset. See `README.md`.
   `OutputValidationError` (`iris/harness/output_parser.py`), `Store`
   (`iris/mock_backend/store.py`) and the seed (`iris/mock_backend/seed.py`); `ToolCall(id, name,
   arguments)` in the messages of a Turn (`iris/schemas/llm.py`); `ToolSpec(name, description,
-  parameters, risk)`, `ToolResult(call_id, content, error)`, `RiskLevel.READ_ONLY | SIDE_EFFECT |
+  parameters, risk)`, `ToolResult(call_id, content, error)`, and our last field `approved` (ADR-0024), `RiskLevel.READ_ONLY | SIDE_EFFECT |
   CRITICAL` (`iris/schemas/tools.py`); `ToolRegistry.register(spec, fn)`, `.specs()`,
   `.execute(call)` (`iris/tools/registry.py`); `ApprovalGate.requires_approval(call)`,
   `.request(call)` (`iris/gates/approval.py`); `AgentLoop.run(user_message) -> AgentRun`
@@ -154,8 +154,9 @@ an empty value counts as unset. See `README.md`.
 - A Memory is embedded in `MemoryStore` only, before the transaction; `EmbeddingError` there means by words, never a lost Memory.
 - Our own names, not fixed by the course but relied on by later steps: `Schema`
   (`iris/schemas/domain.py`), `VALID` (`tests/examples.py`) and `NotFoundError`
-  (`iris/mock_backend/store.py`); `ToolRegistry.check`, `.preview`, `.risk`
-  (`iris/tools/registry.py`), `run_turn`, `TurnResult`, `handle_calls`, `Outcome` (with `.message`,
+  (`iris/mock_backend/store.py`); `ToolRegistry.check`, `.effect`, `.grant`, `.risk`
+  (`iris/tools/registry.py`), `Effect`, `Shown` (`iris/schemas/effect.py`), `ApprovalGate.ask_about`
+  and `description` (`iris/gates/approval.py`), `run_turn`, `TurnResult`, `handle_calls`, `Outcome` (with `.message`,
   `.line`, `.status`) and `offered` (`iris/harness/tool_turn.py`); `TurnController.check`,
   `.check_budget` and its `clock` (`iris/harness/turn_controller.py`); `run_as_dict`
   (`iris/schemas/run.py`); `ContextManager.offer`, `.start`, `.keep` and `.measures`, the compaction helpers
@@ -166,7 +167,7 @@ an empty value counts as unset. See `README.md`.
   (`iris/harness/scripted.py`); `LiveConversation` with `.decide`, the refusals `Busy`, `Closed`
   `NotOpen` and `NotSaved`, `ConversationState.pending`, `Exchange.asked` and `.current`, `Asked` and `Answer`
   (`iris/live_conversation.py`, `iris/exchange.py`), on which any channel that approves a Pending call builds;
-  `find_recipient` and `effect` (`iris/tools/send_message.py`); `page` and its `pending` key
+  `find_recipient` (`iris/tools/send_message.py`); `page` and its `pending` key
   (`iris/web/view.py`); `Telemetry.latest`, `.trace` and `Accounts`, on which the checks of the next step build;
   `contains`, `Checked.extract`, `Checked.headings` and `without_sources` (`iris/rag/citations.py`), `missing` (`iris/rag/support.py`),
   `Table` and `tables` (`iris/rag/tables.py`), the only place that says what a table is; the strategy `table` of
@@ -204,10 +205,11 @@ an empty value counts as unset. See `README.md`.
 - Only `handle_calls` (`iris/harness/tool_turn.py`) calls `execute` on the registry it is given;
   `run_turn` and `iris/harness/agent.py` reach tools only through it. The order of its checks keeps a critical
   call from running without approval. The registry it is given may be a wrapper that passes the call
-  on, as `_Watched` (`iris/live_conversation.py`) does to record each outcome at once. A critical
-  tool must have a `preview` (what it would really do); the registry refuses to register one
-  without. At the terminal the person sees the preview; the page shows the same effect in its own
-  words, from `effect` (`iris/tools/send_message.py`).
+  on, as `_Watched` (`iris/live_conversation.py`) does to record each outcome at once. A Tool is a
+  function, or an object with `resolve(**arguments) -> Effect`, which changes nothing: the registry
+  resolves a call once, and that effect is checked, shown, approved and run. A critical Tool must
+  have `resolve` and its effect must show something (`Shown`); `Effect.run`, what happens without a
+  yes, never destroys a file. The terminal and the page say `Shown` in their own words.
 - Callers (`iris/llm_hello.py`, `iris/structured_hello.py`, `iris/tools_hello.py`,
   `iris/agent_hello.py`, `iris/chat.py`, `iris/web/__main__.py`, `iris/demo_ciclo.py`) never name a vendor; vendor code and translation stay in
   `iris/providers/`.

@@ -1,8 +1,9 @@
 import json
-from dataclasses import FrozenInstanceError, fields
+from dataclasses import FrozenInstanceError, fields, replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from pydantic import TypeAdapter
 
 from iris.schemas.llm import ToolCall, Usage
 from iris.schemas.run import AgentRun, StopReason, Turn, run_as_dict
@@ -82,3 +83,15 @@ def test_run_as_dict_in_progress():
     d = run_as_dict(r)
     assert d["stop_reason"] is None and d["ended_at"] is None
     json.dumps(d)
+
+
+def test_a_record_says_approved_only_when_true():
+    plain, yes = ToolResult("c1", "found", None), ToolResult("c2", "done", None, approved=True)
+    run = replace(make_run(), turns=[replace(make_run().turns[0], results=[plain, yes])])
+    results = run_as_dict(run)["turns"][0]["results"]
+    assert results == [
+        {"call_id": "c1", "content": "found", "error": None},
+        {"call_id": "c2", "content": "done", "error": None, "approved": True},
+    ]
+    read = TypeAdapter(AgentRun).validate_json(json.dumps(run_as_dict(run)))
+    assert read.turns[0].results == [plain, yes]

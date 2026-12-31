@@ -19,6 +19,7 @@ from iris.harness.tool_turn import (
     run_turn,
 )
 from iris.mock_backend.store import Store
+from iris.schemas.effect import Effect, Shown
 from iris.schemas.llm import LLMResponse, ToolCall, Usage
 from iris.schemas.tools import RiskLevel, ToolSpec
 from iris.tools import build_registry, recall, save_note, search_web, send_message, set_reminder
@@ -437,26 +438,27 @@ def test_turn_goes_on_without_sending(monkeypatch, stdin, stderr, reads):
     assert ("approval needs a terminal" in stderr.getvalue()) is (reads == 0)
 
 
-class FailingPreview:
-    """A critical tool whose preview raises on one of its calls: check, gate, execute."""
+class Failing:
+    """A critical tool that raises where it is told to: at resolve, or at what a yes runs."""
 
-    def __init__(self, exception, at):
-        self.exception, self.at = exception, at
-        self.previews = self.runs = 0
+    def __init__(self, exception, where):
+        self.exception, self.where = exception, where
+        self.resolved = self.runs = 0
 
-    def preview(self):
-        self.previews += 1
-        if self.previews == self.at:
+    def resolve(self):
+        self.resolved += 1
+        if self.where == "resolve":
             raise self.exception
-        return "quit something"
 
-    def __call__(self):
-        self.runs += 1
-        return "ran"
+        def run():
+            self.runs += 1
+            raise self.exception
+
+        return Effect(lambda: "ran without a yes", Shown("quit"), run)
 
 
-def _turn_with_failing_preview(exception, at):
-    tool = FailingPreview(exception, at)
+def _turn_with_a_failing_tool(exception, where):
+    tool = Failing(exception, where)
     store, registry, ask, provider, gate = setup(
         [reply("", [call(1, "quit", "{}")]), reply("the answer")], True
     )
@@ -465,18 +467,33 @@ def _turn_with_failing_preview(exception, at):
 
 
 @pytest.mark.parametrize("exception", [SystemExit, GeneratorExit])
-@pytest.mark.parametrize(("at", "status"), [(1, "failed"), (2, "denied"), (3, "failed")])
-def test_preview_cannot_stop_the_turn(exception, at, status):
-    tool, turn = _turn_with_failing_preview(exception(), at)
+@pytest.mark.parametrize(("where", "approved"), [("resolve", False), ("run", True)])
+def test_a_tool_cannot_stop_the_turn(exception, where, approved):
+    tool, turn = _turn_with_a_failing_tool(exception(), where)
     result = turn()
     assert result.answer == "the answer"
-    assert result.outcomes[0].status == status
-    assert tool.runs == 0
+    assert result.outcomes[0].status == "failed"
+    assert result.outcomes[0].result.approved is approved
+    assert tool.resolved == 1
 
 
-@pytest.mark.parametrize("at", [1, 2, 3])
-def test_the_person_can_interrupt_any_preview(at):
-    tool, turn = _turn_with_failing_preview(KeyboardInterrupt(), at)
+@pytest.mark.parametrize("where", ["resolve", "run"])
+def test_the_person_can_interrupt_a_tool_at_any_point(where):
+    tool, turn = _turn_with_a_failing_tool(KeyboardInterrupt(), where)
     with pytest.raises(KeyboardInterrupt):
         turn()
-    assert tool.runs == 0
+
+
+def test_a_granted_call_says_so_also_when_it_fails_with_the_text_denied():
+    tool, turn = _turn_with_a_failing_tool(RuntimeError("DENIED"), "run")
+    result = turn().outcomes[0].result
+    assert result.error == "the tool failed: DENIED" and result.approved is True
+
+
+def test_only_a_granted_call_says_it_was_approved():
+    calls = [call(1, "send_message", MESSAGE), call(1, "send_message", MESSAGE), call(2, "set_reminder", REMINDER)]
+    store, registry, ask, provider, gate = setup([], True, False)
+    outcomes = handle_calls(calls, "tool_calls", registry, gate)
+    assert [o.result.approved for o in outcomes] == [True, False, False]
+    assert [o.status for o in outcomes] == ["done", "denied", "done"]
+    assert len(ask.asked) == 2 and len(store.list_messages()) == 1

@@ -8,6 +8,7 @@ import pytest
 from iris.harness.compaction import references_in, summary_message
 from iris.harness.context_archive import ContextArchive
 from iris.harness.context_manager import ContextManager
+from iris.exchange import Exchange, exchanges_as_text, read_exchanges
 from iris.harness.database import Database
 from iris.harness.state_manager import Checkpoint, StateManager
 from iris.schemas.context import ContextPolicy, Message
@@ -183,3 +184,21 @@ def test_restart_tells_also_the_actions_summarised_and_repeated():
     assert handoff == expected
     assert handoff.count("- send({}): done") == 2 and "- arc-1: result of read" in handoff
     assert "- note({}): done" in handoff
+
+
+def test_an_approved_replacement_stays_protected_in_another_program():
+    handled = turn(("note", LONG, None))
+    handled = replace(handled, results=[replace(handled.results[0], approved=True)])
+    context, archive = manager()
+    keep(context, [(finished(1, handled), False)])
+    record = exchanges_as_text((Exchange("request r1", turns=(handled,), run=finished(1, handled)),))
+    runs = [e.run for e in read_exchanges(record)]
+    assert runs[0].turns[0].results[0].approved is True
+    policy = ContextPolicy(max_tokens=100_000, compact_threshold=0, keep_recent=0, max_tool_result_tokens=500)
+    again, _ = reopened(context, archive, policy, runs)
+    keep(again, [(finished(2, text="blah " * 60), False)])
+    messages = ask(again)
+    assert again.measures.compactions == 1
+    call = next(m for m in messages if m.tool_calls)
+    assert call.tool_calls == handled.proposed_calls
+    assert messages[messages.index(call) + 1].content == LONG

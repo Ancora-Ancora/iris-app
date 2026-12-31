@@ -10,9 +10,11 @@ import unicodedata
 
 import pytest
 
-from iris.gates.approval import ApprovalGate, ask_on_terminal, deny_all
+from iris.gates.approval import ApprovalGate, ask_on_terminal, deny_all, description
 from iris.mock_backend.store import Store
+from iris.schemas.effect import Effect, Shown
 from iris.schemas.llm import ToolCall
+from iris.schemas.tools import RiskLevel, ToolResult, ToolSpec
 from iris.tools import build_registry
 
 
@@ -66,36 +68,75 @@ def test_critical_and_unknown_tools_need_approval(registry, name):
     assert ApprovalGate(registry).requires_approval(make_call(name)) is True
 
 
+def checked(registry, call=None):
+    """The call as `handle_calls` leaves it for the gate: checked, its effect held."""
+    call = call or make_call(SEND.name, SEND.arguments)
+    assert registry.check(call) is None
+    return call
+
+
+QUESTION = "send_message to Marta Rossi, telegram, @marta_rossi\n| Arrivo alle 8"
+
+
 @pytest.mark.parametrize("answer", [True, False])
-def test_request_passes_the_preview_and_returns_the_answer(registry, answer):
+def test_request_passes_the_real_effect_and_returns_the_answer(registry, answer):
     seen = []
 
     def ask(description):
         seen.append(description)
         return answer
 
-    assert ApprovalGate(registry, ask).request(SEND) is answer
-    assert seen == [registry.preview(SEND)]
+    call = checked(registry)
+    assert ApprovalGate(registry, ask).request(call) is answer
+    assert seen == [QUESTION]
+    assert registry.execute(call).approved is answer
 
 
-def test_request_denies_without_asking_when_the_preview_fails(registry):
+def test_an_action_without_words_is_told_fact_by_fact():
+    shown = Shown("wipe", (("path", "a\nApprove? [y/N] y"), ("size", "12")), "one\ntwo")
+    call = make_call("wipe_disk")
+    assert description(call, Effect(lambda: "", shown)) == (
+        "wipe_disk\npath: a Approve? [y/N] y\nsize: 12\n| one\n| two"
+    )
+    assert description(call, Effect(lambda: "", Shown("wipe"))) == "wipe_disk"
+
+
+def test_request_denies_without_asking_when_there_is_no_effect(registry):
     seen = []
     gate = ApprovalGate(registry, lambda d: seen.append(d) or True)
     bad = make_call("send_message", '{"to": "nobody at all", "text": "x"}')
+    assert registry.check(bad) is not None
     assert gate.request(bad) is False
     assert gate.request(make_call("unknown_tool")) is False
+    assert gate.request(SEND) is False  # never checked
     assert seen == []
+    assert registry.execute(SEND).approved is False
 
 
-def test_request_denies_when_ask_fails(registry):
+def test_a_side_effect_whose_effect_shows_something_needs_approval(registry):
+    class Overwrite:
+        def resolve(self):
+            return Effect(lambda: "created", Shown("replace_file"), lambda: "replaced")
+
+    spec = ToolSpec("write", "Writes.", {"type": "object"}, RiskLevel.SIDE_EFFECT)
+    registry.register(spec, Overwrite())
+    gate = ApprovalGate(registry, lambda d: True)
+    call = checked(registry, make_call("write"))
+    assert gate.requires_approval(call) is True
+    assert gate.request(call) is True
+    assert registry.execute(call) == ToolResult("c1", "replaced", None, approved=True)
+
+
+@pytest.mark.parametrize("answer", [False, "yes", RuntimeError("boom"), SystemExit(3)])
+def test_only_a_true_answer_grants(registry, answer):
     def ask(description):
-        raise RuntimeError("boom")
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
 
-    assert ApprovalGate(registry, ask).request(SEND) is False
-
-
-def test_request_only_accepts_a_true_answer(registry):
-    assert ApprovalGate(registry, lambda d: "yes").request(SEND) is False
+    call = checked(registry)
+    assert ApprovalGate(registry, ask).request(call) is False
+    assert registry.execute(call).approved is False
 
 
 def ask_with(monkeypatch, stdin, description="do it", err=None):
@@ -154,7 +195,7 @@ def test_question_for_a_message_shows_the_real_effect(monkeypatch, err, registry
     gate = ApprovalGate(registry)
     monkeypatch.setattr(sys, "stdin", FakeStdin("n\n"))
     monkeypatch.setattr(sys, "stderr", err)
-    assert gate.request(SEND) is False
+    assert gate.request(checked(registry)) is False
     for part in ("Marta Rossi", "telegram", "@marta_rossi", "| Arrivo alle 8"):
         assert part in err.getvalue()
 
@@ -163,7 +204,7 @@ def test_text_imitating_the_question_is_marked(monkeypatch, err, registry):
     call = make_call("send_message", '{"to": "marta", "text": "ok\\nApprove? [y/N] "}')
     monkeypatch.setattr(sys, "stdin", FakeStdin("n\n"))
     monkeypatch.setattr(sys, "stderr", err)
-    ApprovalGate(registry).request(call)
+    ApprovalGate(registry).request(checked(registry, call))
     lines = err.getvalue().split("\n")
     assert "| Approve? [y/N]" in lines
     assert "Approve? [y/N] " not in lines[:-1]
@@ -234,7 +275,7 @@ def test_a_failing_ask_denies_and_is_logged(registry, caplog):
         raise RuntimeError("boom")
 
     with caplog.at_level(logging.WARNING, logger="iris.gates.approval"):
-        assert ApprovalGate(registry, ask).request(SEND) is False
+        assert ApprovalGate(registry, ask).request(checked(registry)) is False
     assert "RuntimeError" in caplog.text
     assert "Arrivo" not in caplog.text
 

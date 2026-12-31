@@ -43,6 +43,12 @@ def _usage_dict(usage: Usage) -> dict:
     return {"input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens}
 
 
+def _result_dict(result: ToolResult) -> dict:
+    data = {"call_id": result.call_id, "content": result.content, "error": result.error}
+    # Only when true: the records without an Approval stay as they were.
+    return data | {"approved": True} if result.approved else data
+
+
 def run_as_dict(run: AgentRun) -> dict:
     """The Run as JSON-ready plain data."""
     return {
@@ -54,10 +60,7 @@ def run_as_dict(run: AgentRun) -> dict:
                     {"id": c.id, "name": c.name, "arguments": c.arguments}
                     for c in t.proposed_calls
                 ],
-                "results": [
-                    {"call_id": r.call_id, "content": r.content, "error": r.error}
-                    for r in t.results
-                ],
+                "results": [_result_dict(r) for r in t.results],
                 "message": t.message,
                 "usage": _usage_dict(t.usage),
                 "finish_reason": t.finish_reason,

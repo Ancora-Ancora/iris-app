@@ -27,6 +27,7 @@ from iris.live_conversation import (
 )
 from iris.mock_backend.store import Store
 from iris.schemas.context import BUDGET_EXCEEDED, ContextPolicy
+from iris.schemas.llm import ToolCall
 from iris.schemas.run import StopReason
 from iris.skills import Skill
 from iris.tools import KNOWN_TOOLS
@@ -914,6 +915,47 @@ def test_a_pending_call_waits_across_reads():
     live.decide(live.state().id, asked.number, approve=False)
     spawn.wait()
     assert outbox(live) == []
+
+
+def test_a_critical_call_the_page_has_no_words_for_is_denied_and_shown(monkeypatch):
+    from iris.schemas.effect import Effect, Shown
+    from iris.schemas.tools import RiskLevel, ToolSpec
+
+    ran = []
+
+    class Wipe:
+        def resolve(self):
+            return Effect(lambda: ran.append("wipe") or "wiped", Shown("wipe"))
+
+    reached, go = _with_blocking_tool(monkeypatch)
+    paused = live_conversation.build_registry
+
+    def build(*known):
+        registry = paused(*known)
+        registry.register(ToolSpec("wipe", "Wipes.", {"type": "object"}, RiskLevel.CRITICAL), Wipe())
+        return registry
+
+    monkeypatch.setattr(live_conversation, "build_registry", build)
+    mode = a_mode("You are IRIS.", tools=KNOWN_TOOLS | {"pause", "wipe"})
+    live, spawn = started(Model(calls(("wipe", {}), ("pause", {})), answer("Not done.")), mode=mode)
+    try:
+        assert reached.wait(WAIT)
+        (exchange,) = live.state().exchanges
+        assert [(o.call.name, o.status) for o in exchange.current] == [("wipe", "denied")]
+        assert exchange.asked == ()
+    finally:
+        go.set()
+    spawn.wait()
+    assert ran == []
+
+
+def test_a_denial_given_before_asking_is_shown_as_a_step():
+    refused, asked = [], []
+    registry = live_conversation.build_registry(Store())
+    gate = live_conversation._PageGate(registry, lambda c, e: asked.append(c) or True, refused.append)
+    never_checked = ToolCall("c1", "send_message", '{"to": "marta", "text": "x"}')
+    assert gate.request(never_checked) is False
+    assert refused == [never_checked] and asked == []
 
 
 def test_a_refused_call_before_a_critical_one():
