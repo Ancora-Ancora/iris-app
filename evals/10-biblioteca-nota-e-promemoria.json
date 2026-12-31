@@ -28,7 +28,7 @@
               "status": "PENDING"
             },
             {
-              "text": "Creare il promemoria per domani",
+              "text": "Creare il promemoria per il 15 gennaio",
               "status": "PENDING"
             }
           ]
@@ -57,7 +57,7 @@
               "status": "IN_PROGRESS"
             },
             {
-              "text": "Creare il promemoria per domani",
+              "text": "Creare il promemoria per il 15 gennaio",
               "status": "PENDING"
             }
           ]
@@ -84,7 +84,7 @@
               "status": "DONE"
             },
             {
-              "text": "Creare il promemoria per domani",
+              "text": "Creare il promemoria per il 15 gennaio",
               "status": "IN_PROGRESS"
             }
           ]
@@ -112,7 +112,7 @@
               "status": "DONE"
             },
             {
-              "text": "Creare il promemoria per domani",
+              "text": "Creare il promemoria per il 15 gennaio",
               "status": "DONE"
             }
           ]

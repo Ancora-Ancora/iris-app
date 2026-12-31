@@ -346,8 +346,9 @@ a text of its own (`crea_documento`) and, before a task of more than two actions
 
 ```bash
 .venv/bin/python -m iris.agent_hello "Prepara un riepilogo di marzo in PDF"
+.venv/bin/python -m iris.demo_file                    # no key, no network: files, their questions, a task with its Plan
 .venv/bin/python -m iris.demo_multimodale cartella    # no key, no network: which paths the folder refuses
-.venv/bin/python -m iris.demo_multimodale documenti   # no key, no network: a PDF, a DOCX, a name already taken
+.venv/bin/python -m iris.demo_multimodale documenti   # no key, no network: a PDF, a DOCX, a question for a name already taken
 ```
 
 - Unlike the other actions, these are **real files**, in your folder: `lavoro/`, inside `IRIS_FILES`, in that of your
@@ -357,6 +358,9 @@ a text of its own (`crea_documento`) and, before a task of more than two actions
 - A new file is written without asking, and `edit_file` changes one passage without asking. **Replacing or deleting a
   file asks you first**, showing which file and, for a replacement, the new text; `--nega` denies. The page cannot ask
   about files yet: there the replacement or deletion is denied.
+- **A yes holds for one call, and for the file as it was shown**: if the file changed, was removed or replaced while
+  you were deciding, it is left as it is. Between that last comparison and the replacement or deletion there is still
+  an instant: what another program writes right then is lost, for no lock would hold a program that does not ask for it.
 - `plan.md` is written by `write_todos` alone; a `plan.md` of yours is left as it is.
 - A PDF cannot hold emoji, scripts such as Japanese, or text written from right to left such as Hebrew and Arabic: it
   is refused with the character. A DOCX can hold them.

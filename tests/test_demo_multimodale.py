@@ -101,11 +101,18 @@ def test_two_documents_and_a_refusal(run, tmp_path, monkeypatch):
     out = run("documenti")
     pdf = out.index("riepilogo.pdf\n")
     docx = out.index("riepilogo.docx\n")
+    question = out.index("question:\n")
+    no = out.index("simulated answer: no")
     refusal = out.index("error: DENIED")
-    assert pdf < docx < refusal
-    for text in (out[pdf:docx], out[docx:refusal]):
+    assert pdf < docx < question < no < refusal
+    asked, kept = out[question:no], out[refusal:]
+    assert "crea_documento replaces riepilogo.pdf (" in asked and "300 €" in asked
+    assert "riepilogo.pdf is as it was, byte for byte" in kept
+    for text in (out[pdf:docx], out[docx:question], kept):
         assert "Riepilogo di marzo" in text and "perché" in text and "€" in text and "Toner" in text
-    assert str(tmp_path) not in out
+        assert "300" not in text
+    # The question says where the file is; nothing else names a folder of this computer.
+    assert out.count(str(tmp_path)) == asked.count(str(tmp_path)) == 1
 
 
 def test_four_citations_of_one_cell_and_one_supports_it(run):

@@ -29,6 +29,7 @@ python3 -m venv .venv                  # where ensurepip is missing or python3 i
 .venv/bin/python -m iris.rag.ingest     # index the documents of documenti/ (needs OPENAI_API_KEY, sends the texts to OpenAI: only on request); FILE ... for these only, --anew for everything again; pages of PDFs and images go to the model, at most --max-pages (50)
 .venv/bin/python -m iris.rag.compare_chunking evals/chunking/documenti --questions evals/chunking/domande.jsonl --transcriptions evals/chunking/letture.json  # chunkings compared on tables, simulated, no key; --policy strategy:size:overlap, at least two; --live, without --transcriptions, asks the real model and embeddings: only on request
 .venv/bin/python -m iris.demo_conoscenza  # documents demo, no key, no network; also: citazione, assente, versioni
+.venv/bin/python -m iris.demo_file    # file Tools and Plan demo, no key, no network, in a temporary folder; no argument
 .venv/bin/python -m iris.demo_multimodale  # the two Readings of a document, no key, no network; also: cartella, documenti, citazioni
 .venv/bin/python -m iris.runtime.telemetry  # what the recorded runs did and cost, no key; --days N, or the start of a run id for its trace
 .venv/bin/python -m iris.demo_verifica budget  # run budget demo, no key, no network; also: percorso, completamento
@@ -217,6 +218,6 @@ an empty value counts as unset. See `README.md`.
   have `resolve` and its effect must show something (`Shown`); `Effect.run`, what happens without a
   yes, never destroys a file. The terminal and the page say `Shown` in their own words.
 - Callers (`iris/llm_hello.py`, `iris/structured_hello.py`, `iris/tools_hello.py`,
-  `iris/agent_hello.py`, `iris/chat.py`, `iris/web/__main__.py`, `iris/demo_ciclo.py`) never name a vendor; vendor code and translation stay in
+  `iris/agent_hello.py`, `iris/chat.py`, `iris/web/__main__.py`, `iris/demo_ciclo.py`, `iris/demo_file.py`) never name a vendor; vendor code and translation stay in
   `iris/providers/`.
 - No credential in any versioned file; `.env` is git-ignored.
