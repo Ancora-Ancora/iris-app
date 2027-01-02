@@ -562,9 +562,12 @@ provider and its key, as the chat does.
   what was kept before this conversation. `Memoria` shows the Profile and the latest fifty Memories,
   `Conoscenza` the indexed documents with their dates, both read only. `Impostazioni` shows the Modes and
   the one in use, and how the ruled tables of PDFs are read. `File` lists the files
-  of the folder where IRIS creates documents, yours too if you put any there, the newest first and at most 200, each
-  with `Scarica`; the documents created are also under the answer that made them. Each has its own address (`#attesa`, `#archivio`, `#posta`, `#memoria`, `#conoscenza`, `#file`, `#esecuzioni`, `#valutazioni`), so Back works. On a phone the menu opens from the button at
+  of the folder where IRIS writes, yours too if you put any there, the newest first and at most 200, each
+  with `Scarica`. Each has its own address (`#attesa`, `#archivio`, `#posta`, `#memoria`, `#conoscenza`, `#file`, `#esecuzioni`, `#valutazioni`), so Back works. On a phone the menu opens from the button at
   the top.
+- What IRIS did for a request is told a step a call, folded under the answer once it ends. A file it created,
+  replaced or changed is also under the answer, with `Scarica`; one it then deleted is left to the steps. The Plan of
+  the request is under it, open while IRIS works and folded once it ends; `plan.md` is not among those files.
 - `Impostazioni` changes the Mode of the open conversation, from the next request: messages, `Archivio`,
   memory and approvals stay (see [Modes and Skills](#modes-and-skills)). The name of the Mode is at the
   top of the page, and a line in the thread marks where it changed. A change is refused while IRIS works
@@ -874,7 +877,7 @@ yet run.
 | 08-multimodal R10 / AC10, AC11 | a PDF or DOCX from Markdown, its accents and `€` intact; a name already there is refused | `iris/tools/documents.py`, `iris/harness/typeset.py` | `tests/test_documents.py` (`test_both_formats`, `test_the_same_name`), `tests/test_typeset.py` |
 | 08-multimodal R11 / AC12, AC13 | chunkings compared on tables by answers and supporting citations, without a key or live | `iris/rag/compare_chunking.py`, `iris/rag/cell_answers.py`, `iris/rag/support.py`, `evals/chunking/` | `tests/test_compare_chunking.py`, `tests/test_cell_answers.py`, `tests/test_support.py`, `tests/test_chunking_corpus.py` |
 | 08-multimodal-a, page | `Allega`, names in the request, sources with their page | `iris/web/server.py`, `iris/web/view.py`, `iris/web/static/` | `tests/test_web_attachments.py` |
-| 08-multimodal-b, page | view `File`, documents created under an answer, their download | `iris/web/server.py`, `iris/web/view.py`, `iris/web/static/` | `tests/test_web_files.py` |
+| 08-multimodal-b, page | view `File`, files under an answer, their download | `iris/web/server.py`, `iris/web/view.py`, `iris/web/static/` | `tests/test_web_files.py` |
 | 09-deep-agent-skills R1, R2 / AC1, AC2, AC9, AC10, AC14 | the loop runs on `create_deep_agent` with the same behaviour, tools, approval, limits and traces; the parts of deepagents stay off; the suite can run on the minimal harness | `iris/harness/deep_agent.py`, `iris/harness/agent.py`, `iris/harness/loop.py`, `iris/runtime/verification.py` | `tests/test_deep_agent.py`, `tests/test_loop.py`, `tests/test_equivalence.py`, `tests/test_suite_command.py` |
 | 09-deep-agent-skills R15 / AC24 | the tokens of the context measured on both harnesses, with the report of the migration | `iris/runtime/compare_harness.py`, `docs/harness-migration.md`, `docs/harness-before.json` | `tests/test_compare_harness.py` |
 | 09-deep-agent-skills R6 / AC6 | a Mode is one file with its Identity, Skills and Tools; changing or adding one changes no code; a broken one is refused | `iris/config/profiles.py`, `iris/modes.py`, `modes/` | `tests/test_profiles.py`, `tests/test_modes.py`, `tests/test_config.py` |
@@ -885,4 +888,5 @@ yet run.
 | Page demo, Modes | the demo of the page loads a Skill and answers in the way of the Mode in use | `iris/demo_pagina.py` | `tests/test_demo_pagina.py` |
 | Modes demo | `iris.demo_modi` with a scripted model: what the model receives in each Mode, and what naming the Skills saves | `iris/demo_modi.py` | `tests/test_demo_modi.py` |
 | Files demo | `iris.demo_file` with a scripted model: a file created with no question, a replacement denied and one approved, a deletion, a path that leads outside, a task with its Plan that ends in a document | `iris/demo_file.py` | `tests/test_demo_file.py` |
+| 09-deep-agent-skills R11, page | the question before a file is replaced or deleted and its outcome; the Plan of a request; the files under its answer; a step for each file Tool | `iris/web/view.py`, `iris/web/texts.py`, `iris/web/static/` | `tests/test_web_view.py`, `tests/test_web_files.py`, `tests/test_web_static.py` |
 | 07-framework-rag-b, page | view `Conoscenza`, sources under an answer | `iris/web/view.py`, `iris/web/static/` | `tests/test_web_knowledge.py` |

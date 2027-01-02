@@ -222,11 +222,12 @@
       <p class="request" tabindex="-1"></p>
       <ul class="files" aria-label="File allegati"></ul>
       <p class="kept">Tenuto a mente per tutta la conversazione</p>
+      <details class="plan"><summary></summary><ol></ol></details>
       <ul class="steps"></ul>
       <div class="asked"></div>
       <p class="stopped"></p>
       <p class="answer"></p>
-      <ul class="documents" aria-label="Documenti creati"></ul>
+      <ul class="documents" aria-label="File creati o cambiati"></ul>
       <section class="sources"><h2>Fonti</h2><ul></ul></section>
       <details class="why"><summary>Dettagli</summary><p class="details"></p></details>
       <details class="folded"><summary class="steps-title"></summary></details>
@@ -246,6 +247,10 @@
     <span class="mark failed" role="img" aria-label="non riuscito">!</span>
     <div><span class="text"></span><small class="detail"></small></div>
   </li>
+</template>
+
+<template id="plan-step">
+  <li><span class="mark" aria-hidden="true"></span><span class="text"></span><small class="said"></small></li>
 </template>
 
 <template id="document">

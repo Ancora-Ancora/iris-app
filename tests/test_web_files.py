@@ -311,6 +311,31 @@ def test_another_site_gets_no_file(client, around):
 # Under the answer
 
 
+def test_the_plan_and_the_files_of_a_request_also_when_opened_again(ws, tmp_path):
+    ws.create("appunti.md", b"gas, bolletta")
+    path = tmp_path / "iris.sqlite3"
+    todos = lambda status: ("write_todos", {"todos": [{"text": "Riordino gli appunti", "status": status}]})
+    steps = (
+        calls(todos("IN_PROGRESS")),
+        calls(("write_file", {"path": "bozza.md", "content": "x"})),
+        calls(("edit_file", {"path": "appunti.md", "old": "gas", "new": "luce"})),
+        calls(("edit_file", {"path": "appunti.md", "old": "luce", "new": "acqua"})),
+        calls(("delete_file", {"path": "bozza.md"})),
+        calls(todos("DONE")),
+        answer("Fatto."),
+    )
+    first = opened(ws, *steps, kept=kept_in(Database(path)), spawn=Answering(approve=True))
+    exchange = ask(first)
+    assert [step["status"] for step in exchange["steps"]] == ["done"] * 6
+    assert exchange["documents"] == [{"name": "appunti.md", "path": "appunti.md", "there": True}]
+    assert exchange["plan"]["title"] == "Piano, 1 passo su 1 fatto"
+    saved = first.get(STATE).json()["id"]
+    client = opened(ws, kept=kept_in(Database(path)))
+    body = {"conversation": client.get(STATE).json()["id"], "saved": saved}
+    [again] = client.post(STATE, json=body).json()["exchanges"]
+    assert (again["plan"], again["documents"]) == (exchange["plan"], exchange["documents"])
+
+
 def test_a_document_under_its_answer(ws):
     client = opened(ws, calls(CREATED), answer("Ecco: riepilogo.pdf"))
     exchange = ask(client)

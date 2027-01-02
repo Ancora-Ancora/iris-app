@@ -18,6 +18,7 @@ from iris.harness.problems import quoted
 from iris.harness.tool_turn import DENIED, Outcome
 from iris.live_conversation import ConversationState, Earlier, Known
 from iris.modes import Mode
+from iris.planning import todos as planning
 from iris.rag.citations import Found, check, found_segments
 from iris.rag.documents import Indexed
 from iris.rag.index import EmbeddingMismatch
@@ -29,6 +30,7 @@ from iris.schemas.llm import ToolCall
 from iris.schemas.media import ExtractMode
 from iris.schemas.run import AgentRun, StopReason, Turn
 from iris.schemas.text import is_blank, visible_only
+from iris.schemas.tools import ToolError
 from iris.tools import documents, load_skill
 from iris.verification.goal import without_marker
 from iris.web import texts
@@ -51,7 +53,8 @@ class Step:
     detail: str | None
     item: tuple[str, str | None] | None = None  # (title, text) for the list of a view
     key: tuple[int, int] | None = None  # (turn index, position in its Turn)
-    document: str | None = None  # the path of the one it created
+    wrote: tuple[str, str] | None = None  # (created, replaced, changed or deleted, path of the file)
+    plan: tuple[planning.Todo, ...] | None = None  # the one it wrote
 
 
 def _json(text: str) -> Any:
@@ -156,12 +159,12 @@ def _one_line(text: str) -> str:
 
 
 def _named(path: str) -> str:
-    """A file's name as its question reads it: no two names read the same.
+    """A file's name as the page says it: no two names read the same.
 
-    As on the terminal, and quoted also with a space at an end, which the page would not show.
+    As on the terminal, and quoted also with a space at an end, which the page would not show, or with
+    a quote at the start, which would read as one of the quoted names.
     """
-    read = quoted(path)
-    return f'"{path}"' if read == path != path.strip() else read
+    return quoted(path, always=path != path.strip() or path.startswith('"'))
 
 
 def _words(asked: Asked) -> texts.Words:
@@ -174,18 +177,58 @@ def _words(asked: Asked) -> texts.Words:
     )
 
 
+_FILE_TOOLS = ("ls", "glob", "grep", "read_file", "write_file", "edit_file", "delete_file")
+_WRITING = ("write_file", "edit_file", "delete_file")  # their outcome says what was done to which file
+
+
+def _document_asked(arguments: Any) -> str | None:
+    """The path a call of `crea_documento` asked for, also when it came to nothing."""
+    name, kind = _text(_field(arguments, "nome")), _field(arguments, "formato")
+    if name is None or not isinstance(kind, str):
+        return name
+    try:
+        return documents.path_of(name, kind)
+    except (ToolError, ValueError):
+        return name
+
+
+def _wrote(outcome: Outcome) -> tuple[str, str] | None:
+    """What a call that succeeded did to a file; `plan.md` is not among these: the Plan tells it."""
+    tool, content = outcome.call.name, outcome.result.content
+    if tool == documents.NAME and (path := _text(content)):
+        return "replaced" if outcome.result.approved else "created", path
+    if tool in _WRITING:
+        data = _json(content)
+        for what in ("created", "replaced", "changed", "deleted"):
+            if path := _text(_field(data, what)):
+                return what, path
+    return None
+
+
 def _read(turn: int, position: int, outcome: Outcome, exchange: Exchange) -> Step:
     call, status = outcome.call, outcome.status
     arguments = _json(call.arguments)
-    query = name = asked_text = file = document = skill = None
+    query = name = asked_text = file = skill = what = plan = None
+    wrote = _wrote(outcome) if status == "done" else None
     if call.name == load_skill.NAME:
         skill = _text(_field(arguments, "name"))
     elif call.name in ("search_web", "search_docs"):
         query = _text(_field(arguments, "query"))
     elif call.name == "read_document":
         file = (_text(_field(arguments, "path")) or "").removeprefix(f"{ATTACHMENTS}/") or None
-    elif call.name == documents.NAME and status == "done":
-        file = document = _text(outcome.result.content)
+    elif call.name == documents.NAME:
+        what, file = wrote or (None, _document_asked(arguments))
+    elif call.name in _FILE_TOOLS:
+        what, file = wrote or (None, _text(_field(arguments, "path")))
+        if call.name in ("ls", "grep") and file is not None and file.rstrip("/") in ("", "."):
+            file = None  # the whole Workspace
+        if call.name in ("glob", "grep"):
+            query = _text(_field(arguments, "pattern" if call.name == "glob" else "text"))
+            query = None if query is None else _one_line(query)
+    elif call.name == planning.SPEC.name:
+        file = planning.PLAN
+        if status == "done" and (todos := planning.todos_of(arguments)):
+            plan = tuple(todos)
     elif call.name == "send_message":
         messages = (a for a in exchange.asked if a.shown.action == "send_message")
         asked = next((a for a in messages if (a.turn, a.position) == (turn, position)), None)
@@ -193,13 +236,14 @@ def _read(turn: int, position: int, outcome: Outcome, exchange: Exchange) -> Ste
         if name is None and status == "done":
             name = _text(_field(arguments, "to"))
         asked_text = asked.shown.text if asked else None
-    text = texts.step_text(call.name, status, query=query, name=name, file=file, skill=skill)
+    named = None if file is None else _named(file)
+    text = texts.step_text(call.name, status, query=query, name=name, file=named, skill=skill, what=what)
     if status == "done":
         detail = _detail(call.name, outcome.result.content)
     else:
         detail = _text(outcome.result.error) if status == "failed" else None
     item = _item(call.name, status, text, detail, arguments, outcome.result.content, name, asked_text)
-    return Step(call.name, status, text, detail, item, (turn, position), document)
+    return Step(call.name, status, text, detail, item, (turn, position), wrote, plan)
 
 
 def read_steps(exchange: Exchange) -> tuple[Step, ...]:
@@ -395,9 +439,35 @@ def _sources(answer: str | None, found: Found) -> list[dict]:
 
 
 def _documents(steps: tuple[Step, ...], there: Callable[[str], bool]) -> list[dict]:
-    """The Created documents of a request, once each; `path` is for the address, never to be shown."""
-    paths = dict.fromkeys(s.document for s in steps if s.document is not None)
-    return [{"name": visible_only(path), "path": path, "there": there(path)} for path in paths]
+    """The files a request created, replaced or changed, once each; one it then deleted is left to
+    its steps. `path` is for the address, never to be shown.
+    """
+    paths: dict[str, None] = {}
+    for what, path in (s.wrote for s in steps if s.wrote is not None):
+        if what == "deleted":
+            paths.pop(path, None)
+        else:
+            paths[path] = None
+    return [{"name": _named(path), "path": path, "there": there(path)} for path in paths]
+
+
+def _plan(steps: tuple[Step, ...]) -> dict | None:
+    """The Plan as the request last wrote it."""
+    written = next((s.plan for s in reversed(steps) if s.plan is not None), None)
+    if written is None:
+        return None
+    done = sum(todo.status is planning.Status.DONE for todo in written)
+    return {
+        "title": texts.plan_title(done, len(written)),
+        "steps": [
+            {
+                "text": visible_only(todo.text),
+                "status": todo.status.value.lower(),
+                "said": texts.PLAN_STATES[todo.status.value.lower()],
+            }
+            for todo in written
+        ],
+    }
 
 
 def _exchanges(state: ConversationState, there: Callable[[str], bool], now: datetime) -> list[dict]:
@@ -429,6 +499,7 @@ def _exchange(
         "attachments": [visible_only(name) for name in exchange.attachments],
         "kept": exchange.protected and exchange.failure is None,  # a failed request is never kept
         "notice": _notice(exchange),
+        "plan": _plan(steps),
         "steps": [
             {"status": s.status, "text": visible_only(s.text), "detail": _clean(s.detail)}
             for s in steps

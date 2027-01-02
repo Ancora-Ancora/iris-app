@@ -53,7 +53,7 @@ class _CreaDocumento:
             raise ToolError(f"the text is too long: a document holds at most {LONGEST:,} characters")
         if is_blank(markdown):
             raise ToolError("the text is blank: there is nothing to write")
-        path = _path(nome, formato)
+        path = path_of(nome, formato)
         try:
             seen = self._workspace.look(path)
             # Drawn once: what is asked about is what is written.
@@ -94,7 +94,7 @@ def make(workspace: Workspace, on_file: Callable[[FileChange], None] | None = No
     return _CreaDocumento(workspace, on_file)
 
 
-def _path(nome: str, formato: str) -> str:
+def path_of(nome: str, formato: str) -> str:
     """The path of the file that `nome` asks for, with the extension of the format."""
     name = nome.strip()
     if not name or name.split("/")[-1] in ("", ".", ".."):  # `Path` would drop the end and write a file

@@ -388,6 +388,7 @@ def test_a_name_keeps_its_spaces_wherever_it_is_shown():
     kept = re.search(r"([^{}]*)\{ white-space:pre-wrap; \}\s*/\* names \*/", style)
     assert kept and {s.strip() for s in kept.group(1).split("*/")[-1].split(",")} == {
         ".to dd", ".message .decide button", "#waiting .thing b", "dialog .leaving",
+        ".steps-title", ".documents .title", ".plan .text",
     }  # fmt: skip
     script = (STATIC / "app.js").read_text(encoding="utf-8")
     assert 'link.querySelector(".which").textContent = file.name;' in script
@@ -559,3 +560,18 @@ def test_a_change_of_mode_is_told_and_keeps_the_focus_in_the_view():
     assert "announce(" in change and ".focus(" in change and "updateNow();" in change
     draw = re.search(r"function drawSettings\(.*?\n}", script, re.DOTALL).group(0)
     assert "things.get(" in draw  # cards that did not change are not rebuilt
+
+
+def test_the_plan_is_under_its_request_and_says_its_states_in_words():
+    document = (STATIC / "index.html").read_text(encoding="utf-8")
+    exchange = re.search(r'<template id="exchange">(.*?)</template>', document, re.DOTALL).group(1)
+    assert exchange.index('class="request"') < exchange.index('<details class="plan"') < exchange.index('class="steps"')
+    step = re.search(r'<template id="plan-step">(.*?)</template>', document, re.DOTALL).group(1)
+    assert re.search(r'class="mark"[^>]*aria-hidden="true"', step)  # the sign alone says nothing
+    assert 'class="said"' in step
+
+
+def test_the_plan_is_folded_by_the_page_only_when_it_appears_or_its_request_ends():
+    """Whatever else the person unfolds or folds stays so."""
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert re.findall(r"plan\.open = .*", script) == ["plan.open = !ended;"]

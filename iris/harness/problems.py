@@ -15,12 +15,12 @@ def one_line(text: str) -> str:
     return " ".join(printable.split())
 
 
-def quoted(name: str) -> str:
+def quoted(name: str, *, always: bool = False) -> str:
     """A name on one line and as it is: one holding what no line shows is quoted, that escaped.
 
     Not `one_line`: it would make one of two names that differ by their spaces.
     """
-    if name.isprintable():
+    if name.isprintable() and not always:
         return name
     written = json.dumps(name, ensure_ascii=False)
     # JSON leaves the line separators of Unicode as they are.

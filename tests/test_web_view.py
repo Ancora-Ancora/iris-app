@@ -528,7 +528,7 @@ def test_the_page_is_json():
     assert set(view) == {"id", "working", "exchanges", "pending", "waiting", "records", "outbox", "memory", "unsaved", "kept", "saved", "runs", "knowledge", "files"}
     assert set(view["exchanges"][0]) == {
         "request", "kept", "notice", "steps", "steps_title", "asked", "stopped", "answer",
-        "details", "ended", "sources", "pages", "attachments", "documents", "mode_changed",
+        "details", "ended", "sources", "pages", "attachments", "documents", "mode_changed", "plan",
     }
     assert set(view["exchanges"][0]["steps"][0]) >= {"status", "text", "detail"}
 
@@ -984,6 +984,10 @@ NAMES = {
     "a\xa0b.md": '"a\\u00a0b.md"',
     " a b.md": '" a b.md"',
     "a b.md ": '"a b.md "',
+    '" a b.md"': '"\\" a b.md\\""',  # a name that reads as one of the quoted ones
+    '"a\\nb.md"': '"\\"a\\\\nb.md\\""',
+    " \\n": '" \\\\n"',  # a backslash between the quotes of a name with a space: not a line break
+    " \n": '" \\n"',
 }
 
 
@@ -1353,3 +1357,130 @@ def test_a_skill_loaded_is_told_by_its_name_and_its_text_is_not_shown(arguments)
 def test_a_skill_that_was_not_loaded_is_told_so(arguments, text):
     (step,) = by_hand(bad(call("load_skill", arguments), "no skill"))["steps"]
     assert (step["status"], step["text"], step["detail"]) == ("failed", text, "no skill")
+
+
+# the Plan of a request, the files under an answer and the steps of the file Tools
+
+PLANNED = [("Leggo gli appunti", "DONE"), ("Scrivo il riepilogo", "IN_PROGRESS"), ("Avviso  Marta", "PENDING")]
+
+
+def planned(*steps, id="c1"):
+    todos = {"todos": [{"text": text, "status": status} for text, status in steps]}
+    return ok(call("write_todos", todos, id), '{"changed": "plan.md"}')
+
+
+def test_the_plan_of_a_request():
+    assert by_hand(planned(*PLANNED))["plan"] == {
+        "title": "Piano, 1 passo su 3 fatto",
+        "steps": [
+            {"text": "Leggo gli appunti", "status": "done", "said": "fatto"},
+            {"text": "Scrivo il riepilogo", "status": "in_progress", "said": "in corso"},
+            {"text": "Avviso  Marta", "status": "pending", "said": "da fare"},
+        ],
+    }
+
+
+def test_the_plan_is_the_last_one_written():
+    done = [(text, "DONE") for text, _ in PLANNED]
+    refused = bad(call("write_todos", {"todos": [{"text": "Altro", "status": "DONE"}]}, "c3"))
+    exchange = by_hand(planned(*PLANNED), planned(*done, id="c2"), refused)
+    assert exchange["plan"]["title"] == "Piano, 3 passi su 3 fatti"
+    assert exchange["steps"][-1]["text"] == "Piano non scritto"
+
+
+def test_no_plan_when_it_was_not_written():
+    exchange = by_hand(bad(call("write_todos", {"todos": []})))
+    assert exchange["plan"] is None and texts(exchange) == ["Piano non scritto"]
+    assert by_hand()["plan"] is None
+
+
+def test_the_plan_of_the_turn_in_progress():
+    exchange = Exchange("r", current=(Outcome(*planned(("Uno", "PENDING"))),))
+    (shown_,) = page(ConversationState("i", True, Limits(8, None, None), (exchange,)))["exchanges"]
+    assert not shown_["ended"] and shown_["plan"]["title"] == "Piano, 0 passi su 1 fatti"
+
+
+def test_invisible_characters_of_a_step_of_the_plan_become_spaces():
+    (step,) = by_hand(planned(("a\u200bb", "DONE")))["plan"]["steps"]
+    assert step["text"] == visible_only("a\u200bb")
+
+
+FILE_STEPS = [
+    ("ls", {}, "entries", "Ha elencato i file", "Non ha elencato i file", "Elenco dei file non riuscito"),
+    ("ls", {"path": "note"}, "entries", "Ha elencato i file in note", "Non ha elencato i file in note",
+     "Elenco dei file in note non riuscito"),
+    ("glob", {"pattern": "*.md"}, "a.md", "Ha cercato i file «*.md»", "Non ha cercato i file «*.md»",
+     "Ricerca dei file «*.md» non riuscita"),
+    ("grep", {"text": "gas", "path": "a.md"}, "a.md:1: gas", "Ha cercato «gas» nei file di a.md",
+     "Non ha cercato «gas» nei file di a.md", "Ricerca di «gas» nei file di a.md non riuscita"),
+    ("grep", {"text": "gas"}, "a.md:1: gas", "Ha cercato «gas» nei file", "Non ha cercato «gas» nei file",
+     "Ricerca di «gas» nei file non riuscita"),
+    ("read_file", {"path": "a.md"}, "text", "Ha letto a.md", "Non ha letto a.md", "Lettura di a.md non riuscita"),
+    ("write_file", {"path": "a.md", "content": "x"}, '{"created": "a.md"}', "Ha creato a.md",
+     "Non ha scritto a.md", "Scrittura di a.md non riuscita"),
+    ("write_file", {"path": "a.md", "content": "x"}, '{"replaced": "a.md"}', "Ha sostituito a.md",
+     "Non ha scritto a.md", "Scrittura di a.md non riuscita"),
+    ("edit_file", {"path": "a.md", "old": "x", "new": "y"}, '{"changed": "a.md"}', "Ha modificato a.md",
+     "Non ha modificato a.md", "Modifica di a.md non riuscita"),
+    ("delete_file", {"path": "a.md"}, '{"deleted": "a.md"}', "Ha cancellato a.md", "Non ha cancellato a.md",
+     "Cancellazione di a.md non riuscita"),
+    ("write_todos", {"todos": []}, '{"created": "plan.md"}', "Ha scritto il piano in plan.md",
+     "Non ha scritto il piano", "Piano non scritto"),
+    ("crea_documento", {"markdown": "# A", "formato": "pdf", "nome": "a"}, "a.pdf", "Ha creato il documento a.pdf",
+     "Non ha scritto il documento a.pdf", "Documento a.pdf non creato"),
+]
+
+
+@pytest.mark.parametrize(("tool", "arguments", "content", "done", "denied", "failed"), FILE_STEPS)
+def test_a_step_of_each_file_tool(tool, arguments, content, done, denied, failed):
+    asked_ = call(tool, arguments)
+    assert texts(by_hand(ok(asked_, content))) == [done]
+    assert texts(by_hand(bad(asked_, DENIED))) == [denied]
+    assert texts(by_hand(bad(asked_))) == [failed]
+
+
+@pytest.mark.parametrize("tool", sorted({row[0] for row in FILE_STEPS}))
+@pytest.mark.parametrize("arguments", ["{not json", "[]", '{"path": 5, "pattern": null, "text": [], "nome": 1}'])
+def test_unreadable_arguments_of_a_file_tool_never_break_the_page(tool, arguments):
+    for step in (ok(call(tool, arguments)), bad(call(tool, arguments)), bad(call(tool, arguments), DENIED)):
+        exchange = by_hand(step)
+        assert exchange["steps"][0]["text"] and exchange["plan"] is None
+
+
+def test_a_replaced_document_is_not_told_as_created():
+    replaced = call("crea_documento", {"markdown": "# A", "formato": "pdf", "nome": "a"})
+    exchange = by_hand((replaced, ToolResult("c1", "a.pdf", approved=True)))
+    assert texts(exchange) == ["Ha sostituito il documento a.pdf"]
+    assert [d["name"] for d in exchange["documents"]] == ["a.pdf"]
+
+
+def test_a_file_is_named_in_its_steps_and_under_the_answer_as_in_its_question():
+    exchange = by_hand(ok(call("write_file", {"path": " a.md"}), '{"created": " a.md"}'))
+    assert texts(exchange) == ['Ha creato " a.md"']
+    assert exchange["documents"] == [{"name": '" a.md"', "path": " a.md", "there": False}]
+    read = by_hand(ok(call("read_document", {"path": "allegati/a\nb.pdf"}), "{}"))
+    assert texts(read) == ['Ha letto "a\\nb.pdf"']
+
+
+def done_to(what, path, id):
+    tool = {"created": "write_file", "replaced": "write_file", "changed": "edit_file", "deleted": "delete_file"}[what]
+    return ok(call(tool, {"path": path}, id), json.dumps({what: path}))
+
+
+def under(*steps):
+    return [d["name"] for d in by_hand(*steps)["documents"]]
+
+
+def test_the_files_under_an_answer():
+    steps = (
+        planned(("Uno", "DONE")),
+        done_to("created", "bozza.md", "1"),
+        done_to("changed", "appunti.md", "2"),
+        done_to("deleted", "bozza.md", "3"),
+        done_to("changed", "appunti.md", "4"),
+        ok(call("read_file", {"path": "letto.md"}, "5"), "text"),
+        bad(call("write_file", {"path": "no.md"}, "6")),
+    )
+    assert under(*steps) == ["appunti.md"]
+    assert under(*steps, done_to("created", "bozza.md", "7")) == ["appunti.md", "bozza.md"]
+    assert under(done_to("replaced", "a.md", "1")) == ["a.md"]

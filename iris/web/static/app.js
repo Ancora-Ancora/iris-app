@@ -113,6 +113,31 @@ function drawStep({ status, text, detail }) {
   return step;
 }
 
+const PLAN_MARKS = { done: "✓", in_progress: "…", pending: "" };
+
+function drawPlanStep({ text, status, said }) {
+  const step = copy("plan-step");
+  const mark = step.querySelector(".mark");
+  mark.classList.add(status);
+  mark.textContent = PLAN_MARKS[status];
+  put(step, "text", text);
+  put(step, "said", said);
+  return step;
+}
+
+/** The Plan under its request: open while IRIS works, folded once the request ends. In between and
+ * after, it stays as the person leaves it.
+ */
+function drawPlan(plan, written, ended) {
+  plan.hidden = written === null;
+  if (written === null) return;
+  plan.querySelector("summary").textContent = written.title;
+  plan.querySelector("ol").replaceChildren(...written.steps.map(drawPlanStep));
+  const first = plan.dataset.ended === undefined;
+  if (first || (ended && plan.dataset.ended === "no")) plan.open = !ended;
+  plan.dataset.ended = ended ? "yes" : "no";
+}
+
 /** Where the browser saves a file of the Workspace from. */
 const addressOf = (path) => `/api/files/${path.split("/").map(encodeURIComponent).join("/")}`;
 
@@ -232,7 +257,7 @@ function drawFiles(list, template, files, fill) {
   if (focused !== document.activeElement && holds(focused)) focused.focus({ preventScroll: true }); // its item moved
 }
 
-/** The documents a request created, under its answer; one deleted since can only be named. */
+/** The files a request created or changed, under its answer; one deleted since can only be named. */
 function drawDocuments(list, documents) {
   drawFiles(list, "document", documents, (item, { there }) => {
     item.querySelector("a").hidden = !there;
@@ -253,6 +278,7 @@ function fill(element, exchange) {
   );
   find("files").hidden = exchange.attachments.length === 0;
   find("kept").hidden = !exchange.kept;
+  drawPlan(find("plan"), exchange.plan, exchange.ended);
   drawQuestions(find("asked"), exchange.asked);
   put(element, "stopped", exchange.stopped);
   put(element, "answer", exchange.answer);

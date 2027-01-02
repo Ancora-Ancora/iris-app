@@ -304,7 +304,50 @@ def steps_title(count: int, not_done: int) -> str:
     return f"{title}, {not_done} non riusciti" if not_done else title
 
 
+PLAN_STATES = {"done": "fatto", "in_progress": "in corso", "pending": "da fare"}
+
+
+def plan_title(done: int, total: int) -> str:
+    """`Piano, 1 passo su 3 fatto`"""
+    return f"Piano, {'1 passo' if done == 1 else f'{done} passi'} su {total} {'fatto' if done == 1 else 'fatti'}"
+
+
 _STATUS_WORDS = {"done": "fatto", "denied": "negato", "failed": "non riuscito"}
+
+
+def _file_step(tool: str, status: str, *, query: str | None, file: str | None, what: str | None) -> str | None:
+    """The sentence of a Tool on files or on the Plan; None for another Tool."""
+    a_file = file or "un file"
+    inside = f" in {file}" if file else ""
+    of = f" di {file}" if file else ""
+    asked = f" «{query}»" if query else ""
+    did = {"created": "Ha creato", "replaced": "Ha sostituito"}.get(what or "", "Ha scritto")
+    document = f"il documento {file}" if file else "un documento"
+    # done, denied, failed
+    sentences = {
+        "ls": (f"Ha elencato i file{inside}", f"Non ha elencato i file{inside}", f"Elenco dei file{inside} non riuscito"),
+        "glob": (f"Ha cercato i file{asked}", f"Non ha cercato i file{asked}", f"Ricerca dei file{asked} non riuscita"),
+        "grep": (
+            f"Ha cercato{asked} nei file{of}",
+            f"Non ha cercato{asked} nei file{of}",
+            f"Ricerca{f' di «{query}»' if query else ''} nei file{of} non riuscita",
+        ),
+        "read_file": (f"Ha letto {a_file}", f"Non ha letto {a_file}", f"Lettura di {a_file} non riuscita"),
+        "write_file": (f"{did} {a_file}", f"Non ha scritto {a_file}", f"Scrittura di {a_file} non riuscita"),
+        "edit_file": (f"Ha modificato {a_file}", f"Non ha modificato {a_file}", f"Modifica di {a_file} non riuscita"),
+        "delete_file": (
+            f"Ha cancellato {a_file}",
+            f"Non ha cancellato {a_file}",
+            f"Cancellazione di {a_file} non riuscita",
+        ),
+        "write_todos": (f"Ha scritto il piano{inside}", "Non ha scritto il piano", "Piano non scritto"),
+        "crea_documento": (
+            f"{'Ha sostituito' if what == 'replaced' else 'Ha creato'} {document}",
+            f"Non ha scritto {document}",
+            f"Documento {file} non creato" if file else "Documento non creato",
+        ),
+    }.get(tool)
+    return None if sentences is None else sentences[("done", "denied", "failed").index(status)]
 
 
 def step_text(
@@ -315,8 +358,12 @@ def step_text(
     name: str | None = None,
     file: str | None = None,
     skill: str | None = None,
+    what: str | None = None,
 ) -> str:
-    """The sentence of a step; `query`, `name`, `file` and `skill` are left out of it when not known."""
+    """The sentence of a step; `query`, `name`, `file` and `skill` are left out of it when not known.
+
+    `what` is what a call that succeeded did to its file: `created`, `replaced`, `changed` or `deleted`.
+    """
     done = status == "done"
     if tool == "load_skill":
         what = f" di «{skill_name(skill)}»" if skill else ""
@@ -335,10 +382,9 @@ def step_text(
         if done:
             return f"Ha letto {file}" if file else "Ha letto un documento"
         return f"Lettura di {file} non riuscita" if file else "Lettura non riuscita"
-    if tool == "crea_documento" and done and file:
-        return f"Ha creato il documento {file}"
+    if file_words := _file_step(tool, status, query=query, file=file, what=what):
+        return file_words
     fixed = {
-        "crea_documento": ("Ha creato un documento", "Documento non creato"),
         "save_note": ("Ha salvato una nota", "Nota non salvata"),
         "set_reminder": ("Ha creato un promemoria", "Promemoria non creato"),
         "remember": ("Ha aggiunto un ricordo", "Ricordo non salvato"),
