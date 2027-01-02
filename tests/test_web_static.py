@@ -263,17 +263,13 @@ def test_menu_starts_closed_on_a_phone(start):
 
 
 def test_page_holds_the_words_of_a_message_waiting_for_the_person(start):
-    """The words around the message are the page's; names, addresses and the button come from the state."""
+    """The title of a page that waits is its own; every sentence about what waits comes from the state."""
     words = " ".join(start.texts) + " " + " ".join(
         value for _, attrs in start.tags for name, value in attrs.items() if name.startswith("data-") and value
     )
     for text in (
-        "Invio questo messaggio?",
-        "Non inviare",
         "Dettagli",
-        "Prima decidi sul messaggio in attesa",
         "Aspetta te · IRIS",
-        "aspetta la tua decisione",
     ):
         assert text in words
     assert "Da questa pagina non è ancora possibile approvare gli invii." not in words
@@ -285,14 +281,23 @@ def test_script_answers_a_message_and_reads_no_unsent_list():
     assert ".unsent" not in script and "unsent" not in script
 
 
-def test_confirmation_says_the_message_waiting_will_not_be_sent():
-    """The line is part of the dialog's label, hidden until a message waits; the name comes from the state."""
+def test_confirmation_says_what_becomes_of_what_waits():
+    """The line is part of the dialog's label, hidden until something waits; the sentence comes from the state."""
     document = (STATIC / "index.html").read_text(encoding="utf-8")
     dialog = re.search(r"<dialog[^>]*>(.*?)</dialog>", document, re.DOTALL).group(1)
     label = re.search(r'<div id="question">(.*?)</div>', dialog, re.DOTALL).group(1)
-    line = re.search(r'<p class="leaving" hidden>(.*?)</p>', label, re.DOTALL).group(1)
-    named = re.sub(r'<span class="name"></span>', "Marta Rossi", line)
-    assert named == "Il messaggio a Marta Rossi in attesa non verrà inviato."
+    assert '<p class="leaving" hidden></p>' in label
+    assert 'leavingLine.textContent = pending?.leaving' in (STATIC / "app.js").read_text(encoding="utf-8")
+
+
+def test_the_words_of_what_waits_are_the_servers():
+    """The question, its answers and the lines about it differ between a message and a file."""
+    document = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert "messaggio in attesa" not in document and "Apri il messaggio" not in document
+    assert "Invio questo messaggio" not in document and "Non inviare" not in document
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    for used in ("pending.yes", "pending.no", "pending.said", "pending.hold", "pending.heading"):
+        assert used in script
 
 
 def test_a_message_box_can_hold_the_focus_its_buttons_leave():
@@ -319,7 +324,7 @@ def test_an_answer_to_a_conversation_already_ended_is_told():
     document = (STATIC / "index.html").read_text(encoding="utf-8")
     notice = re.search(r'<p class="alert" data-refusal="decide-closed" hidden>(.*?)</p>', document)
     assert notice and notice.group(1) == (
-        "Con la tua risposta non è stato inviato niente: la conversazione che vedevi era già finita. "
+        "La tua risposta non è stata accolta: la conversazione che vedevi era già finita. "
         "Qui sopra c'è quella aperta ora."
     )
     script = (STATIC / "app.js").read_text(encoding="utf-8")
@@ -330,7 +335,7 @@ def test_an_answer_to_a_conversation_already_ended_is_told():
 def test_a_message_waiting_is_told_by_conversation_and_number():
     """The numbers start again from 1 with each server: alone they do not tell a new Pending call from an old one."""
     script = (STATIC / "app.js").read_text(encoding="utf-8")
-    body = re.search(r"function drawPending\(waiting\) \{(.*?)\n\}", script, re.DOTALL).group(1)
+    body = re.search(r"function drawPending\(\) \{(.*?)\n\}", script, re.DOTALL).group(1)
     assert "`${conversation} ${pending.number}`" in body
     assert "told = pending.number" not in body
 
@@ -340,7 +345,7 @@ def test_a_message_just_shown_cannot_be_answered_yet():
     script = (STATIC / "app.js").read_text(encoding="utf-8")
     assert int(re.search(r"const NOTICING = (\d+);", script).group(1)) >= 900  # the slowest double click
     assert "const canDecide = () => online && !sending && noticing === null;" in script
-    pending = re.search(r"function drawPending\(waiting\) \{(.*?)\n\}", script, re.DOTALL).group(1)
+    pending = re.search(r"function drawPending\(\) \{(.*?)\n\}", script, re.DOTALL).group(1)
     new = re.search(r"if \(key && key !== told\) \{(.*?)\n  \}", pending, re.DOTALL).group(1)
     assert "holdAnswers();" in new
     decide = re.search(r"async function decide\(.*?\n}", script, re.DOTALL).group(0)
@@ -368,6 +373,25 @@ def test_a_message_uncovered_cannot_be_answered_yet():
     assert 'if (name === "") onUncover();' in view
     closed = re.search(r'dialog\.addEventListener\("close", \(\) => \{(.*?)\n\}\);', script, re.DOTALL).group(1)
     assert "holdAnswers();" in closed
+
+
+def test_the_download_of_the_question_is_a_link_never_held():
+    """It leaves the question as it is: only the two answers are buttons, and only buttons are held."""
+    document = (STATIC / "index.html").read_text(encoding="utf-8")
+    template = document.split('<template id="message">')[1].split("</template>")[0]
+    assert '<a class="download" download>Scarica<span class="sr"> <span class="which"></span></span></a>' in template
+    assert template.index('class="download"') < template.index('class="decide"')
+
+
+def test_a_name_keeps_its_spaces_wherever_it_is_shown():
+    style = (STATIC / "style.css").read_text(encoding="utf-8")
+    kept = re.search(r"([^{}]*)\{ white-space:pre-wrap; \}\s*/\* names \*/", style)
+    assert kept and {s.strip() for s in kept.group(1).split("*/")[-1].split(",")} == {
+        ".to dd", ".message .decide button", "#waiting .thing b", "dialog .leaving",
+        ".steps-title", ".documents .title",  # a step of the Plan is a `.text`, kept by that rule
+    }  # fmt: skip
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert 'link.querySelector(".which").textContent = file.name;' in script
 
 
 def test_both_answers_look_disabled_while_they_are():
@@ -431,11 +455,11 @@ def test_the_view_of_the_documents_says_what_is_sent():
 def test_the_view_of_the_files_says_where_they_are_and_how_to_delete_one():
     document = (STATIC / "index.html").read_text(encoding="utf-8")
     view = document.split('data-view="file"')[1].split('data-view="esecuzioni"')[0]
-    assert ('I documenti che IRIS crea per te, in <code id="folder"></code>. '
-            "Per eliminarne uno, cancellalo da quella cartella.") in view  # fmt: skip
+    assert ('I tuoi file e quelli che IRIS crea per te, in <code id="folder"></code>. '
+            "Per cancellare un file, toglilo dalla cartella o chiedilo a IRIS.") in view  # fmt: skip
     for words in (
         "<h2>I tuoi file</h2>",
-        "Qui troverai i documenti che IRIS crea per te.",
+        "Qui troverai i file della cartella: i tuoi e quelli che IRIS crea per te.",
         "Qui vedi i 200 più recenti: gli altri sono nella cartella.",
     ):
         assert words in view
@@ -536,3 +560,20 @@ def test_a_change_of_mode_is_told_and_keeps_the_focus_in_the_view():
     assert "announce(" in change and ".focus(" in change and "updateNow();" in change
     draw = re.search(r"function drawSettings\(.*?\n}", script, re.DOTALL).group(0)
     assert "things.get(" in draw  # cards that did not change are not rebuilt
+
+
+def test_the_plan_is_under_its_request_and_says_its_states_in_words():
+    document = (STATIC / "index.html").read_text(encoding="utf-8")
+    exchange = re.search(r'<template id="exchange">(.*?)</template>', document, re.DOTALL).group(1)
+    assert exchange.index('class="request"') < exchange.index('<details class="plan"') < exchange.index('class="steps"')
+    step = re.search(r'<template id="plan-step">(.*?)</template>', document, re.DOTALL).group(1)
+    assert re.search(r'class="mark"[^>]*aria-hidden="true"', step)  # the sign alone says nothing
+    assert 'class="said"' in step
+
+
+def test_the_plan_is_folded_by_the_page_only_when_it_appears_or_its_request_ends():
+    """Whatever else the person unfolds or folds stays so."""
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert re.findall(r".*plan\.open = .*", script) == [
+        '  if (first || (ended && plan.dataset.ended === "no")) plan.open = !ended;'
+    ]

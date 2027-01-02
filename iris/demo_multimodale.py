@@ -2,7 +2,7 @@
 
     python -m iris.demo_multimodale             # the two Readings of a document
     python -m iris.demo_multimodale cartella    # five paths on a Workspace: one allowed, four refused
-    python -m iris.demo_multimodale documenti   # a PDF and a DOCX created, then the same name refused
+    python -m iris.demo_multimodale documenti   # a PDF and a DOCX created, then the same name again, asked and denied
     python -m iris.demo_multimodale citazioni   # four Citations of a value of a table: one supports it
 
 The text of the files, the choice of the Reading and its reason are real. What the simulated model
@@ -145,20 +145,37 @@ def _docx_text(path: Path) -> str:
     return "\n".join("".join(text.text or "" for text in line.iter(f"{_WORD}t")) for line in body.iter(f"{_WORD}p"))
 
 
+def _refuse(question: str) -> bool:
+    print(f"question:\n{question}\nsimulated answer: no")
+    return False
+
+
 def _documents() -> None:
     with tempfile.TemporaryDirectory(prefix="iris-demo-") as folder:
         workspace = Workspace.for_user("demo", root=Path(folder))
-        registry = build_registry(Store(), writer=documents.make(workspace))
-        print("=== crea_documento: a PDF, a DOCX, then a name already taken")
-        asked = ({"markdown": _DOCUMENT, "formato": kind, "nome": "riepilogo"} for kind in ("pdf", "docx", "pdf"))
-        calls = [ToolCall(f"call-{n}", documents.NAME, json.dumps(given)) for n, given in enumerate(asked, start=1)]
-        # As in a Turn: the errors shown are those the model gets. Writing a new file asks for no approval.
-        for outcome in handle_calls(calls, "tool_calls", registry, ApprovalGate(registry)):
-            if outcome.result.error is not None:
+        registry = build_registry(Store(), workspace=workspace)
+        gate = ApprovalGate(registry, _refuse)
+        print("=== crea_documento: a PDF, a DOCX, then the same name again, with a simulated no")
+        pdf = workspace.folder / "riepilogo.pdf"
+        # Another text for the last one: the file still holding the first shows that nothing was written.
+        asked = ((_DOCUMENT, "pdf"), (_DOCUMENT, "docx"), (_DOCUMENT.replace("215 €", "300 €"), "pdf"))
+        for number, (markdown, kind) in enumerate(asked, start=1):
+            given = {"markdown": markdown, "formato": kind, "nome": "riepilogo"}
+            call = ToolCall(f"call-{number}", documents.NAME, json.dumps(given))
+            before = pdf.read_bytes() if pdf.exists() else None
+            # As in a Turn: the errors shown are those the model gets. A new file asks nobody, a replacement does.
+            (outcome,) = handle_calls([call], "tool_calls", registry, gate)
+            if outcome.result.error is None:
+                print(outcome.result.content)
+                file = workspace.resolve(outcome.result.content)
+            else:
                 print(f"error: {outcome.result.error}")
-                continue
-            print(outcome.result.content)
-            file = workspace.resolve(outcome.result.content)
+                if kind != "pdf" or before is None:  # the call had no file to leave alone
+                    print()
+                    continue
+                file = pdf
+                if file.read_bytes() == before:
+                    print(f"{file.name} is as it was, byte for byte:")
             print("\n".join(Pdf(file.read_bytes()).texts([1])) if file.suffix == ".pdf" else _docx_text(file))
             print()
 

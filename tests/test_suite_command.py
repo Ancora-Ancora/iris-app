@@ -39,10 +39,10 @@ def folder(tmp_path, **change):
 def test_the_suite_without_a_key(capsys):
     assert verification.main([]) == 0
     out = capsys.readouterr().out
-    assert "9 of 9 cases passed" in out and out.count("\npassed") + out.startswith("passed") == 9 and "tokens" in out
-    assert out.splitlines()[0] == "model simulated, harness deepagents, mode personal, 9 cases"
+    assert "13 of 13 cases passed" in out and out.count("\npassed") + out.startswith("passed") == 13 and "tokens" in out
+    assert out.splitlines()[0] == "model simulated, harness deepagents, mode personal, 13 cases"
     [report] = written()
-    assert (report.model, report.complete, report.passed, report.total) == ("simulated", True, 9, 9)
+    assert (report.model, report.complete, report.passed, report.total) == ("simulated", True, 13, 13)
     assert report.mode == "personal" and report.other_tokens == 45 and "python" in report.versions  # an earlier Conversation, and the judge
     assert open_kept(load_settings(env_file=None)).runs.latest() == []
 
@@ -50,7 +50,7 @@ def test_the_suite_without_a_key(capsys):
 def test_the_minimal_harness(capsys):
     assert verification.main(["--minimal"]) == 0
     out = capsys.readouterr().out
-    assert "9 of 9 cases passed" in out and out.splitlines()[0] == "model simulated, harness minimal, mode personal, 9 cases"
+    assert "13 of 13 cases passed" in out and out.splitlines()[0] == "model simulated, harness minimal, mode personal, 13 cases"
     assert written()[0].harness == "minimal"
 
 
@@ -76,7 +76,7 @@ def test_the_suite_in_the_configured_mode(monkeypatch, capsys):
     monkeypatch.setenv("IRIS_MODE", "professional")
     assert verification.main([]) == 0
     out = capsys.readouterr().out
-    assert "mode professional, 9 cases" in out.splitlines()[0] and "9 of 9 cases passed" in out
+    assert "mode professional, 13 cases" in out.splitlines()[0] and "13 of 13 cases passed" in out
     assert written()[0].mode == "professional"
 
 
@@ -189,7 +189,7 @@ def test_the_output_is_closed(monkeypatch):
 
     monkeypatch.setattr("sys.stdout", Closed())
     assert verification.main([]) == 0
-    assert written()[0].passed == 9
+    assert written()[0].passed == 13
 
 
 def test_the_last_to_end_is_the_first(monkeypatch, capsys):

@@ -5,6 +5,7 @@ import socket
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from datetime import datetime
 
 import pytest
@@ -14,7 +15,8 @@ import iris.demo_pagina as demo
 from iris.config import PROJECT_ROOT
 from iris.harness.compaction import SUMMARY_INSTRUCTIONS
 from iris.harness.gateway import ProviderError
-from iris.tools import documents, send_message
+from iris.planning import todos
+from iris.tools import documents, files, send_message
 from iris.web.server import create_app
 from iris.web.view import page
 from iris.workspace.workspace import Workspace
@@ -23,6 +25,7 @@ from tests.fakes import Answering
 HERE = "http://localhost:8700"
 MODES = ("personal", "professional")
 RECIPE, REMINDER, MESSAGE, ENDLESS, FAILURE, STORY, RECIPE_AND_MESSAGE = demo.REQUESTS
+FILE_REQUESTS = (demo.FILE_REQUEST, demo.REPLACE_REQUEST, demo.DELETE_REQUEST, demo.PLAN_REQUEST)
 
 
 def free_port() -> int:
@@ -144,7 +147,7 @@ def test_a_reminder_refused_and_then_set(client):
 def test_a_message_denied_and_said_not_sent(client):
     exchange = send(client, MESSAGE)
     assert [step["status"] for step in exchange["steps"]] == ["denied"]
-    assert exchange["messages"][0]["title"] == "Messaggio non inviato"
+    assert exchange["asked"][0]["title"] == "Messaggio non inviato"
     assert exchange["answer"] == "Non ho inviato il messaggio a Marta: hai scelto di non inviarlo."
     assert len(client.get("/api/conversation").json()["outbox"]["missed"]) == 1
 
@@ -153,16 +156,21 @@ def test_a_message_approved_and_said_sent():
     client = TestClient(create_app(answering_live(approve=True), 8700), base_url=HERE, headers={"origin": HERE})
     exchange = send(client, MESSAGE)
     assert [step["status"] for step in exchange["steps"]] == ["done"]
-    assert exchange["messages"][0]["title"] == "Messaggio inviato"
+    assert exchange["asked"][0]["title"] == "Messaggio inviato"
     assert exchange["answer"] == "Ho inviato il messaggio a Marta."
 
 
 def test_a_message_approved_that_fails_is_said_not_sent_in_iris_voice(monkeypatch):
     """IRIS speaks of herself in the feminine, as in the texts of the page."""
-    def down(self, to, text, channel=None):
+    real = send_message._SendMessage.resolve
+
+    def fail():
         raise RuntimeError("telegram is down")
 
-    monkeypatch.setattr(send_message._SendMessage, "__call__", down)
+    def down(self, to, text, channel=None):  # the recipient is found, and then the sending fails
+        return replace(real(self, to, text, channel), run=fail)
+
+    monkeypatch.setattr(send_message._SendMessage, "resolve", down)
     client = TestClient(create_app(answering_live(approve=True), 8700), base_url=HERE, headers={"origin": HERE})
     exchange = send(client, MESSAGE)
     assert [step["status"] for step in exchange["steps"]] == ["failed"]
@@ -181,7 +189,7 @@ def test_a_note_and_a_message_in_the_same_turn_the_message_waits():
         shown = page(live.state())
         steps = shown["exchanges"][-1]["steps"]
         assert [s["text"] for s in steps][:1] == ["Ha salvato una nota"]
-        assert shown["pending"]["name"] == "Marta Rossi"
+        assert shown["pending"]["yes"] == "Invia a Marta"
         assert not shown["exchanges"][-1]["ended"]
         live.decide(state.id, shown["pending"]["number"], approve=True)
         while not live.state().exchanges[-1].ended:
@@ -204,8 +212,8 @@ def test_the_seventh_request_denied_keeps_the_note():
 
 def test_searches_until_the_limit(client):
     exchange = send(client, ENDLESS)
-    assert len(exchange["steps"]) == 4
-    assert exchange["stopped"] and "limite di 4 turni" in exchange["answer"]
+    assert len(exchange["steps"]) == 5
+    assert exchange["stopped"] and "limite di 5 turni" in exchange["answer"]
 
 
 def test_a_model_that_does_not_answer(client):
@@ -301,7 +309,7 @@ def test_main_says_the_model_is_simulated(monkeypatch, capsys):
     assert demo.main(["--port", str(port)]) == 0
     err = capsys.readouterr().err
     assert served == [port]
-    assert "simulated" in err and all(request in err for request in (*demo.REQUESTS, demo.SKILL_REQUEST, demo.TABLE_REQUEST, demo.DOCUMENT_REQUEST))
+    assert "simulated" in err and all(request in err for request in (*demo.REQUESTS, demo.SKILL_REQUEST, demo.TABLE_REQUEST, demo.DOCUMENT_REQUEST, *FILE_REQUESTS))
     assert signal.getsignal(signal.SIGINT) is before
 
 
@@ -379,23 +387,127 @@ def test_ctrl_c_before_serving_ends_with_no_trace(monkeypatch, capsys, where):
 def test_the_readme_and_the_module_name_every_kind_of_request_to_try():
     readme = " ".join((PROJECT_ROOT / "README.md").read_text(encoding="utf-8").split())
     told = readme.split("Demo of the page:")[1].split("Page (`web-conversation`)")[0]
-    for words in ("something to remember", "a question on the documents", "a summary in PDF", "an image or a PDF attached", "Impostazioni", "loads a Skill"):
+    for words in ("something to remember", "a question on the documents", "a summary in PDF", "an image or a PDF attached", "Impostazioni", "loads a Skill", "a file written", "replaced", "deleted", "a Plan"):
         assert words in told
     assert "an image or a PDF attached" in " ".join(demo.__doc__.split())
 
 
-@pytest.fixture
-def with_workspace(tmp_path):
+def on_files(root, approve: bool = False) -> tuple[TestClient, Workspace]:
     """The demo as its command serves it, but for the documents it searches and the Attachments."""
-    workspace = Workspace.for_user("local", root=tmp_path)
-    spawn = Answering(timeout=10)
+    workspace = Workspace.for_user("local", root=root)
+    spawn = Answering(approve=approve, timeout=10)
     spawn.live = demo.demo_live(pause=0, spawn=spawn, workspace=workspace)
-    app = create_app(spawn.live, 8700, workspace=workspace)
+    app = create_app(spawn.live, 8700, workspace=workspace, settings=demo.demo_settings())
     return TestClient(app, base_url=HERE, headers={"origin": HERE}), workspace
 
 
-def test_a_document_created_and_then_its_name_taken(with_workspace):
+@pytest.fixture
+def with_workspace(tmp_path):
+    return on_files(tmp_path)
+
+
+def held(workspace: Workspace, name: str) -> str | None:
+    file = workspace.folder / name
+    return file.read_text(encoding="utf-8") if file.is_file() else None
+
+
+def statuses(exchange: dict) -> list[str]:
+    return [step["status"] for step in exchange["steps"]]
+
+
+@pytest.mark.parametrize("approve", [False, True])
+def test_a_file_is_written_and_the_second_time_it_asks(tmp_path, approve):
+    client, workspace = on_files(tmp_path, approve)
+    first = send(client, demo.FILE_REQUEST)
+    assert statuses(first) == ["done"] and first["asked"] == []
+    assert first["answer"] == "Ho scritto la lista della spesa in spesa.md."
+    written = held(workspace, "spesa.md")
+    assert written
+
+    again = send(client, demo.FILE_REQUEST)
+    assert len(again["asked"]) == 1 and held(workspace, "spesa.md") == written
+    assert again["answer"] == (
+        "Ho sostituito spesa.md." if approve else "Non ho sostituito spesa.md: hai scelto di non farlo."
+    )
+
+
+@pytest.mark.parametrize("approve", [False, True])
+def test_a_file_is_replaced_only_with_a_yes(tmp_path, approve):
+    client, workspace = on_files(tmp_path, approve)
+    send(client, demo.FILE_REQUEST)
+    before = held(workspace, "spesa.md")
+    exchange = send(client, demo.REPLACE_REQUEST)
+    assert len(exchange["asked"]) == 1
+    if approve:
+        assert statuses(exchange) == ["done"] and held(workspace, "spesa.md") != before
+        assert exchange["answer"] == "Ho sostituito spesa.md."
+    else:
+        assert statuses(exchange) == ["denied"] and held(workspace, "spesa.md") == before
+        assert exchange["answer"] == "Non ho sostituito spesa.md: hai scelto di non farlo."
+
+
+def test_replacing_a_file_that_is_not_there_creates_it_and_says_so(with_workspace):
     client, workspace = with_workspace
+    exchange = send(client, demo.REPLACE_REQUEST)
+    assert exchange["asked"] == [] and held(workspace, "spesa.md")
+    assert exchange["answer"] == "spesa.md non c'era: l'ho creato."
+
+
+@pytest.mark.parametrize("approve", [False, True])
+def test_a_file_is_deleted_only_with_a_yes(tmp_path, approve):
+    client, workspace = on_files(tmp_path, approve)
+    send(client, demo.FILE_REQUEST)
+    exchange = send(client, demo.DELETE_REQUEST)
+    assert len(exchange["asked"]) == 1
+    assert (held(workspace, "spesa.md") is None) is approve
+    assert exchange["answer"] == (
+        "Ho cancellato spesa.md." if approve else "Non ho cancellato spesa.md: hai scelto di non farlo."
+    )
+
+
+def test_deleting_a_file_that_is_not_there(with_workspace):
+    client, _ = with_workspace
+    exchange = send(client, demo.DELETE_REQUEST)
+    assert statuses(exchange) == ["failed"] and exchange["asked"] == []
+    assert exchange["answer"] == "spesa.md non c'è: non ho cancellato niente."
+
+
+@pytest.mark.parametrize(
+    ("request_", "answer"),
+    [
+        (demo.REPLACE_REQUEST, "Non ho sostituito spesa.md: nel frattempo è cambiato, e l'ho lasciato com'è."),
+        (demo.DELETE_REQUEST, "Non ho cancellato spesa.md: nel frattempo è cambiato, e l'ho lasciato com'è."),
+    ],
+    ids=["replace", "delete"],
+)
+def test_a_yes_to_a_file_changed_meanwhile(tmp_path, request_, answer):
+    workspace = Workspace.for_user("local", root=tmp_path)
+    live = demo.demo_live(pause=0, workspace=workspace)
+    try:
+        number = live.state().id
+        deadline = time.monotonic() + 10
+
+        def wait(for_) -> None:
+            while not for_():
+                assert time.monotonic() < deadline, "the Run never got there"
+                time.sleep(0.01)
+
+        live.ask(number, demo.FILE_REQUEST)
+        wait(lambda: live.state().exchanges[-1].ended)
+        live.ask(number, request_)
+        wait(lambda: live.state().pending is not None)
+        (workspace.folder / "spesa.md").write_text("di un altro\n", encoding="utf-8")
+        live.decide(number, live.state().pending.number, approve=True)
+        wait(lambda: live.state().exchanges[-1].ended)
+        assert page(live.state())["exchanges"][-1]["answer"] == answer
+        assert held(workspace, "spesa.md") == "di un altro\n"
+    finally:
+        live.close()
+
+
+@pytest.mark.parametrize("approve", [False, True])
+def test_a_document_created_and_then_asked_about(tmp_path, approve):
+    client, workspace = on_files(tmp_path, approve)
     exchange = send(client, demo.DOCUMENT_REQUEST)
     assert exchange["answer"] == "Ho preparato il riepilogo: riepilogo.pdf"
     assert [step["text"] for step in exchange["steps"]] == ["Ha creato il documento riepilogo.pdf"]
@@ -404,21 +516,80 @@ def test_a_document_created_and_then_its_name_taken(with_workspace):
     assert data.startswith(b"%PDF") and client.get("/api/files/riepilogo.pdf").content == data
 
     again = send(client, demo.DOCUMENT_REQUEST)
-    assert again["answer"] == "Non ho creato il documento: c'è già un file con quel nome."
-    assert [step["status"] for step in again["steps"]] == ["failed"] and again["documents"] == []
-    assert (workspace.folder / "riepilogo.pdf").read_bytes() == data
+    assert len(again["asked"]) == 1
+    if approve:
+        assert statuses(again) == ["done"] and again["answer"] == "Ho preparato il riepilogo: riepilogo.pdf"
+    else:
+        assert statuses(again) == ["denied"] and again["documents"] == []
+        assert again["answer"] == "Non ho sostituito riepilogo.pdf: hai scelto di non farlo."
+        assert (workspace.folder / "riepilogo.pdf").read_bytes() == data
 
 
-def test_the_demo_with_a_workspace_still_summarises_and_never_restarts(with_workspace):
+@pytest.mark.parametrize("approve", [False, True])
+def test_a_task_with_a_plan_ends_in_a_document_and_asked_again_follows_the_answer(tmp_path, approve):
+    client, workspace = on_files(tmp_path, approve)
+    exchange = send(client, demo.PLAN_REQUEST)
+    assert not exchange["stopped"] and exchange["asked"] == []
+    assert statuses(exchange) == ["done"] * 7
+    assert exchange["answer"] == "Ho seguito il piano fino in fondo: il resoconto è in resoconto.pdf."
+    assert (workspace.folder / "resoconto.pdf").read_bytes().startswith(b"%PDF")
+    plan = held(workspace, "plan.md")
+    assert [step.status for step in todos.read_plan(plan)] == ["DONE"] * 3
+
+    again = send(client, demo.PLAN_REQUEST)
+    assert not again["stopped"]
+    if approve:
+        assert len(again["asked"]) == 2 and again["answer"] == exchange["answer"]
+    else:
+        assert again["answer"] == "Mi sono fermata: hai scelto di non sostituire un file, e il piano resta a quel passo."
+        assert [step.status for step in todos.read_plan(held(workspace, "plan.md"))] == ["DONE", "IN_PROGRESS", "PENDING"]
+
+
+def test_a_task_with_a_plan_leaves_the_person_s_plan_alone(with_workspace):
+    client, workspace = with_workspace
+    workspace.folder.mkdir(parents=True, exist_ok=True)
+    (workspace.folder / "plan.md").write_text("il mio piano\n", encoding="utf-8")
+    exchange = send(client, demo.PLAN_REQUEST)
+    assert exchange["answer"] == "Mi sono fermata: un passo non è riuscito."
+    assert held(workspace, "plan.md") == "il mio piano\n" and held(workspace, "resoconto.pdf") is None
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("order", [demo.REQUESTS, demo.REQUESTS[::-1], (STORY, *demo.REQUESTS[:5])])
+def test_the_demo_with_a_workspace_summarises_once_the_seven_are_sent(with_workspace, order, mode):
     client, _ = with_workspace
-    shown = [send(client, text) for text in (*demo.REQUESTS, demo.MEMORY_REQUEST, demo.DOCUMENT_REQUEST) * 2]
+    choose(client, mode)
+    shown = [send(client, text) for text in order]
+    assert any(e["notice"] for e in client.get("/api/conversation").json()["exchanges"])
+    assert_no_restart(shown)
+
+
+@pytest.mark.parametrize("approve", [False, True])
+def test_the_demo_with_a_workspace_still_summarises_and_never_restarts(tmp_path, approve):
+    client, _ = on_files(tmp_path, approve)
+    texts = (*demo.REQUESTS, demo.MEMORY_REQUEST, demo.DOCUMENT_REQUEST, *FILE_REQUESTS) * 2
+    shown = [send(client, text) for text in texts]
     notices = {e["notice"] for e in shown}
     assert any(n and "riassunti" in n for n in notices) and not any(n and "ricominciato" in n for n in notices)
+    assert all(e["details"] is None for e in shown if e["request"] != FAILURE)
 
 
-def test_the_budget_of_the_demo_grows_by_the_tool_of_the_documents(tmp_path, monkeypatch):
+def test_the_budget_of_the_demo_grows_by_the_tools_of_the_workspace(tmp_path, monkeypatch):
     budgets = []
     monkeypatch.setattr(demo, "LiveConversation", lambda *args, policy, **options: budgets.append(policy.max_tokens))
     demo.demo_live()
     demo.demo_live(workspace=Workspace.for_user("local", root=tmp_path))
-    assert budgets[1] - budgets[0] == demo._tool_tokens(documents.SPEC)
+    specs = [documents.SPEC, todos.SPEC, *(spec for spec, _ in files.make(Workspace.for_user("local", root=tmp_path)))]
+    assert budgets[1] - budgets[0] == sum(map(demo._tool_tokens, specs))
+
+
+def test_a_task_with_a_plan_goes_on_when_a_summary_took_its_first_steps():
+    """A summary within a Run takes its older calls from the messages: what is left says where it is."""
+    messages = [
+        {"role": "system", "content": "x"},
+        {"role": "user", "content": demo.PLAN_REQUEST},
+        {"role": "tool", "content": '{"changed": "plan.md", "steps": 3, "done": 1}'},
+        {"role": "tool", "content": '{"created": "resoconto-bozza.md"}'},
+    ]
+    response = demo.DemoProvider(pause=0).complete(messages, [{}])
+    assert [call.name for call in response.tool_calls] == ["write_todos", documents.NAME]

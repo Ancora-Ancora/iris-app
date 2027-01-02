@@ -1,13 +1,17 @@
-"""crea_documento: writes a new PDF or DOCX in the Workspace of the person, from a Markdown text."""
+"""crea_documento: writes a PDF or DOCX in the Workspace of the person, from a Markdown text.
 
-import unicodedata
+A file that is there is replaced only with a yes, by the document drawn before asking.
+"""
+
 from collections.abc import Callable
 from pathlib import Path
 
 from iris.harness.typeset import NotDrawable, typeset
+from iris.schemas.effect import Effect, FileChange
 from iris.schemas.text import is_blank
 from iris.schemas.tools import RiskLevel, ToolError, ToolSpec
-from iris.workspace.workspace import LEFT_OUT, Workspace, WorkspaceError
+from iris.tools.files import not_in_place_of_the_plan, one_line_name, shown_file
+from iris.workspace.workspace import NotAFile, ThroughLink, Workspace, WorkspaceError
 
 NAME = "crea_documento"
 LONGEST = 200_000  # characters of Markdown
@@ -16,11 +20,12 @@ _FORMATS = ("pdf", "docx")
 SPEC = ToolSpec(
     name=NAME,
     description=(
-        "Creates a new PDF or DOCX file for the person, drawn from a Markdown text: headings, lists, tables, "
+        "Creates a PDF or DOCX file for the person, drawn from a Markdown text: headings, lists, tables, "
         "quotes, code, rules, bold, italic and links; an image becomes its description and HTML stays text. "
         "The file goes among the person's own files, in the folder of the documents you create. "
-        "It never replaces a file: choose another name. A PDF cannot hold emoji or scripts such as Japanese, "
-        "Hebrew and Arabic; a DOCX can. It gives the path of the file: give that path in your answer."
+        "With the name of a file that is there it replaces it, once the person approves. "
+        "A PDF cannot hold emoji or scripts such as Japanese, Hebrew and Arabic; a DOCX can. "
+        "It gives the path of the file: give that path in your answer."
     ),
     parameters={
         "type": "object",
@@ -39,29 +44,58 @@ SPEC = ToolSpec(
 )  # fmt: skip
 
 
-def make(workspace: Workspace, on_created: Callable[[Path], None] | None = None) -> Callable[..., str]:
-    """`on_created` gets the full path as soon as the file is written, so a Run cut short still tells it."""
+class _CreaDocumento:
+    def __init__(self, workspace: Workspace, on_file: Callable[[FileChange], None] | None) -> None:
+        self._workspace, self._on_file = workspace, on_file
 
-    def crea_documento(markdown: str, formato: str, nome: str) -> str:
+    def resolve(self, markdown: str, formato: str, nome: str) -> Effect:
         if len(markdown) > LONGEST:
             raise ToolError(f"the text is too long: a document holds at most {LONGEST:,} characters")
         if is_blank(markdown):
             raise ToolError("the text is blank: there is nothing to write")
-        path = _path(nome, formato)
+        path = path_of(nome, formato)
         try:
-            workspace.check_free(path)  # spares the drawing; `create` decides
+            seen = self._workspace.look(path)
+            # Drawn once: what is asked about is what is written.
             data = typeset(markdown, formato, Path(path).stem)
-            created = workspace.create(path, data)
+        except (ThroughLink, NotAFile):
+            # The name last: it may be long, and the end of an error is cut.
+            raise ToolError(
+                "a folder or a link has the name or a part of it, and no document is written over or "
+                f'through one: choose another one, not "{path}"'
+            ) from None
         except (WorkspaceError, NotDrawable) as error:
             raise ToolError(str(error)) from None
-        if on_created is not None:
-            on_created(workspace.folder / created)
-        return created
 
-    return crea_documento
+        def create() -> str:
+            return self._write("created", lambda: self._workspace.create(path, data))
+
+        if seen is None:
+            not_in_place_of_the_plan(path)
+            return Effect(create)
+
+        def replace() -> str:
+            return self._write("replaced", lambda: self._workspace.replace(seen, data))
+
+        shown = shown_file("replace_file", seen, markdown, formato)
+        return Effect(create, shown, replace, self._workspace.folder / seen.path)
+
+    def _write(self, what: str, write: Callable[[], str]) -> str:
+        try:
+            path = write()
+        except WorkspaceError as error:
+            raise ToolError(str(error)) from None
+        if self._on_file is not None:
+            self._on_file(FileChange(what, self._workspace.folder / path))
+        return path
 
 
-def _path(nome: str, formato: str) -> str:
+def make(workspace: Workspace, on_file: Callable[[FileChange], None] | None = None) -> _CreaDocumento:
+    """`on_file` is told of the file as soon as it is written, so a Run cut short still tells it."""
+    return _CreaDocumento(workspace, on_file)
+
+
+def path_of(nome: str, formato: str) -> str:
     """The path of the file that `nome` asks for, with the extension of the format."""
     name = nome.strip()
     if not name or name.split("/")[-1] in ("", ".", ".."):  # `Path` would drop the end and write a file
@@ -69,10 +103,7 @@ def _path(nome: str, formato: str) -> str:
     *folders, last = Path(name).parts
     if any(map(is_blank, (*folders, Path(last).stem))):
         raise ToolError("a part of the name cannot be seen: write it with visible characters")
-    if any(unicodedata.category(char) in ("Cc", "Zl", "Zp") for char in name):
-        raise ToolError("the name is on one line, without control characters")
-    if any(part.startswith(LEFT_OUT) and part != ".." for part in Path(name).parts):  # `..` is the Workspace's to refuse
-        raise ToolError("no part of the name may start with a dot or with ~$: the file would not be listed")
+    one_line_name(name)
     extension = Path(name).suffix.lower().removeprefix(".")
     if extension == formato:
         return name

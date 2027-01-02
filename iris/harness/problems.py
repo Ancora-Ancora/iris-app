@@ -5,6 +5,8 @@ from collections.abc import Iterable
 
 from pydantic import ValidationError
 
+from iris.schemas.text import spelled_out
+
 MAX_PROBLEMS = 10
 MAX_PROBLEM_LENGTH = 200
 
@@ -13,6 +15,18 @@ def one_line(text: str) -> str:
     """The text on one line, without control characters: safe to print as an error."""
     printable = "".join(c if c.isprintable() else " " for c in text)
     return " ".join(printable.split())
+
+
+def quoted(name: str) -> str:
+    """A name on one line, so that no two read the same: as it is when the eye can tell all of it.
+
+    Else between quotes as JSON writes it, what the eye cannot tell by its code (`spelled_out`). So is one
+    with a space at an end, which is easily lost, or a quote at the start, which would read as quoted.
+    Not `one_line`: it would make one of two names that differ by their spaces.
+    """
+    if name == name.strip() and not name.startswith('"') and spelled_out(name) == name:
+        return name
+    return spelled_out(json.dumps(name, ensure_ascii=False))
 
 
 def describe(problems: Iterable[str]) -> str:

@@ -10,7 +10,6 @@ import signal
 import sys
 import threading
 from collections.abc import Callable
-from pathlib import Path
 
 try:
     import readline  # noqa: F401  importing it gives `input` line editing and history
@@ -41,10 +40,11 @@ from iris.real.pages import page_lines
 from iris.real.web_search import web_search
 from iris.run_output import context_log, documents_warning, limits_warning, measures_line, print_turn, stop_line
 from iris.schemas.context import BUDGET_EXCEEDED
+from iris.schemas.effect import FileChange
 from iris.schemas.media import Content
 from iris.schemas.run import AgentRun, StopReason
 from iris.schemas.text import is_blank, visible_only, writable
-from iris.tools import build_registry, documents, read_document
+from iris.tools import build_registry, read_document
 from iris.verification.goal import without_marker
 from iris.workspace.workspace import Workspace
 
@@ -66,7 +66,7 @@ _CONTEXT_FULL = "[the context is full: write a shorter message or open a new cha
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="iris.chat",
-        description="Talk with IRIS, one message per line (actions are simulated, but the documents created are real files; saved conversations, notes, reminders and memory are kept on this computer).",
+        description="Talk with IRIS, one message per line (actions are simulated, but the files it writes and deletes are real; saved conversations, notes, reminders and memory are kept on this computer).",
         epilog=f"{_PROTECT}text keeps a message in the context for the whole chat; "
         f"{_ATTACH} file sends an image or a PDF with the next message; "
         f"{_MEASURES} shows the measures of the context, {_MEMORY} what IRIS remembers; "
@@ -173,9 +173,9 @@ def _resumed(kept: Kept, name: str, max_read_tokens: int) -> Checkpoint:
 
 
 def _open(
-    args: argparse.Namespace, created: list[Path]
+    args: argparse.Namespace, written: list[FileChange]
 ) -> tuple[Settings, Mode, Kept, ContextManager, _Pursue, _Conversation, Indexed, Files]:
-    """What the whole chat shares, from the options and the environment; `created` gets each document."""
+    """What the whole chat shares, from the options and the environment; `written` gets each thing done to a file."""
     settings = load_settings(
         {
             "mode": args.mode,
@@ -202,13 +202,13 @@ def _open(
         files, meter, settings.model, Readings(settings.readings_path), settings.ruled_tables
     )
 
-    def said(path: Path) -> None:
-        created.append(path)
-        print(f"[document created: {path_shown(path)}]", file=sys.stderr)
+    def said(change: FileChange) -> None:
+        written.append(change)
+        print(f"[file {change.what}: {path_shown(change.path)}]", file=sys.stderr)
 
-    writer = documents.make(Workspace.for_user(settings.user, root=settings.files_path), said)
+    workspace = Workspace.for_user(settings.user, root=settings.files_path)
     registry = mode.equip(build_registry(
-        kept.store, archive, kept.memory, indexed.retriever, web and web(meter), reader, writer
+        kept.store, archive, kept.memory, indexed.retriever, web and web(meter), reader, workspace, said
     ))
     gate = ApprovalGate(registry, deny_all if args.nega else ask_on_terminal)
     context = ContextManager(
@@ -354,9 +354,9 @@ def _discard_output() -> None:
 
 
 def _chat(args: argparse.Namespace) -> int:
-    created: list[Path] = []
+    written: list[FileChange] = []
     try:
-        settings, mode, kept, context, pursue, conversation, indexed, files = _open(args, created)
+        settings, mode, kept, context, pursue, conversation, indexed, files = _open(args, written)
         before = kept.snapshot()
     except (ConfigError, FileNotFoundError, ValueError, ProviderError, DatabaseError) as error:
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
@@ -393,7 +393,7 @@ def _chat(args: argparse.Namespace) -> int:
         print(f"iris: {one_line(str(error))}", file=sys.stderr)
         return 1
     finally:
-        print_kept_effects(kept, before, created)
+        print_kept_effects(kept, before, written)
     return 0
 
 

@@ -126,7 +126,18 @@ button.thing:hover { border-color:var(--iris); }
 .working { color:var(--soft); }
 summary { cursor:pointer; width:fit-content; margin:-4px 0; padding:10px 0; font-size:14px; color:var(--soft); }
 .details { font-size:14px; color:var(--soft); }
-/* the documents a request created */
+/* the Plan of a request */
+.plan { margin:8px 0; background:var(--sheet); border:1px solid var(--line); border-radius:10px; }
+.plan summary { width:auto; margin:0; padding:10px 14px; border-radius:10px; font-weight:600; color:var(--ink); }
+.plan summary:focus-visible { outline-offset:-2px; }
+.plan ol { display:grid; gap:8px; margin:0; padding:2px 14px 12px; list-style:none; }
+.plan li { display:flex; align-items:baseline; gap:10px; }
+.plan .mark { align-self:flex-start; width:20px; height:20px; border:1px solid var(--edge); background:none; }
+.plan .mark.done { border-color:var(--stem); background:var(--stem); }
+.plan .mark.in_progress { border-color:var(--iris); color:var(--iris); }
+.plan .text { flex:1; min-width:0; }
+.plan .said { flex:none; white-space:nowrap; }
+/* the files a request created or changed */
 .documents { display:grid; gap:8px; margin:10px 0; }
 .documents li { display:flex; align-items:center; gap:14px; width:fit-content; max-width:100%; min-height:54px; padding:6px 6px 6px 14px; background:var(--sheet); border:1px solid var(--line); border-radius:10px; }
 .documents .title { min-width:0; font-weight:600; }
@@ -148,16 +159,23 @@ summary { cursor:pointer; width:fit-content; margin:-4px 0; padding:10px 0; font
 .mark.done { background:var(--stem); color:var(--on-mark); }
 .mark.failed { background:var(--bad); color:var(--on-mark); }
 
-/* a message put to the person: yellow while it waits */
+/* a message or a file put to the person: yellow while it waits */
 .message { margin:12px 0 10px; padding:16px 18px; background:var(--sheet); border:1px solid var(--line); border-radius:12px; }
 .message.waiting { background:var(--wait-pale); border:2px solid var(--wait); }
 .message h2 { font-size:17px; font-weight:600; line-height:1.3; }
 .message .reason { margin-top:4px; }
 .message .cause { font-size:14px; color:var(--soft); white-space:pre-wrap; }
-.to { display:grid; grid-template-columns:auto 1fr; gap:2px 12px; margin-top:12px; }
+/* what it is about: the facts, and beside the last of them the file as it is now */
+.about { display:flex; flex-wrap:wrap; align-items:flex-end; justify-content:space-between; gap:8px 14px; margin-top:12px; }
+.to { display:grid; grid-template-columns:auto minmax(0,1fr); gap:2px 12px; min-width:min(100%,220px); }
 .to dt { color:var(--soft); }
-.to .name { font-weight:600; }
+.to dd:first-of-type { font-weight:600; }
+.message .lost,.message .text-label { margin-top:12px; }
+.message .text-label { color:var(--soft); }
 blockquote { margin-top:12px; font-size:16px; }
+blockquote.new { margin-top:4px; padding-left:12px; border-left:3px solid var(--edge); }
+/* two files may differ by their spaces alone: every place that names one keeps them */
+.to dd,.message .decide button,#waiting .thing b,dialog .leaving,.steps-title,.documents .title { white-space:pre-wrap; } /* names */
 
 /* what the person writes */
 .write { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; flex:none; width:100%; max-width:1100px; margin:0 auto; padding:0 20px 12px; }

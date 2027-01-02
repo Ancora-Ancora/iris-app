@@ -12,11 +12,10 @@ import threading
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, redirect_stderr
 from dataclasses import replace
-from pathlib import Path
 
 from iris.accounts import open_accounts
 from iris.config import ConfigError, Settings, context_policy, load_settings
-from iris.effects import print_documents, print_effects
+from iris.effects import print_effects, print_files
 from iris.files import open_files
 from iris.harness.multimodal import Readings
 from iris.harness.database import DatabaseError
@@ -31,6 +30,7 @@ from iris.rag.documents import Documents
 from iris.real.web_search import web_search
 from iris.run_output import context_log, documents_warning, limits_warning, measures_line, stop_line
 from iris.schemas.context import BUDGET_EXCEEDED, ContextMeasures
+from iris.schemas.effect import FileChange
 from iris.schemas.run import AgentRun, StopReason
 from iris.web.server import open_socket, parse_port, serve
 from iris.workspace.workspace import Workspace
@@ -39,8 +39,9 @@ from iris.workspace.workspace import Workspace
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="iris.web",
-        description="Talk with IRIS in a page of this computer (actions are simulated, but the documents created are real files; conversations, notes, reminders and memory are kept on this computer).",
-        epilog="A message is sent, simulated, only after a yes in the page. Ctrl-C ends.",
+        description="Talk with IRIS in a page of this computer (actions are simulated, but the files it writes and deletes are real; conversations, notes, reminders and memory are kept on this computer).",
+        epilog="A message is sent, simulated, only after a yes in the page. A file is replaced or deleted only "
+        "after one too. Ctrl-C ends.",
     )
     parser.add_argument("--port", help="port of the page, from 1024 to 65535 (default 8700)")
     parser.add_argument("--mode", help="Mode to start in (overrides IRIS_MODE and the one chosen in the page)")
@@ -108,12 +109,12 @@ class _Report:
                 stop = stop_line(_without_provider_text(run))
                 print(f"{stop}\n{measures_line(measures)}\n", end="", file=sys.stderr)
 
-    def end(self, before: dict, after: dict, documents: Sequence[Path] = ()) -> None:
+    def end(self, before: dict, after: dict, files: Sequence[FileChange] = ()) -> None:
         with self._lock:
             self._ended = True
             text = io.StringIO()
             with redirect_stderr(text):
-                print_effects(before, after, kept=True, documents=documents)
+                print_effects(before, after, kept=True, files=files)
             # The first line break is for the terminal, which leaves the cursor after `^C`.
             print(f"\n{text.getvalue()}", end="", file=sys.stderr)
 
@@ -218,10 +219,10 @@ def _run(args: argparse.Namespace) -> int:
             _discard_output()
         finally:
             try:
-                report.end(*live.close(), live.created())
+                report.end(*live.close(), live.files())
             except DatabaseError as error:
                 print(f"\niris: the effects are not known: {one_line(str(error))}", file=sys.stderr)
-                print_documents(live.created())
+                print_files(live.files())
     return 0
 
 

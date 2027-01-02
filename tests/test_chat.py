@@ -312,8 +312,8 @@ def test_a_document_is_said_at_once_and_at_the_end(script, pipe, monkeypatch):
     assert main([]) == 0
     path = Workspace.for_user("local").folder / "riepilogo.pdf"
     lines = said.getvalue().splitlines()
-    assert lines.index(f"[document created: {path}]") < lines.index("È in riepilogo.pdf.")
-    assert lines[-2:] == ["[documents created, real files on this computer]", f"  {path}"]
+    assert lines.index(f"[file created: {path}]") < lines.index("È in riepilogo.pdf.")
+    assert lines[-2:] == ["[files of the workspace, real files on this computer]", f"  {path}: created"]
     assert "[no effects]" not in lines
 
 
@@ -322,7 +322,7 @@ def test_the_path_said_is_the_one_of_the_document(script, pipe, capsys, name):
     script(calls(("crea_documento", {"markdown": "# Riepilogo", "formato": "pdf", "nome": name})), answer("Fatto."))
     pipe("Prepara il riepilogo\n")
     assert main([]) == 0
-    [said] = re.findall(r"^\[document created: (.*)\]$", capsys.readouterr().err, re.MULTILINE)
+    [said] = re.findall(r"^\[file created: (.*)\]$", capsys.readouterr().err, re.MULTILINE)
     assert Path(said).name == name and Path(said).is_file()
 
 
@@ -331,7 +331,23 @@ def test_the_path_said_does_not_harm_the_terminal(script, pipe, capsys, monkeypa
     script(calls(("crea_documento", {"markdown": "# Riepilogo", "formato": "pdf", "nome": "x"})), answer("Fatto."))
     pipe("Prepara il riepilogo\n")
     assert main([]) == 0
-    assert f"[document created: {tmp_path}/a [2J b/local/lavoro/x.pdf]" in capsys.readouterr().err.splitlines()
+    assert f"[file created: {tmp_path}/a [2J b/local/lavoro/x.pdf]" in capsys.readouterr().err.splitlines()
+
+
+def test_each_thing_done_to_a_file_is_said_at_once_and_listed_once(script, pipe, capsys):
+    script(
+        calls(("write_file", {"path": "a.md", "content": "uno due\n"})),
+        calls(("edit_file", {"path": "a.md", "old": "uno", "new": "1"})),
+        answer("Fatto."),
+    )
+    pipe("Scrivi\n")
+
+    assert main([]) == 0
+
+    lines = capsys.readouterr().err.splitlines()
+    path = Workspace.for_user("local").folder / "a.md"
+    assert lines.index(f"[file created: {path}]") < lines.index(f"[file changed: {path}]")
+    assert lines[-1] == f"  {path}: created and changed"
 
 
 # End of the chat
@@ -548,15 +564,16 @@ def test_tight_budget(pipe, capsys, monkeypatch, tmp_path):
 
     monkeypatch.setattr(iris.chat, "create_provider", lambda settings: Provider())
     monkeypatch.setenv("IRIS_CONTEXT_MAX_TOKENS", "90000")
+    monkeypatch.setenv("IRIS_MAX_TOOL_RESULT_TOKENS", "2500")  # for the warning: the budget holds the Tools
     (tmp_path / "identity.md").write_text(SYSTEM)
     pipe("".join(("!" if e.protected else "") + e.request + "\n" for e in EXCHANGES))
-    assert main(["--identity", "identity.md", "--budget", "3250", "--verbose"]) == 0
+    assert main(["--identity", "identity.md", "--budget", "4800", "--verbose"]) == 0
     err = capsys.readouterr().err
     sizes = [int(n) for n in re.findall(r"^\[context \d+: about (\d+) tokens", err, re.M)]
     assert len(sizes) == len(sample.requests) == len(EXCHANGES)
-    assert max(sizes) <= 3250
+    assert max(sizes) <= 4800
     assert "[compaction: " in err
-    assert "IRIS_MAX_TOOL_RESULT_TOKENS (2000) is above half of IRIS_CONTEXT_MAX_TOKENS (3250)" in err
+    assert "IRIS_MAX_TOOL_RESULT_TOKENS (2500) is above half of IRIS_CONTEXT_MAX_TOKENS (4800)" in err
 
 
 def test_measures_after_every_answer_with_verbose(script, pipe, capsys):
@@ -578,13 +595,13 @@ def test_too_much_protected_content(script, pipe, capsys, monkeypatch):
     monkeypatch.setenv("IRIS_MAX_TOOL_RESULT_TOKENS", "500")
     provider = script(answer("ok"))
     pipe("!" + "keep this " * 250 + "\n" + "!" + "and this " * 250 + "\nTwo\n")
-    assert main(["--budget", "4694"]) == 0
+    assert main(["--budget", "6280"]) == 0
     captured = capsys.readouterr()
     assert len(provider.requests) == 1
     assert captured.out.count("the context does not fit its budget") == 2
     lines = captured.err.splitlines()
     assert lines.count(HINT) == 2
-    assert lines[lines.index(HINT) - 1].startswith("stop: error (context budget of 4694 tokens")
+    assert lines[lines.index(HINT) - 1].startswith("stop: error (context budget of 6280 tokens")
 
 
 def test_no_hint_for_another_error(script, pipe, capsys):
@@ -598,7 +615,7 @@ def test_restart_is_shown_without_options_and_the_chat_goes_on(script, pipe, cap
     monkeypatch.setenv("IRIS_COMPACT_THRESHOLD", "1")
     script(answer("word " * 400))
     pipe("One\nTwo\nThree\nFour\nFive\nSix\n")
-    assert main(["--budget", "4000"]) == 0
+    assert main(["--budget", "5590"]) == 0
     err = capsys.readouterr().err
     assert re.search(r"^\[restart: .* only in the archive \(arc-\d+\)\]$", err, re.M)
     assert "stop:" not in err and "compaction" not in err and "[context" not in err

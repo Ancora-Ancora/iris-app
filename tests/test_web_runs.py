@@ -13,7 +13,9 @@ from iris.harness.turn_controller import TurnController
 from iris.kept import kept_in
 from iris.live_conversation import LiveConversation
 from iris.schemas.context import ContextPolicy
-from iris.schemas.llm import LLMResponse, Price, Usage
+from iris.schemas.llm import LLMResponse, Price, ToolCall, Usage
+from iris.schemas.run import AgentRun, StopReason, Turn
+from iris.schemas.tools import ToolResult
 from iris.web import texts
 from iris.web.server import create_app
 from iris.web.view import page, trace
@@ -119,6 +121,25 @@ def test_a_denied_message_in_the_trace():
     [line] = ask(live)["runs"]["list"]
     assert line["more"].startswith("Chiusa dopo il tuo no")
     assert trace(live.trace(line["id"]))["turns"][0]["calls"][0]["status"] == "Negata"
+
+
+@pytest.mark.parametrize("tool", ["write_file", "edit_file", "delete_file", "crea_documento"])
+def test_the_names_of_two_files_never_read_the_same_in_the_trace(tool):
+    """Word for word, so nothing is put between quotes: what cannot be told by eye is in the codes of JSON."""
+
+    def traced(name):
+        call = ToolCall("c", tool, f'{{"path": "{name}",\n "nota": "città"}}')
+        content = name if tool == "crea_documento" else f'{{"deleted": "{name}"}}'
+        turn = Turn(1, [call], [ToolResult("c", content)], None)
+        [shown] = trace(AgentRun("r", [turn], "", StopReason.COMPLETED, Usage(1, 1), local_now(), local_now()))["turns"][0]["calls"]
+        return shown["arguments"], shown["outcome"]
+
+    composed, apart, selector = traced("caffè.md"), traced("caffe\u0300.md"), traced("caffè\ufe0f.md")
+    assert composed[0] == '{"path": "caffè.md",\n "nota": "città"}'
+    assert apart[0] == '{"path": "caffe\\u0300.md",\n "nota": "città"}'
+    assert selector[0] == '{"path": "caffè\\ufe0f.md",\n "nota": "città"}'
+    for (_, outcome), name in ((composed, "caffè.md"), (apart, r"caffe\u0300.md"), (selector, r"caffè\ufe0f.md")):
+        assert name in outcome
 
 
 def test_an_abandoned_run_is_not_there():

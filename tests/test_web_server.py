@@ -18,6 +18,7 @@ from iris.schemas.context import ContextPolicy
 from iris.web import server
 from iris.web.server import create_app
 from iris.web.view import page
+from iris.workspace.workspace import Workspace
 from tests.modes import a_mode, own_folders, write_mode
 
 WAIT = 5  # seconds: the most a test with a real thread waits for an event
@@ -641,7 +642,7 @@ def test_a_no_then_a_yes_on_the_same_number_is_not_open():
     again = client.post(DECISIONS, json={**body, "approve": True})
     assert (again.status_code, again.json()) == (409, {"error": "not_open"})
     assert_protected(again)
-    outcomes = [m["outcome"] for m in client.get(STATE).json()["exchanges"][0]["messages"]]
+    outcomes = [m["outcome"] for m in client.get(STATE).json()["exchanges"][0]["asked"]]
     assert outcomes == ["denied"]
     assert end(live, threads) == []
 

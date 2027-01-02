@@ -1,0 +1,124 @@
+{
+  "id": "11-festa-di-compleanno",
+  "input": "Organizziamo il compleanno: scrivi in invitati.md Anna, Marco e Sara, salva una nota che la torta è al cioccolato e ricordami il 20 gennaio 2030 alle 10 di fare la spesa.",
+  "kind": "both",
+  "expectations": {
+    "outcome": "completed",
+    "first_tool": "write_todos",
+    "tools_used": [
+      "write_file",
+      "save_note",
+      "set_reminder"
+    ],
+    "max_turns": 8
+  },
+  "script": [
+    [
+      {
+        "tool": "write_todos",
+        "arguments": {
+          "todos": [
+            {
+              "text": "Scrivere la lista degli invitati",
+              "status": "IN_PROGRESS"
+            },
+            {
+              "text": "Salvare una nota sulla torta",
+              "status": "PENDING"
+            },
+            {
+              "text": "Creare il promemoria per la spesa",
+              "status": "PENDING"
+            }
+          ]
+        }
+      }
+    ],
+    [
+      {
+        "tool": "write_file",
+        "arguments": {
+          "path": "invitati.md",
+          "content": "- Anna\n- Marco\n- Sara\n"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "write_todos",
+        "arguments": {
+          "todos": [
+            {
+              "text": "Scrivere la lista degli invitati",
+              "status": "DONE"
+            },
+            {
+              "text": "Salvare una nota sulla torta",
+              "status": "IN_PROGRESS"
+            },
+            {
+              "text": "Creare il promemoria per la spesa",
+              "status": "PENDING"
+            }
+          ]
+        }
+      },
+      {
+        "tool": "save_note",
+        "arguments": {
+          "content": "La torta è al cioccolato."
+        }
+      }
+    ],
+    [
+      {
+        "tool": "write_todos",
+        "arguments": {
+          "todos": [
+            {
+              "text": "Scrivere la lista degli invitati",
+              "status": "DONE"
+            },
+            {
+              "text": "Salvare una nota sulla torta",
+              "status": "DONE"
+            },
+            {
+              "text": "Creare il promemoria per la spesa",
+              "status": "IN_PROGRESS"
+            }
+          ]
+        }
+      },
+      {
+        "tool": "set_reminder",
+        "arguments": {
+          "text": "Fare la spesa per il compleanno",
+          "due_at": "2030-01-20T10:00:00+01:00"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "write_todos",
+        "arguments": {
+          "todos": [
+            {
+              "text": "Scrivere la lista degli invitati",
+              "status": "DONE"
+            },
+            {
+              "text": "Salvare una nota sulla torta",
+              "status": "DONE"
+            },
+            {
+              "text": "Creare il promemoria per la spesa",
+              "status": "DONE"
+            }
+          ]
+        }
+      }
+    ],
+    "Lista, nota e promemoria sono pronti. [GOAL_COMPLETE]"
+  ]
+}

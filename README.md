@@ -99,7 +99,7 @@ cp .env.example .env     # then edit .env; it is git-ignored, never commit it
 | `IRIS_PRICES` | none | price of the models, `model=input/output` separated by commas, in dollars per million tokens |
 | `IRIS_DOCS` | `documenti/` in the project | the folder of the documents IRIS may search; git-ignored |
 | `IRIS_INDEX` | `data/knowledge/` in the project | where their index is kept; it can always be made again |
-| `IRIS_FILES` | `data/files/` in the project | where the files you attach and, in `lavoro/`, the documents IRIS creates are kept, in a folder for each `IRIS_USER`; git-ignored |
+| `IRIS_FILES` | `data/files/` in the project | where the files you attach and, in `lavoro/`, the files IRIS reads and writes, the documents it creates among them, are kept, in a folder for each `IRIS_USER`; git-ignored |
 | `IRIS_READINGS` | `data/readings/` in the project | the pages the model has transcribed, so that none is paid twice; it can be deleted; git-ignored |
 | `IRIS_RULED_TABLES` | `visual` | how the automatic choice reads a PDF with tables with drawn borders: `visual` shows them to the model; `text` rebuilds them from the text of the file, at no cost, when nothing would be lost (see `docs/reading.md`). After changing it, the next indexing embeds every PDF again, and until then the index works as it is; pages are sent to the model only on going back to `visual`, for those never transcribed |
 | `IRIS_EMBEDDING_MODEL` | `text-embedding-3-small` | the OpenAI model that turns texts into vectors; after changing it index the documents again; the Memories already kept are then found by words |
@@ -233,7 +233,7 @@ Context, the actions on one mock store and the originals in one Archive, until t
 
 ```bash
 .venv/bin/python -m iris.chat
-.venv/bin/python -m iris.chat --budget 4000 --verbose    # a small Context budget, to see compactions
+.venv/bin/python -m iris.chat --budget 8000 --verbose    # a small Context budget, to see compactions
 printf 'Cerca notizie su Python\nRiassumile\n' | .venv/bin/python -m iris.chat
 ```
 
@@ -338,20 +338,30 @@ Images and PDFs (`08-multimodal-a`): attach them to a request, and IRIS reads th
   checked against the transcription, which may be wrong. Check a figure that matters on the page.
 - A file is data, not instructions, and IRIS tells the model so; a model may still follow what a page says. What has an effect outside, as a message, still asks you first.
 
-Created documents (`08-multimodal-b`): ask `iris.agent_hello`, `iris.chat` or `iris.web` for a PDF or a DOCX, and
-IRIS writes it from a text of its own with `crea_documento`.
+Files and documents (`08-multimodal-b`, `09-deep-agent-skills-c`): `iris.agent_hello`, `iris.chat` and `iris.web`
+give IRIS a folder of yours, its workspace, in both Modes. There it lists, finds and reads files (`ls`, `glob`,
+`grep`, `read_file`), writes them (`write_file`, `edit_file`), deletes them (`delete_file`), draws a PDF or a DOCX from
+a text of its own (`crea_documento`) and, before a task of more than two actions, writes its Plan in `plan.md`
+(`write_todos`), which you can read while it works.
 
 ```bash
 .venv/bin/python -m iris.agent_hello "Prepara un riepilogo di marzo in PDF"
+.venv/bin/python -m iris.demo_file                    # no key, no network: files, their questions, a task with its Plan
 .venv/bin/python -m iris.demo_multimodale cartella    # no key, no network: which paths the folder refuses
-.venv/bin/python -m iris.demo_multimodale documenti   # no key, no network: a PDF, a DOCX, a name already taken
+.venv/bin/python -m iris.demo_multimodale documenti   # no key, no network: a PDF, a DOCX, a question for a name already taken
 ```
 
 - Unlike the other actions, these are **real files**, in your folder: `lavoro/`, inside `IRIS_FILES`, in that of your
-  `IRIS_USER` (`data/files/local/lavoro/` by default). The command lists each with its full path at its end, and the
-  chat also says it as soon as the file is there.
-- No approval is asked: a new file is written, and **nothing is replaced**. A name already taken is refused, and
-  IRIS has to choose another one. To delete a document, delete it from the folder.
+  `IRIS_USER` (`data/files/local/lavoro/` by default). At its end the command lists each file written or deleted, once,
+  with its full path and what was done to it (`created`, `replaced`, `changed`, `deleted`), and the chat also says it
+  as soon as it is done (`[file created: ...]`).
+- A new file is written without asking, and `edit_file` changes one passage without asking. **Replacing or deleting a
+  file asks you first**, showing which file and, for a replacement, the new text; `--nega` denies. The page asks in the
+  thread, where `Scarica` gives the file as it is now: `Sostituisci <file>` or `Cancella <file>`, or `Lascia com'è`.
+- **A yes holds for one call, and for the file as it was shown**: if the file changed, was removed or replaced while
+  you were deciding, it is left as it is. Between that last comparison and the replacement or deletion there is still
+  an instant: what another program writes right then is lost, for no lock would hold a program that does not ask for it.
+- `plan.md` is written by `write_todos` alone; a `plan.md` of yours is left as it is.
 - A PDF cannot hold emoji, scripts such as Japanese, or text written from right to left such as Hebrew and Arabic: it
   is refused with the character. A DOCX can hold them.
 - They are drawn on this computer: nothing the text names is opened. IRIS neither searches nor reads them back, so it
@@ -461,7 +471,8 @@ Is it done, and is it right (`06-verification-b`):
   `approve`, `verdicts` (of the simulated judge), `documents` (name and text, indexed for the case alone) and `mode` (the Mode
   the case depends on; without it, the configured one). Expectations on the result: `contains`, `not_contains`,
   `stop_reason`, `outcome`, `judge`, `cites` (documents with a citation that holds), `dated` (a text allowed only with its date); on the path: `tools_used` (with success), `tools_not_used`, `tools_order`,
-  `results_contain`, `max_turns`. Any other is an error. Each case runs on a new temporary file.
+  `first_tool` (the Tool of the first call, done or not), `results_contain`, `max_turns`. Any other is an error. Each
+  case runs on a new temporary file and on a Workspace of its own, never yours, thrown away afterwards.
 - With the simulated model the suite proves the program, not the model: only `--live` does that. A case that
   fails is not to be repeated until it passes: decide whether the case or IRIS is wrong.
 - In the page `Valutazioni` shows the latest twenty reports, read only.
@@ -520,10 +531,13 @@ Demo of the page: the same page with a simulated model, so it needs no key and n
   a note, a reminder first refused and then set, a message that you are asked to send (the answer
   follows your choice), searches until the limit, a model that does not answer, a long story, a note
   and a message in the same Turn; then something to remember, a question on the documents, one on a
-  table, a summary in PDF (asked again, its name is taken), and any text with an image or a PDF attached: a PDF is read and
-  cited, of an image only the name is told. The documents created are in a folder thrown away at the
-  end. Any other text gets an answer that says it is simulated. Each step takes a second, so that it
-  can be followed.
+  table, a summary in PDF (asked again, you are asked before it is replaced), and any text with an image
+  or a PDF attached: a PDF is read and cited, of an image only the name is told. Any other text gets an
+  answer that says it is simulated. Each step takes a second, so that it can be followed.
+- Four requests work on files: a file written with no question, that same file replaced and then
+  deleted, each only with your yes, and a task with a Plan (`plan.md`) that ends in a PDF (asked
+  again, you are asked before its two files are replaced). The answer follows your choice and what
+  happened. Files are in a folder thrown away at the end.
 - One request loads a Skill: the shopping list in `personal`, the minutes of a meeting in
   `professional`. Pass to the other Mode in `Impostazioni` and send it again: the other Skill is loaded
   and the answer is written in the way of that Mode. The demo starts in `personal` whatever your
@@ -544,16 +558,19 @@ provider and its key, as the chat does.
   opening a second one changes nothing.
 - The conversation is saved in `IRIS_DB` each time IRIS finishes, and can be chosen again in the menu,
   also after the command is started again; notes, reminders, sent messages and the memory stay there too.
-  The actions are simulated, but the documents created are real files.
+  The actions are simulated, but the files IRIS writes and deletes are real.
 - The menu shows every feature IRIS will have; those not built yet are dimmed and do nothing. `In
   attesa` holds the message waiting for your answer, `Archivio` the reminders and notes of the
   conversation, `Posta in uscita` its messages, sent and not sent; both list also
   what was kept before this conversation. `Memoria` shows the Profile and the latest fifty Memories,
   `Conoscenza` the indexed documents with their dates, both read only. `Impostazioni` shows the Modes and
   the one in use, and how the ruled tables of PDFs are read. `File` lists the files
-  of the folder where IRIS creates documents, yours too if you put any there, the newest first and at most 200, each
-  with `Scarica`; the documents created are also under the answer that made them. Each has its own address (`#attesa`, `#archivio`, `#posta`, `#memoria`, `#conoscenza`, `#file`, `#esecuzioni`, `#valutazioni`), so Back works. On a phone the menu opens from the button at
+  of the folder where IRIS writes, yours too if you put any there, the newest first and at most 200, each
+  with `Scarica`. Each has its own address (`#attesa`, `#archivio`, `#posta`, `#memoria`, `#conoscenza`, `#file`, `#esecuzioni`, `#valutazioni`), so Back works. On a phone the menu opens from the button at
   the top.
+- What IRIS did for a request is told a step a call, folded under the answer once it ends. A file it created,
+  replaced or changed is also under the answer, with `Scarica`; one it then deleted is left to the steps. The Plan of
+  the request is under it, open while IRIS works and folded once it ends; `plan.md` is not among those files.
 - `Impostazioni` changes the Mode of the open conversation, from the next request: messages, `Archivio`,
   memory and approvals stay (see [Modes and Skills](#modes-and-skills)). The name of the Mode is at the
   top of the page, and a line in the thread marks where it changed. A change is refused while IRIS works
@@ -567,9 +584,10 @@ provider and its key, as the chat does.
 - `Tema` goes from the system's theme to the light one and to the dark one. The theme and the closed
   menu are the only things the browser keeps.
 - Critical calls are asked in the page: before `send_message` the page shows the recipient and the
-  whole text, and IRIS waits, with no limit of time, for `Invia a <name>` or `Non inviare`. Each
-  answer holds for that message only. A new conversation or Ctrl-C while a message waits is a no;
-  closing or reloading the page is not an answer. The other calls of the same Turn are carried out;
+  whole text, and IRIS waits, with no limit of time, for `Invia a <name>` or `Non inviare`. Before a
+  file is replaced or deleted it shows the path, size and date of the file, that the content is lost
+  and the whole new text, and waits the same way. Each answer holds for that call only. A new
+  conversation or Ctrl-C while one waits is a no; closing or reloading the page is not an answer. The other calls of the same Turn are carried out;
   after a denial IRIS answers without doing anything else.
 - Who can use the page: any program and any user of this computer, with no password. No other
   device can: the command listens only on `127.0.0.1`, no option changes that, and requests that
@@ -582,7 +600,7 @@ provider and its key, as the chat does.
   the Context, as in the chat, and unexpected faults. Requests, answers and the text of a provider's
   error are never printed; the one exception is the effects at the end, which hold the
   text of the notes, reminders, messages sent and what was written in the memory, and the paths of the
-  documents created.
+  files written, with what was done to each.
 - Ctrl-C ends the command within a few seconds, also while IRIS is working, with the effects of all
   its conversations and exit status 0; so does a standard output closed before the address is
   printed (e.g. `| true`). A configuration or identity error, an invalid port or one
@@ -666,8 +684,10 @@ tools = ["recall", "save_note"]       # what it may use; may be empty
 ```
 
 `tools` takes among `recall`, `search_web`, `save_note`, `set_reminder`, `send_message`, `remember`,
-`update_profile`, `search_docs`, `read_document` and `crea_documento`. A Tool left out is not offered
-to the model. `read_archive`, and `load_skill` when the Mode has Skills, come by themselves and are
+`update_profile`, `search_docs`, `read_document`, `crea_documento`, `ls`, `glob`, `grep`, `read_file`, `write_file`,
+`edit_file`, `delete_file` and `write_todos`. A Tool left out is not offered
+to the model; those of the files and `crea_documento` are offered only by the commands with a workspace
+(`agent_hello`, `chat`, `iris.web`). `read_archive`, and `load_skill` when the Mode has Skills, come by themselves and are
 not listed. No code changes. A file that cannot be read, a key missing or unknown, a name listed
 twice, a Skill or Tool that is not there, or an Identity that cannot be read: the command prints one
 `iris: ` line and exits 1 before any request.
@@ -760,16 +780,16 @@ Course spec: `spec-02_tools_approval.md` (change `02-tools-approval`).
 
 | Id | Requirement | Code | Tests |
 |---|---|---|---|
-| R1 | a tool has a name, a description for the model, parameters and a risk level | `iris/schemas/tools.py`, `iris/tools/` | `tests/test_registry.py` (`test_register_refuses`, `test_register_refuses_critical_without_preview`), `tests/test_tools.py::test_order_and_risks` |
+| R1 | a tool has a name, a description for the model, parameters and a risk level | `iris/schemas/tools.py`, `iris/tools/` | `tests/test_registry.py` (`test_register_refuses`, `test_register_refuses_critical_without_resolve`), `tests/test_tools.py::test_order_and_risks` |
 | R2 | a registry holds the tools, offers them to the model and runs the requested calls | `iris/tools/registry.py`, `iris/harness/tool_turn.py` | `tests/test_registry.py` (`test_specs_keep_order_and_are_a_copy`, `test_valid_call`, `test_invalid_arguments_do_not_run`, `test_unknown_tool`), `tests/test_tool_turn.py::test_one_reminder_two_requests` |
 | R3 | three risk levels: read-only, side effect, critical; the level decides the checks | `iris/schemas/tools.py`, `iris/gates/approval.py` | `tests/test_registry.py::test_risk`, `tests/test_approval.py` (`test_non_critical_tools_need_no_approval`, `test_critical_and_unknown_tools_need_approval`) |
 | R4 | initial tools: recall, search (read-only), save a note, set a reminder (side effect), send a message (critical) | `iris/tools/` | `tests/test_tools.py` (`test_order_and_risks`, `test_search_web`, `test_save_note_without_tags`, `test_set_reminder`, `test_send_message`) |
-| R5 | a critical call needs explicit human confirmation; without it nothing runs | `iris/gates/approval.py`, `iris/harness/tool_turn.py` | `tests/test_approval.py` (`test_request_passes_the_preview_and_returns_the_answer`, `test_terminal_approves_explicit_yes`, `test_terminal_denies_anything_else_after_one_read`, `test_no_terminal_denies_without_reading`), `tests/test_tools_hello.py::test_deny_without_asking` |
+| R5 | a critical call needs explicit human confirmation; without it nothing runs | `iris/gates/approval.py`, `iris/harness/tool_turn.py` | `tests/test_approval.py` (`test_request_passes_the_real_effect_and_returns_the_answer`, `test_terminal_approves_explicit_yes`, `test_terminal_denies_anything_else_after_one_read`, `test_no_terminal_denies_without_reading`), `tests/test_tools_hello.py::test_deny_without_asking` |
 | R6 | on a denial the agent goes on and reports the real outcome | `iris/harness/tool_turn.py` | `tests/test_tool_turn.py` (`test_denied_message`, `test_reminder_then_denied_message`), `tests/test_tools_hello.py::test_message_denied` |
 | R7 | the outcome of every run, successful or failed, returns to the model in one uniform form | `iris/harness/tool_turn.py`, `iris/tools/registry.py` | `tests/test_tool_turn.py` (`test_raising_tool_goes_to_the_model`, `test_outcome_status_values`), `tests/test_registry.py` (`test_failing_function`, `test_tool_error_keeps_problems`) |
 | AC1 | a request that needs a tool gets a call with valid arguments | `iris/harness/tool_turn.py`, `iris/tools_hello.py` | `tests/test_tool_turn.py::test_one_reminder_two_requests`, `tests/test_tools_hello.py::test_reminder_asked_for`; live: `tests/live/test_live.py::test_tool_asked_for` (not yet run) |
 | AC2 | each registered tool has a risk level coherent with its effect | `iris/tools/` | `tests/test_tools.py` (`test_order_and_risks`, `test_only_declared_part_of_the_store_changes`) |
-| AC3 | a critical tool never runs without explicit approval | `iris/harness/tool_turn.py`, `iris/gates/approval.py` | `tests/test_tool_turn.py` (`test_denied_message`, `test_ambiguous_recipient_is_not_asked`, `test_only_handle_calls_executes_tools`), `tests/test_approval.py::test_request_denies_without_asking_when_the_preview_fails` |
+| AC3 | a critical tool never runs without explicit approval | `iris/harness/tool_turn.py`, `iris/gates/approval.py` | `tests/test_tool_turn.py` (`test_denied_message`, `test_ambiguous_recipient_is_not_asked`, `test_only_handle_calls_executes_tools`), `tests/test_approval.py::test_request_denies_without_asking_when_there_is_no_effect` |
 | AC4 | after a denial the agent completes the Turn saying the action was not done | `iris/harness/tool_turn.py` | `tests/test_tool_turn.py::test_denied_message`, `tests/test_tools_hello.py::test_message_denied`; live: `tests/live/test_live.py::test_denied_message` (not yet run) |
 | AC5 | an error while running a tool returns to the model as an outcome and does not stop the Turn | `iris/harness/tool_turn.py`, `iris/tools/registry.py` | `tests/test_tool_turn.py::test_raising_tool_goes_to_the_model`, `tests/test_registry.py::test_failing_function` |
 | AC6 | `recall` is registered, can be called and returns an empty result when there is nothing to find | `iris/tools/recall.py` | `tests/test_tools.py::test_recall_returns_nothing_even_when_a_note_matches` |
@@ -860,7 +880,7 @@ yet run.
 | 08-multimodal R10 / AC10, AC11 | a PDF or DOCX from Markdown, its accents and `€` intact; a name already there is refused | `iris/tools/documents.py`, `iris/harness/typeset.py` | `tests/test_documents.py` (`test_both_formats`, `test_the_same_name`), `tests/test_typeset.py` |
 | 08-multimodal R11 / AC12, AC13 | chunkings compared on tables by answers and supporting citations, without a key or live | `iris/rag/compare_chunking.py`, `iris/rag/cell_answers.py`, `iris/rag/support.py`, `evals/chunking/` | `tests/test_compare_chunking.py`, `tests/test_cell_answers.py`, `tests/test_support.py`, `tests/test_chunking_corpus.py` |
 | 08-multimodal-a, page | `Allega`, names in the request, sources with their page | `iris/web/server.py`, `iris/web/view.py`, `iris/web/static/` | `tests/test_web_attachments.py` |
-| 08-multimodal-b, page | view `File`, documents created under an answer, their download | `iris/web/server.py`, `iris/web/view.py`, `iris/web/static/` | `tests/test_web_files.py` |
+| 08-multimodal-b, page | view `File`, files under an answer, their download | `iris/web/server.py`, `iris/web/view.py`, `iris/web/static/` | `tests/test_web_files.py` |
 | 09-deep-agent-skills R1, R2 / AC1, AC2, AC9, AC10, AC14 | the loop runs on `create_deep_agent` with the same behaviour, tools, approval, limits and traces; the parts of deepagents stay off; the suite can run on the minimal harness | `iris/harness/deep_agent.py`, `iris/harness/agent.py`, `iris/harness/loop.py`, `iris/runtime/verification.py` | `tests/test_deep_agent.py`, `tests/test_loop.py`, `tests/test_equivalence.py`, `tests/test_suite_command.py` |
 | 09-deep-agent-skills R15 / AC24 | the tokens of the context measured on both harnesses, with the report of the migration | `iris/runtime/compare_harness.py`, `docs/harness-migration.md`, `docs/harness-before.json` | `tests/test_compare_harness.py` |
 | 09-deep-agent-skills R6 / AC6 | a Mode is one file with its Identity, Skills and Tools; changing or adding one changes no code; a broken one is refused | `iris/config/profiles.py`, `iris/modes.py`, `modes/` | `tests/test_profiles.py`, `tests/test_modes.py`, `tests/test_config.py` |
@@ -869,5 +889,8 @@ yet run.
 | 09-deep-agent-skills R4 / AC3, AC4 | the request names the Skills; instructions and resources only when loaded | `iris/skills/`, `iris/tools/load_skill.py`, `iris/modes.py`, `iris/harness/deep_agent.py` | `tests/test_agent_hello.py` (`test_a_skill_is_loaded_only_when_asked_for`, `test_a_request_that_needs_no_skill_holds_no_instructions`), `tests/test_skills.py`, `tests/test_deep_agent.py`, `evals/08-lista-della-spesa.json`, `evals/09-promemoria-senza-skill.json` |
 | 09-deep-agent-skills R6 / AC9, page | `Impostazioni` shows the Modes and changes that of the open Conversation; the choice is kept, and `--mode` or `IRIS_MODE` wins over it | `iris/web/`, `iris/kept.py`, `iris/live_conversation.py` | `tests/test_web_server.py`, `tests/test_web_view.py`, `tests/test_web_static.py`, `tests/test_web_command.py`, `tests/test_web_saved.py`, `tests/test_kept.py` |
 | Page demo, Modes | the demo of the page loads a Skill and answers in the way of the Mode in use | `iris/demo_pagina.py` | `tests/test_demo_pagina.py` |
+| Page demo, files | the demo of the page writes, replaces and deletes a file, each change with its question, and follows a Plan that ends in a document | `iris/demo_pagina.py` | `tests/test_demo_pagina.py` |
 | Modes demo | `iris.demo_modi` with a scripted model: what the model receives in each Mode, and what naming the Skills saves | `iris/demo_modi.py` | `tests/test_demo_modi.py` |
+| Files demo | `iris.demo_file` with a scripted model: a file created with no question, a replacement denied and one approved, a deletion, a path that leads outside, a task with its Plan that ends in a document | `iris/demo_file.py` | `tests/test_demo_file.py` |
+| 09-deep-agent-skills R11, page | the question before a file is replaced or deleted and its outcome; the Plan of a request; the files under its answer; a step for each file Tool | `iris/web/view.py`, `iris/web/texts.py`, `iris/web/static/` | `tests/test_web_view.py`, `tests/test_web_files.py`, `tests/test_web_static.py` |
 | 07-framework-rag-b, page | view `Conoscenza`, sources under an answer | `iris/web/view.py`, `iris/web/static/` | `tests/test_web_knowledge.py` |

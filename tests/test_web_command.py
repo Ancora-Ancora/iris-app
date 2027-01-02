@@ -252,7 +252,7 @@ def test_a_document_created_from_the_page(started, monkeypatch, capsys, known):
     assert started(calls(PDF), answer("Fatto."), visit=visit, end=KeyboardInterrupt())[0] == 0
     path = Workspace.for_user("local").folder / "riepilogo.pdf"
     before = "" if known else "iris: the effects are not known: locked\n"
-    assert capsys.readouterr().err == f"\n{before}[documents created, real files on this computer]\n  {path}\n"
+    assert capsys.readouterr().err == f"\n{before}[files of the workspace, real files on this computer]\n  {path}: created\n"
 
 
 @pytest.fixture
@@ -367,6 +367,7 @@ def test_help_and_readme_say_the_page_asks_before_a_message(capsys):
         command.main(["--help"])
     told = " ".join(capsys.readouterr().out.split())
     assert "A message is sent, simulated, only after a yes in the page." in told
+    assert "A file is replaced or deleted only after one too." in told
     readme = " ".join((PROJECT_ROOT / "README.md").read_text(encoding="utf-8").split())
     for words in (told, readme):
         assert "cannot ask for an approval" not in words
@@ -555,7 +556,7 @@ def test_verbose(tmp_path):
     ids=["request", "final request after a denial", "summary"],
 )
 def test_error_text_of_the_provider_is_never_printed(tmp_path, options, requests, stop):
-    with Child(tmp_path, "--budget", "6000", *options, IRIS_MAX_TOOL_RESULT_TOKENS="1000") as child:
+    with Child(tmp_path, "--budget", "7600", *options, IRIS_MAX_TOOL_RESULT_TOKENS="1000") as child:
         child.line()
         for text in requests:
             ask(child.client, text)
@@ -665,7 +666,7 @@ def test_standard_input_is_not_read_while_a_call_waits(tmp_path):
         assert child.client.get("/api/conversation").json()["pending"] is not None
         decide(child.client, approve=False)
         state = state_at_rest(child.client)
-        assert [m["outcome"] for m in state["exchanges"][0]["messages"]] == ["denied"]
+        assert [m["outcome"] for m in state["exchanges"][0]["asked"]] == ["denied"]
         child.interrupt()
         assert (child.wait(5), child.err()) == (0, "\n[no effects]\n")
         child.process.stdin.close()

@@ -4,12 +4,15 @@ import logging
 import sys
 import unicodedata
 from collections.abc import Callable
+from datetime import datetime
 
 try:
     import termios
 except ImportError:  # e.g. Windows: no terminal control, so nothing typed early is discarded
     termios = None  # type: ignore[assignment]
 
+from iris.harness.problems import one_line, quoted
+from iris.schemas.effect import Effect, Shown
 from iris.schemas.llm import ToolCall
 from iris.schemas.tools import RiskLevel
 from iris.tools.registry import ToolRegistry
@@ -79,6 +82,48 @@ def deny_all(description: str) -> bool:
     return False
 
 
+def description(call: ToolCall, effect: Effect) -> str:
+    """The question of the terminal on an effect that shows something."""
+    shown = effect.shown
+    if shown.action == "send_message":
+        facts = {key: one_line(value) for key, value in shown.facts}
+        lines = [f"send_message to {facts['name']}, {facts['channel']}, {facts['address']}"]
+    elif shown.action in ("replace_file", "delete_file") and {"path", "size"} <= dict(shown.facts).keys():
+        lines = [_about_a_file(one_line(call.name), shown)]
+    else:  # no words for it: everything it shows, as it is
+        lines = [one_line(call.name)]
+        lines += [f"{one_line(key)}: {one_line(value)}" for key, value in shown.facts]
+    if effect.place is not None:  # where to look at what is there now
+        lines.append(quoted(str(effect.place)))
+    if shown.text == "":
+        lines.append("the new text is empty")
+    elif shown.text is not None:
+        # Every line of the text gets a bar: none can look like a line of the approval gate.
+        lines += [f"| {line}" for line in shown.text.split("\n")]
+    return "\n".join(lines)
+
+
+def _about_a_file(tool: str, shown: Shown) -> str:
+    """The first line of the question on a file that is there: which one, and what is lost."""
+    facts = dict(shown.facts)
+    file = [_size(int(facts["size"]))]
+    if "modified" in facts:
+        file.append(f"changed {datetime.fromisoformat(facts['modified']):%Y-%m-%d %H:%M}")
+    named = f"{quoted(facts['path'])} ({', '.join(file)})"
+    if shown.action == "delete_file":
+        return f"{tool} deletes {named}; this cannot be undone"
+    new = f" with a new {facts['format'].upper()}" if "format" in facts else ""
+    return f"{tool} replaces {named}{new}; its content will be lost"
+
+
+def _size(number: int) -> str:
+    if number < 1_000:
+        return f"{number} byte{'' if number == 1 else 's'}"
+    if number < 999_950:  # above, it would read as 1000.0 kB
+        return f"{number / 1_000:.1f} kB"
+    return f"{number / 1_000_000:.1f} MB"
+
+
 class ApprovalGate:
     def __init__(
         self, registry: ToolRegistry, ask: Callable[[str], bool] = ask_on_terminal
@@ -87,16 +132,29 @@ class ApprovalGate:
         self._ask = ask
 
     def requires_approval(self, call: ToolCall) -> bool:
-        """True for a critical tool and for one whose risk level is not known."""
-        return self._registry.risk(call.name) in (None, RiskLevel.CRITICAL)
+        """True for a critical tool, one whose risk is not known, and an effect that shows something."""
+        if self._registry.risk(call.name) in (None, RiskLevel.CRITICAL):
+            return True
+        effect = self._registry.effect(call)
+        return effect is not None and effect.shown is not None
 
     def request(self, call: ToolCall) -> bool:
-        """Ask the person about the call's real effect; any doubt is a no."""
+        """Ask the person about the call's real effect and grant it on a yes; any doubt is a no."""
         try:
-            description = self._registry.preview(call)
-            return self._ask(description) is True
+            effect = self._registry.effect(call)
+            if effect is None or effect.shown is None:
+                _log.warning("approval failed, call denied: no effect to show")
+                return False
+            if self.ask_about(call, effect) is not True:
+                return False
+            self._registry.grant(call)
+            return True
         except KeyboardInterrupt:
             raise
-        except BaseException as exc:  # a preview is tool code: it may raise even SystemExit
+        except BaseException as exc:  # asking runs tool code: it may raise even SystemExit
             _log.warning("approval failed, call denied: %s", type(exc).__name__)
             return False
+
+    def ask_about(self, call: ToolCall, effect: Effect) -> bool:
+        """Put the effect to the person; only True is a yes."""
+        return self._ask(description(call, effect))

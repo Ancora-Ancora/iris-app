@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 
@@ -51,12 +52,20 @@ def write_new_whole(path: Path, data: bytes) -> None:
         Path(beside).unlink(missing_ok=True)
 
 
-def write_whole(path: Path, data: bytes) -> None:
-    """Write beside it, then put it in place: whoever reads finds all of it or nothing."""
+def write_whole(path: Path, data: bytes, *, mode: int | None = None, before: Callable[[], None] | None = None) -> None:
+    """Write beside it, then put it in place: whoever reads finds all of it or nothing.
+
+    `mode` is that of the new file, else its owner's alone. `before` is called when the new file is
+    finished, right before the move: what it raises leaves the old one in place.
+    """
     handle, beside = tempfile.mkstemp(prefix=".", dir=path.parent)
     try:
         with os.fdopen(handle, "wb") as file:
             file.write(data)
+        if mode is not None:
+            os.chmod(beside, mode)
+        if before is not None:
+            before()
         os.replace(beside, path)
     except BaseException:
         Path(beside).unlink(missing_ok=True)

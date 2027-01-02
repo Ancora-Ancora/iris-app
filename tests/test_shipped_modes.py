@@ -10,7 +10,10 @@ from iris.config import MODES_FOLDER, PROJECT_ROOT, SKILLS_FOLDER, load_settings
 from iris.harness.tokens import estimate
 from iris.modes import list_modes, open_mode
 from iris.skills import read_skill, skill_names
-from iris.tools import KNOWN_TOOLS, load_skill, read_archive
+from iris.mock_backend.store import Store
+from iris.schemas.tools import RiskLevel
+from iris.tools import KNOWN_TOOLS, build_registry, load_skill, read_archive
+from iris.workspace.workspace import Workspace
 
 MODES = {
     "personal": ("SOUL.md", ["journal", "shopping-list"]),
@@ -56,6 +59,28 @@ def test_no_other_mode_or_skill_ships(settings):
 
 def test_personal_is_the_default_mode(settings):
     assert open_mode(settings).name == "personal"
+
+
+FILE_TOOLS = {
+    "ls": RiskLevel.READ_ONLY,
+    "glob": RiskLevel.READ_ONLY,
+    "grep": RiskLevel.READ_ONLY,
+    "read_file": RiskLevel.READ_ONLY,
+    "write_file": RiskLevel.SIDE_EFFECT,
+    "edit_file": RiskLevel.SIDE_EFFECT,
+    "delete_file": RiskLevel.CRITICAL,
+}
+
+
+@pytest.mark.parametrize("name", MODES)
+def test_both_modes_offer_the_file_tools_with_their_risk(settings, tmp_path, name):
+    workspace = Workspace.for_user("a", root=tmp_path)
+    registry = open_mode(settings, name).equip(build_registry(Store(), workspace=workspace))
+
+    offered = {spec.name: spec.risk for spec in registry.specs()}
+
+    assert {tool: offered.get(tool) for tool in FILE_TOOLS} == FILE_TOOLS
+    assert offered["write_todos"] is RiskLevel.SIDE_EFFECT
 
 
 @pytest.mark.parametrize("name", MODES)

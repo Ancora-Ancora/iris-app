@@ -5,11 +5,12 @@
 
 The model is simulated: its answer depends only on the messages it is sent. The requests to try are
 in `REQUESTS`, `MEMORY_REQUEST`, `KNOWLEDGE_REQUEST`, `TABLE_REQUEST` and `DOCUMENT_REQUEST`, which creates
-a PDF in a folder thrown away at the end; with an image or a PDF attached, any text gets an answer about the
-files; any other gets one that says so. `SKILL_REQUEST` loads a Skill of the Mode in use: sent again after
-the Mode is changed in `Impostazioni`, it loads the other one's and is answered in its manner. The Context
-budget is small, so that a summary of the Conversation is written once the seven of `REQUESTS` are sent, in
-any order.
+a PDF; `FILE_REQUEST`, `REPLACE_REQUEST` and `DELETE_REQUEST` write, replace and delete a file, and
+`PLAN_REQUEST` follows a Plan that ends in a document: every file is in a folder thrown away at the end. With
+an image or a PDF attached, any text gets an answer about the files; any other gets one that says so.
+`SKILL_REQUEST` loads a Skill of the Mode in use: sent again after the Mode is changed in `Impostazioni`, it
+loads the other one's and is answered in its manner. The Context budget is small, so that a summary of the
+Conversation is written once the seven of `REQUESTS` are sent, in any order.
 """
 
 from __future__ import annotations
@@ -52,10 +53,11 @@ from iris.rag.scripted import WordEmbeddings
 from iris.schemas.context import ContextPolicy
 from iris.schemas.llm import LLMResponse, Price, ToolCall, Usage
 from iris.schemas.tools import ToolSpec
-from iris.tools import documents as document_tool
+from iris.planning import todos
+from iris.tools import documents as document_tool, files as file_tools
 from iris.tools import load_skill, read_document, search_docs
 from iris.web.server import open_socket, parse_port, serve
-from iris.workspace.workspace import Workspace
+from iris.workspace.workspace import Changed, Workspace
 
 REQUESTS: tuple[str, ...] = (
     "Cerca una ricetta e salvala in una nota",
@@ -70,7 +72,11 @@ _RECIPE, _REMINDER, _MESSAGE, _ENDLESS, _FAILURE, _STORY, _RECIPE_AND_MESSAGE = 
 MEMORY_REQUEST = "Vivo a Valencia, sono vegana e il 3 marzo ho la dentista"  # for the view of the memory
 KNOWLEDGE_REQUEST = "Quanti giorni posso lavorare da casa?"  # one Citation holds, the other does not
 TABLE_REQUEST = "Quanta autonomia ha la VB-10 X in modalità Tour?"  # a row of a table, a sentence, words not there
-DOCUMENT_REQUEST = "Preparami un riepilogo in PDF"  # the second time its name is taken
+DOCUMENT_REQUEST = "Preparami un riepilogo in PDF"  # the second time it asks before replacing it
+FILE_REQUEST = "Scrivi la lista della spesa in un file"
+REPLACE_REQUEST = "Rifai il file della spesa con il solo caffè"
+DELETE_REQUEST = "Cancella il file della spesa"
+PLAN_REQUEST = "Prepara il resoconto della settimana, un passo alla volta"
 # A list to buy in one Mode, the minutes of a decision in the other.
 SKILL_REQUEST = "Abbiamo deciso che venerdì si cucina il risotto per quattro: cosa c'è da fare?"
 _MODES = ("personal", "professional")
@@ -96,16 +102,22 @@ _DOCUMENTS = {
         "| Modalità | VB-10 | VB-10 X |\n|---|---|---|\n| Eco | 150 km | 180 km |\n| Tour | 95 km | 115 km |"
     ),
 }
-_MAX_TURNS = 4
+_LIST = "spesa.md"
+_BOUGHT = "Riso\nFunghi\nBrodo\nCipolla\n"
+_COFFEE = "Caffè\n"
+_STEPS = ("Guardare i file che ci sono", "Scrivere la bozza", "Creare il PDF")
+_WEEK = "# Resoconto della settimana\n\n- Cucinato il risotto\n- Chiamato il dentista\n"
+_MAX_TURNS = 5  # the task with a Plan takes all five
 _MODEL = "simulato"
 _DATE_LINE = re.compile(r"\ACurrent date and time: [^\n]*\n\n")  # what the Context puts before the request
 # What a request may hold besides the longer prompt of the two Modes and the Tools added to the plain
-# ones, which are counted in `demo_live`. Measured in both Modes on random samples of the 5040 orders of
-# the seven requests, without documents, files and workspace: at 3700 all 800 summarise and none
-# restarts, nor do twenty requests in a row or a Skill asked again. In samples of 150, at 3300 and 3400 a
-# Skill asked after twenty requests restarts, at 4000 nothing is amiss, at 4100 some orders of the
-# personal Mode are not summarised.
-_BUDGET = 3700
+# ones, which are counted in `demo_live`. Measured in both Modes on random samples of the orders of the
+# seven requests. At 4100, without documents, files and workspace, 300 orders a Mode all summarise and none
+# restarts, nor do twenty requests in a row or a Skill asked again; with all three, every request sent once
+# ends well, but all of them sent twice, in the professional Mode, fill the Context in 13 samples of 100.
+# At 3900 a Skill asked after twenty requests can restart; at 4200 some orders of the personal Mode are
+# not summarised.
+_BUDGET = 4100
 # A loaded Skill is long: with the usual six latest messages kept whole, asking for it again restarts.
 _KEEP_RECENT = 4
 
@@ -155,6 +167,76 @@ def _after_message(outcome: str) -> LLMResponse:
 
 def _text(text: str) -> LLMResponse:
     return LLMResponse(text, [], Usage(100, 20), "stop")
+
+
+def _result(outcome: str) -> dict:
+    """The content of a Tool that answers with JSON; empty for an error and for a denial."""
+    try:
+        content = json.loads(outcome)
+    except ValueError:
+        return {}
+    return content if isinstance(content, dict) else {}
+
+
+def _left(outcome: str, what: str) -> str | None:
+    """Why the file that was there is still as it is: the person's no, or a change made meanwhile."""
+    if outcome.startswith(DENIED):
+        return f"{what}: hai scelto di non farlo."
+    if str(Changed()) in outcome:
+        return f"{what}: nel frattempo è cambiato, e l'ho lasciato com'è."
+    return None
+
+
+def _after_write(outcome: str, created: str) -> LLMResponse:
+    if left := _left(outcome, f"Non ho sostituito {_LIST}"):
+        return _text(left)
+    done = _result(outcome)
+    if "created" in done:
+        return _text(created)
+    if "replaced" in done:
+        return _text(f"Ho sostituito {_LIST}.")
+    return _text(f"Non sono riuscita a scrivere {_LIST}.")
+
+
+def _after_delete(outcome: str) -> LLMResponse:
+    if left := _left(outcome, f"Non ho cancellato {_LIST}"):
+        return _text(left)
+    if "deleted" in _result(outcome):
+        return _text(f"Ho cancellato {_LIST}.")
+    if "there is no such file" in outcome:
+        return _text(f"{_LIST} non c'è: non ho cancellato niente.")
+    return _text(f"Non sono riuscita a cancellare {_LIST}.")
+
+
+def _plan(done: int, number: int) -> ToolCall:
+    """The call that writes the Plan with `done` steps done and the next one in progress."""
+    states = [todos.Status.DONE] * done + [todos.Status.IN_PROGRESS] + [todos.Status.PENDING] * len(_STEPS)
+    steps = [{"text": text, "status": state} for text, state in zip(_STEPS, states)]
+    return _call("write_todos", {"todos": steps}, number)
+
+
+def _with_a_plan(outcomes: list[str]) -> LLMResponse:
+    """Plan and first action, then each step marked done with the next action; a step that does not
+    happen ends the task, so that the Plan never says more than was done."""
+    for outcome in outcomes:
+        if outcome.startswith(DENIED):
+            return _text("Mi sono fermata: hai scelto di non sostituire un file, e il piano resta a quel passo.")
+        if outcome.startswith("ERROR: "):
+            return _text("Mi sono fermata: un passo non è riuscito.")
+    draft = {"path": "resoconto-bozza.md", "content": _WEEK}
+    document = {"markdown": _WEEK, "formato": "pdf", "nome": "resoconto"}
+    turns = (
+        [_plan(0, 1), _call("ls", {}, 2)],
+        [_plan(1, 3), _call("write_file", draft, 4)],
+        [_plan(2, 5), _call(document_tool.NAME, document, 6)],
+        [_plan(3, 7)],
+    )
+    # Not by the number of outcomes: a summary within the Run takes the older ones from the messages.
+    done = next((plan["done"] for plan in map(_result, reversed(outcomes)) if "done" in plan), None)
+    turn = 0 if done is None else done + 1
+    if turn < len(turns):
+        return LLMResponse("", turns[turn], Usage(100, 20), "tool_calls")
+    return _text("Ho seguito il piano fino in fondo: il resoconto è in resoconto.pdf.")
 
 
 def _tomorrow_at_nine(today: datetime | None = None) -> datetime:
@@ -295,7 +377,22 @@ def _answer(request: str, outcomes: list[str]) -> LLMResponse:
             return _tool(document_tool.NAME, {"markdown": _REPORT, "formato": "pdf", "nome": "riepilogo"}, 1)
         if outcomes[-1] == "riepilogo.pdf":
             return _text("Ho preparato il riepilogo: riepilogo.pdf")
-        return _text("Non ho creato il documento: c'è già un file con quel nome.")
+        left = _left(outcomes[-1], "Non ho sostituito riepilogo.pdf")
+        return _text(left or "Non sono riuscita a preparare il riepilogo.")
+    if request == FILE_REQUEST:
+        if step == 0:
+            return _tool("write_file", {"path": _LIST, "content": _BOUGHT}, 1)
+        return _after_write(outcomes[-1], f"Ho scritto la lista della spesa in {_LIST}.")
+    if request == REPLACE_REQUEST:
+        if step == 0:
+            return _tool("write_file", {"path": _LIST, "content": _COFFEE}, 1)
+        return _after_write(outcomes[-1], f"{_LIST} non c'era: l'ho creato.")
+    if request == DELETE_REQUEST:
+        if step == 0:
+            return _tool("delete_file", {"path": _LIST}, 1)
+        return _after_delete(outcomes[-1])
+    if request == PLAN_REQUEST:
+        return _with_a_plan(outcomes)
     if request == _ENDLESS:
         return _tool("search_web", {"query": f"ricetta numero {step + 1}"}, step + 1)
     if request == _FAILURE:
@@ -336,7 +433,8 @@ def demo_live(pause: float = 1.0, documents: Documents | None = None, **options:
     added = [load_skill.SPEC]
     added += [search_docs.SPEC] if documents else []
     added += [read_document.SPEC] if options.get("files") else []
-    added += [document_tool.SPEC] if options.get("workspace") else []
+    if workspace := options.get("workspace"):
+        added += [document_tool.SPEC, *(spec for spec, _ in file_tools.make(workspace)), todos.SPEC]
     settings = demo_settings()
     # The budget holds for the whole Conversation, so it counts the longer prompt of the two Modes.
     prompt = max(estimate(open_mode(settings, name).prompt) for name in _MODES)
@@ -394,7 +492,8 @@ def _serve(argv: list[str] | None, opened: ExitStack) -> int:
     try:
         try:
             print("The model is simulated: no key and no network, nothing is kept once it ends. Requests to try:", file=sys.stderr)
-            for request in (*REQUESTS, SKILL_REQUEST, MEMORY_REQUEST, KNOWLEDGE_REQUEST, TABLE_REQUEST, DOCUMENT_REQUEST):
+            others = (SKILL_REQUEST, MEMORY_REQUEST, KNOWLEDGE_REQUEST, TABLE_REQUEST, DOCUMENT_REQUEST)
+            for request in (*REQUESTS, *others, FILE_REQUEST, REPLACE_REQUEST, DELETE_REQUEST, PLAN_REQUEST):
                 print(f"  {request}", file=sys.stderr)
             print("  any text with an image or a PDF attached", file=sys.stderr)
             serve(live, listener, port, files, workspace, settings)

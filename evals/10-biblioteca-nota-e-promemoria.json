@@ -1,0 +1,124 @@
+{
+  "id": "10-biblioteca-nota-e-promemoria",
+  "input": "Cerca gli orari della biblioteca comunale, salvali in una nota e ricordami il 15 gennaio 2030 alle 18 di riportare i libri.",
+  "kind": "both",
+  "expectations": {
+    "outcome": "completed",
+    "first_tool": "write_todos",
+    "tools_order": [
+      "write_todos",
+      "search_web",
+      "save_note",
+      "set_reminder"
+    ],
+    "max_turns": 8
+  },
+  "script": [
+    [
+      {
+        "tool": "write_todos",
+        "arguments": {
+          "todos": [
+            {
+              "text": "Cercare gli orari della biblioteca",
+              "status": "IN_PROGRESS"
+            },
+            {
+              "text": "Salvare gli orari in una nota",
+              "status": "PENDING"
+            },
+            {
+              "text": "Creare il promemoria per il 15 gennaio",
+              "status": "PENDING"
+            }
+          ]
+        }
+      }
+    ],
+    [
+      {
+        "tool": "search_web",
+        "arguments": {
+          "query": "orari biblioteca comunale"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "write_todos",
+        "arguments": {
+          "todos": [
+            {
+              "text": "Cercare gli orari della biblioteca",
+              "status": "DONE"
+            },
+            {
+              "text": "Salvare gli orari in una nota",
+              "status": "IN_PROGRESS"
+            },
+            {
+              "text": "Creare il promemoria per il 15 gennaio",
+              "status": "PENDING"
+            }
+          ]
+        }
+      },
+      {
+        "tool": "save_note",
+        "arguments": {
+          "content": "La biblioteca comunale apre alle 9:00."
+        }
+      }
+    ],
+    [
+      {
+        "tool": "write_todos",
+        "arguments": {
+          "todos": [
+            {
+              "text": "Cercare gli orari della biblioteca",
+              "status": "DONE"
+            },
+            {
+              "text": "Salvare gli orari in una nota",
+              "status": "DONE"
+            },
+            {
+              "text": "Creare il promemoria per il 15 gennaio",
+              "status": "IN_PROGRESS"
+            }
+          ]
+        }
+      },
+      {
+        "tool": "set_reminder",
+        "arguments": {
+          "text": "Riportare i libri in biblioteca",
+          "due_at": "2030-01-15T18:00:00+01:00"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "write_todos",
+        "arguments": {
+          "todos": [
+            {
+              "text": "Cercare gli orari della biblioteca",
+              "status": "DONE"
+            },
+            {
+              "text": "Salvare gli orari in una nota",
+              "status": "DONE"
+            },
+            {
+              "text": "Creare il promemoria per il 15 gennaio",
+              "status": "DONE"
+            }
+          ]
+        }
+      }
+    ],
+    "Ho salvato gli orari in una nota e creato il promemoria. [GOAL_COMPLETE]"
+  ]
+}

@@ -15,7 +15,6 @@ import uuid
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import timedelta
-from pathlib import Path
 from typing import Any
 
 from iris.config import ConfigError
@@ -44,14 +43,15 @@ from iris.real.web_search import Tool
 from iris.runtime.telemetry import RecordedRun
 from iris.schemas.context import ContextMeasures, ContextPolicy
 from iris.schemas.domain import Message, Note, Reminder
+from iris.schemas.effect import Effect, FileChange
 from iris.schemas.llm import LLMResponse, ToolCall
 from iris.schemas.memory import MemoryEntry, UserProfile
 from iris.schemas.media import Content, ExtractMode, text_of
 from iris.schemas.run import AgentRun, Turn
 from iris.schemas.text import is_blank, writable
 from iris.schemas.tools import RiskLevel, ToolResult, ToolSpec
-from iris.tools import build_registry, documents as document_tool, read_document, send_message
-from iris.tools.registry import ToolRegistry
+from iris.tools import build_registry, read_document
+from iris.tools.registry import Tool as RegisteredTool, ToolRegistry
 from iris.workspace.workspace import Workspace
 
 _LATEST = 50  # Memories and Runs shown
@@ -120,7 +120,7 @@ class ConversationState:
 
     @property
     def pending(self) -> Asked | None:
-        """The message waiting for the person's decision, if any."""
+        """The call waiting for the person's decision, if any."""
         if not self.exchanges:
             return None
         waiting = (a for a in self.exchanges[-1].asked if a.answer is Answer.WAITING)
@@ -161,7 +161,7 @@ class _Watched:
         self._record = record
         self._abandoned = abandoned
 
-    def register(self, spec: ToolSpec, fn: Callable[..., str]) -> None:
+    def register(self, spec: ToolSpec, fn: RegisteredTool) -> None:
         self._registry.register(spec, fn)
 
     def specs(self) -> list[ToolSpec]:
@@ -180,8 +180,11 @@ class _Watched:
             self._record(Outcome(call, refusal))
         return refusal
 
-    def preview(self, call: ToolCall) -> str:
-        return self._registry.preview(call)
+    def effect(self, call: ToolCall) -> Effect | None:
+        return self._registry.effect(call)
+
+    def grant(self, call: ToolCall) -> None:
+        self._registry.grant(call)
 
     def execute(self, call: ToolCall) -> ToolResult:
         if self._abandoned():  # a call after a denied one: no effect on an abandoned Conversation
@@ -217,13 +220,32 @@ class _PausingController(TurnController):
 class _PageGate(ApprovalGate):
     """The gate of a Conversation held for the page: each critical call waits for the person."""
 
-    def __init__(self, registry: ToolRegistry, ask_and_wait: Callable[[ToolCall], bool]) -> None:
-        super().__init__(registry, ask=lambda description: False)  # never asked: see `request`
+    def __init__(
+        self,
+        registry: ToolRegistry,
+        ask_and_wait: Callable[[ToolCall, Effect], bool],
+        refused: Callable[[ToolCall], None],
+    ) -> None:
+        super().__init__(registry, ask=lambda description: False)  # never asked: see `ask_about`
         self._ask_and_wait = ask_and_wait
+        self._refused = refused
+        self._put = False
 
     def request(self, call: ToolCall) -> bool:
+        self._put = False
+        approved = super().request(call)
+        if not approved and not self._put:  # denied before the page was asked: a step all the same
+            self._refused(call)
+        return approved
+
+    def ask_about(self, call: ToolCall, effect: Effect) -> bool:
         """True only for a yes given in the page to this call; it never raises `_Abandoned`."""
-        return self._ask_and_wait(call)
+        self._put = True
+        return self._ask_and_wait(call, effect)
+
+
+def _denial(call: ToolCall) -> Outcome:
+    return Outcome(call, ToolResult(call.id, "", DENIED))
 
 
 def _earlier(store: SqliteStore, exchanges: tuple[Exchange, ...]) -> Earlier:
@@ -271,7 +293,8 @@ class _Conversation:
         web: Callable[[Meter], Tool] | None = None,
         files: Files | None = None,
         readings: Readings | None = None,
-        writer: Callable[..., str] | None = None,
+        workspace: Workspace | None = None,
+        on_file: Callable[[FileChange], None] | None = None,
         ruled_tables: ExtractMode = ExtractMode.VISUAL,
     ) -> None:
         self.controller = _PausingController(shared)
@@ -295,7 +318,8 @@ class _Conversation:
             None if documents is None else documents.now().retriever,
             web and web(self.meter),
             files and read_document.make(files, self.meter, model, readings, ruled_tables),
-            writer,
+            workspace,
+            on_file,
         )
         self.context = ContextManager(
             mode.prompt,
@@ -328,7 +352,11 @@ class _Conversation:
         self.loop = AgentLoop(
             self.provider,
             self._worn,
-            _PageGate(self._worn, lambda call: self._ask_and_wait(self, call)),
+            _PageGate(
+                self._worn,
+                lambda call, effect: self._ask_and_wait(self, call, effect),
+                lambda call: self._on_step(self, _denial(call)),
+            ),
             self.context,
             controller=self.controller,
             on_turn=lambda turn: self._on_turn(self, turn),
@@ -367,7 +395,7 @@ class LiveConversation:
     It goes on in `mode`, and so do the ones after it, until `change_mode`.
 
     Each Conversation has its own Mock store, or shares what is `kept` with the others. With a
-    `workspace` IRIS can create documents in it; `created` lists them.
+    `workspace` IRIS can read and write its files and create documents; `files` lists what it did to them.
 
     Each critical call of a Run waits, as the state's `pending`, for `decide`; `restart` and
     `close` wake it with a denial.
@@ -406,8 +434,7 @@ class LiveConversation:
         self._accounts = accounts
         self._documents = documents
         self._files = files
-        self._created: list[Path] = []  # by every Conversation: the files outlive each one
-        writer = None if workspace is None else document_tool.make(workspace, self._add_document)
+        self._written: list[FileChange] = []  # by every Conversation: the files outlive each one
         self._max_read_tokens = policy.max_tool_result_tokens
         self._new = lambda mode, found=None, exchanges=(): _Conversation(
             provider,
@@ -425,7 +452,8 @@ class LiveConversation:
             web,
             files,
             readings,
-            writer,
+            workspace,
+            self._add_file,
             ruled_tables,
         )
         self._open = self._new(mode)
@@ -460,14 +488,14 @@ class LiveConversation:
                 self._kept.choices.choose(mode.name)
             self._open.wear(mode)
 
-    def created(self) -> tuple[Path, ...]:
-        """The full path of each document created, in every Conversation."""
+    def files(self) -> tuple[FileChange, ...]:
+        """Each file written or deleted, as it was done, in every Conversation."""
         with self._lock:
-            return tuple(self._created)
+            return tuple(self._written)
 
-    def _add_document(self, path: Path) -> None:
+    def _add_file(self, change: FileChange) -> None:
         with self._lock:
-            self._created.append(path)
+            self._written.append(change)
 
     def known(self) -> Known:
         """What IRIS knows of the person and their documents, read now."""
@@ -688,20 +716,11 @@ class LiveConversation:
             conversation, working=True, current=(*exchange.current, outcome)
         )  # abandoned: nothing, the Run stops at the provider
 
-    def _ask_and_wait(self, conversation: _Conversation, call: ToolCall) -> bool:
+    def _ask_and_wait(self, conversation: _Conversation, call: ToolCall, effect: Effect) -> bool:
         """Ask the person about a critical call and wait for the answer; any doubt is a no.
 
         Called in the thread of the Run, by its gate; the wait does not hold the lock.
         """
-        denial = Outcome(call, ToolResult(call.id, "", DENIED))
-        try:
-            if call.name != send_message.SPEC.name:
-                raise ValueError("no effect known for this call")
-            contact, text = send_message.effect(conversation.store, **json.loads(call.arguments))
-        except Exception as error:  # the registry checked the call: whatever is left is a doubt
-            _log.warning("the effect of a call is not known, call denied: %s", type(error).__name__)
-            self._add_step(conversation, denial)
-            return False
         # Read before the call is shown: the answer can come as soon as it is.
         waiting_since = conversation.controller.clock()
         with self._lock:
@@ -713,10 +732,7 @@ class LiveConversation:
                 pending.number,
                 len(exchange.turns) + 1,
                 len(exchange.current),
-                contact.name,
-                contact.channel,
-                contact.address,
-                text,
+                effect.shown,
                 Answer.WAITING,
             )
             conversation.pending = pending
@@ -727,7 +743,7 @@ class LiveConversation:
             conversation.pending = None
             if pending.answer is Answer.YES and not conversation.provider.abandoned:
                 return True  # `decide` showed the yes; `_Watched` records what the call does
-        self._add_step(conversation, denial)
+        self._add_step(conversation, _denial(call))
         return False
 
     def _fail(self, conversation: _Conversation, error: BaseException) -> None:

@@ -28,7 +28,7 @@ def measured(minimal=True):
 def test_two_measures_give_the_same_tokens(minimal):
     first, second = measured(minimal), measured(minimal)
     assert [(c.case_id, c.peak, c.total) for c in first.cases] == [(c.case_id, c.peak, c.total) for c in second.cases]
-    assert len(first.cases) == 9 and first.failed == () and first.complete
+    assert len(first.cases) == 13 and first.failed == () and first.complete
     assert all(0 < c.peak <= c.total for c in first.cases)
     assert not {c.run_ref for c in first.cases} & {c.run_ref for c in second.cases}
 
@@ -124,7 +124,7 @@ def test_both_harnesses(out, capsys):
     assert sorted(report.harness for report in found) == ["deepagents", "minimal"]  # the Runs thrown away are in none
     runs = {(r.harness, a.result.case_id): a.run.run_id[:8] for r in found for a in r.attempts}
     minimal, complete = measured(True).cases, measured(False).cases
-    assert len(minimal) == 9
+    assert len(minimal) == 13
     for less, more in zip(minimal, complete, strict=True):
         [line] = [l for l in printed.splitlines() if less.case_id in l]
         assert f"peak {less.peak} and {more.peak} (0)" in line and f"total {less.total} and {more.total} (0)" in line

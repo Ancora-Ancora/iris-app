@@ -3,6 +3,8 @@
 import asyncio
 import json
 import os
+import threading
+import time
 from urllib.parse import quote, unquote
 
 import pytest
@@ -17,6 +19,7 @@ from iris.schemas.context import ContextPolicy
 from iris.web import server
 from iris.web.server import create_app
 from iris.workspace.workspace import Workspace
+from tests.fakes import Answering
 from tests.modes import a_mode
 from tests.test_web_server import assert_forbidden, assert_protected
 
@@ -32,12 +35,14 @@ def ws(tmp_path):
     return Workspace.for_user("anna", root=tmp_path / "files")
 
 
-def opened(workspace, *steps, kept=None):
+def opened(workspace, *steps, kept=None, spawn=lambda job: job()):
     """A page on a Conversation with a scripted model that can create documents in `workspace`."""
     live = LiveConversation(
         ScriptedProvider(steps or [answer("Fatto")]), a_mode("You are IRIS."), policy=ContextPolicy(),
-        controller=TurnController(), spawn=lambda job: job(), kept=kept, workspace=workspace,
+        controller=TurnController(), spawn=spawn, kept=kept, workspace=workspace,
     )  # fmt: skip
+    if isinstance(spawn, Answering):
+        spawn.live = live
     return TestClient(create_app(live, 8700, workspace=workspace), base_url=HERE, headers={"origin": HERE})
 
 
@@ -73,7 +78,7 @@ def test_no_files_yet_and_no_folder_made(client, ws, tmp_path):
 def test_files_listed_the_newest_above(client, ws):
     put(ws, "riepilogo.pdf", 1_000_000_000, b"x" * 24_000)
     put(ws, "relazioni/marzo.docx", 1_100_000_000)
-    put(ws, ".nascosto", 1_200_000_000)
+    (ws.folder / ".nascosto").write_bytes(b"x")  # the newest, and hidden
     (ws.folder / "link.pdf").symlink_to(ws.folder / "riepilogo.pdf")
     shown = listed(client)["list"]
     assert [(file["name"], file["path"]) for file in shown] == [("relazioni/marzo.docx",) * 2, ("riepilogo.pdf",) * 2]
@@ -228,9 +233,10 @@ def assert_not_there(response):
 def around(ws, tmp_path):
     """A Workspace with something to steal beside it."""
     ws.create("buono.pdf", b"x")
-    ws.create(".nascosto", b"x")
-    ws.create(".cartella/x.pdf", b"x")
     ws.create("cartella/x.pdf", b"x")
+    (ws.folder / ".nascosto").write_bytes(b"x")  # by the person: IRIS writes no hidden file
+    (ws.folder / ".cartella").mkdir()
+    (ws.folder / ".cartella" / "x.pdf").write_bytes(b"x")
     beside = ws.folder.parent / "allegati"
     beside.mkdir()
     (beside / "foto.png").write_bytes(b"secret")
@@ -305,6 +311,31 @@ def test_another_site_gets_no_file(client, around):
 # Under the answer
 
 
+def test_the_plan_and_the_files_of_a_request_also_when_opened_again(ws, tmp_path):
+    ws.create("appunti.md", b"gas, bolletta")
+    path = tmp_path / "iris.sqlite3"
+    todos = lambda status: ("write_todos", {"todos": [{"text": "Riordino gli appunti", "status": status}]})
+    steps = (
+        calls(todos("IN_PROGRESS")),
+        calls(("write_file", {"path": "bozza.md", "content": "x"})),
+        calls(("edit_file", {"path": "appunti.md", "old": "gas", "new": "luce"})),
+        calls(("edit_file", {"path": "appunti.md", "old": "luce", "new": "acqua"})),
+        calls(("delete_file", {"path": "bozza.md"})),
+        calls(todos("DONE")),
+        answer("Fatto."),
+    )
+    first = opened(ws, *steps, kept=kept_in(Database(path)), spawn=Answering(approve=True))
+    exchange = ask(first)
+    assert [step["status"] for step in exchange["steps"]] == ["done"] * 6
+    assert exchange["documents"] == [{"name": "appunti.md", "path": "appunti.md", "there": True}]
+    assert exchange["plan"]["title"] == "Piano, 1 passo su 1 fatto"
+    saved = first.get(STATE).json()["id"]
+    client = opened(ws, kept=kept_in(Database(path)))
+    body = {"conversation": client.get(STATE).json()["id"], "saved": saved}
+    [again] = client.post(STATE, json=body).json()["exchanges"]
+    assert (again["plan"], again["documents"]) == (exchange["plan"], exchange["documents"])
+
+
 def test_a_document_under_its_answer(ws):
     client = opened(ws, calls(CREATED), answer("Ecco: riepilogo.pdf"))
     exchange = ask(client)
@@ -316,10 +347,11 @@ def test_a_document_under_its_answer(ws):
 
 def test_a_name_taken_shows_nothing_under_the_answer(ws):
     ws.create("riepilogo.pdf", b"x")
-    exchange = ask(opened(ws, calls(CREATED), answer("No.")))
+    # Replacing asks: the answer is no.
+    exchange = ask(opened(ws, calls(CREATED), answer("No."), spawn=Answering(approve=False)))
     assert exchange["documents"] == []
-    [step] = exchange["steps"]
-    assert step["text"] == "Documento non creato" and "riepilogo.pdf" in step["detail"]
+    assert [step["status"] for step in exchange["steps"]] == ["denied"]
+    assert (ws.folder / "riepilogo.pdf").read_bytes() == b"x"
 
 
 def test_deleted_since_and_opened_again(ws, tmp_path):
@@ -336,3 +368,93 @@ def test_deleted_since_and_opened_again(ws, tmp_path):
     assert again() == [{"name": "riepilogo.pdf", "path": "riepilogo.pdf", "there": True}]
     (ws.folder / "riepilogo.pdf").unlink()
     assert again() == [{"name": "riepilogo.pdf", "path": "riepilogo.pdf", "there": False}]
+
+
+# The question for a file, and what comes of the answer
+
+WAIT = 5  # seconds: the most a test waits for the Run
+REPLACE = ("write_file", {"path": "appunti.md", "content": "pagare la bolletta"})
+DELETE = ("delete_file", {"path": "appunti.md"})
+REDRAW = ("crea_documento", {"markdown": "# Nuovo", "formato": "pdf", "nome": "riepilogo"})
+CHANGED_SINCE = "È cambiato dopo che te l'ho mostrato."
+
+
+def asking(workspace, *calls_):
+    """A page with a call on a file waiting; what ends its Run follows."""
+    threads = []
+
+    def spawn(job):
+        threads.append(threading.Thread(target=job, daemon=True))
+        threads[-1].start()
+
+    client = opened(workspace, *[calls(one) for one in calls_], answer("Fatto."), spawn=spawn)
+    ask(client)
+
+    def waiting():
+        deadline = time.monotonic() + WAIT
+        while (state := client.get(STATE).json())["pending"] is None:
+            assert time.monotonic() < deadline, "nothing was asked"
+            time.sleep(0.001)
+        return state
+
+    def decided(approve):
+        state = waiting()
+        body = {"conversation": state["id"], "number": state["pending"]["number"], "approve": approve}
+        assert client.post("/api/decisions", json=body).status_code == 200
+        threads[0].join(WAIT)
+        return client.get(STATE).json()["exchanges"][-1]["asked"][0]
+
+    return client, waiting, decided
+
+
+@pytest.mark.parametrize(
+    ("proposed", "approve", "title", "content"),
+    [
+        (REPLACE, True, "File sostituito", b"pagare la bolletta"),
+        (REPLACE, False, "File non toccato", b"vecchio"),
+        (DELETE, True, "File cancellato", None),
+        (DELETE, False, "File non toccato", b"vecchio"),
+    ],
+)
+def test_the_answer_to_the_question_of_a_file(ws, proposed, approve, title, content):
+    ws.create("appunti.md", b"vecchio")
+    client, waiting, decided = asking(ws, proposed)
+    assert waiting()["exchanges"][0]["asked"][0]["file"] == {"path": "appunti.md", "name": "appunti.md", "there": True}
+    assert (ws.folder / "appunti.md").read_bytes() == b"vecchio"
+    assert decided(approve)["title"] == title
+    left = ws.folder / "appunti.md"
+    assert (left.read_bytes() if left.exists() else None) == content
+
+
+def test_a_look_at_the_file_leaves_the_question_waiting(ws):
+    ws.create("appunti.md", b"vecchio")
+    client, waiting, decided = asking(ws, REPLACE)
+    before = waiting()["pending"]
+    assert client.get(FILES + "appunti.md").content == b"vecchio"
+    assert waiting()["pending"] == before
+    (ws.folder / "appunti.md").unlink()
+    assert waiting()["exchanges"][0]["asked"][0]["file"] == {"path": "appunti.md", "name": "appunti.md", "there": False}
+    decided(False)
+
+
+@pytest.mark.parametrize(
+    ("name", "proposed"), [("appunti.md", REPLACE), ("appunti.md", DELETE), ("riepilogo.pdf", REDRAW)]
+)
+def test_a_file_changed_while_asked_is_left_and_said_so(ws, name, proposed):
+    ws.create(name, b"vecchio")
+    _, waiting, decided = asking(ws, proposed)
+    waiting()
+    (ws.folder / name).write_bytes(b"cambiato a mano")
+    outcome = decided(True)
+    assert (outcome["title"], outcome["why"], outcome["details"]) == ("File non toccato", CHANGED_SINCE, None)
+    assert (ws.folder / name).read_bytes() == b"cambiato a mano"
+
+
+def test_a_new_conversation_leaves_the_file_asked_about(ws):
+    ws.create("appunti.md", b"vecchio")
+    client, waiting, _ = asking(ws, DELETE)
+    old = waiting()
+    assert old["pending"]["leaving"] == "Il file appunti.md resterà com'è."
+    new = client.post(STATE, json={"conversation": old["id"]}).json()
+    assert new["pending"] is None and new["exchanges"] == []
+    assert (ws.folder / "appunti.md").read_bytes() == b"vecchio"

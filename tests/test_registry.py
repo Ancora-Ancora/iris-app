@@ -3,9 +3,13 @@ import json
 import pytest
 from pydantic import BaseModel, ValidationError
 
+from iris.mock_backend.store import Store
+from iris.schemas.effect import Effect, Shown
 from iris.schemas.llm import ToolCall
 from iris.schemas.tools import RiskLevel, ToolError, ToolResult, ToolSpec
+from iris.tools import build_registry, files
 from iris.tools.registry import ToolRegistry
+from iris.workspace.workspace import Workspace
 
 ECHO_PARAMETERS = {
     "type": "object",
@@ -214,14 +218,19 @@ def test_register_refuses_non_callable(registry):
     assert [s.name for s in registry.specs()] == ["echo"]
 
 
-def test_register_refuses_critical_without_preview(registry):
+def test_register_refuses_critical_without_resolve(registry):
     with pytest.raises(ValueError):
         registry.register(echo_spec(name="send", risk=RiskLevel.CRITICAL), Recorder())
     assert [s.name for s in registry.specs()] == ["echo"]
     critical = Recorder()
-    critical.preview = "not callable"
+    critical.resolve = "not callable"
     with pytest.raises(ValueError):
         registry.register(echo_spec(name="send", risk=RiskLevel.CRITICAL), critical)
+
+
+def test_register_takes_a_tool_that_only_resolves(registry):
+    registry.register(echo_spec(name="send", risk=RiskLevel.CRITICAL), Sender())
+    assert registry.execute(call('{"text": "hi"}', name="send")).content == "ran"
 
 
 def test_specs_keep_order_and_are_a_copy(registry):
@@ -238,18 +247,28 @@ def test_risk(registry):
 
 
 class Sender:
-    def __init__(self, fail=False):
-        self.sent = []
+    """A Tool that resolves: it counts what was resolved and which of its two actions ran."""
+
+    def __init__(self, fail=False, approved=True):
+        self.ran = []
+        self.resolved = 0
         self.fail = fail
+        self.approved = approved
 
-    def __call__(self, **arguments):
-        self.sent.append(arguments)
-        return "sent"
-
-    def preview(self, **arguments):
+    def resolve(self, **arguments):
+        self.resolved += 1
         if self.fail:
             raise ToolError("no such person")
-        return f"send '{arguments['text']}'"
+
+        def act(how):
+            self.ran.append(how)
+            return how
+
+        return Effect(
+            lambda: act("ran"),
+            Shown("send", text=arguments["text"]),
+            (lambda: act("approved")) if self.approved else None,
+        )
 
 
 def critical_registry(sender):
@@ -258,22 +277,138 @@ def critical_registry(sender):
     return registry
 
 
-def test_critical_preview():
+def send():
+    return call('{"text": "hi"}', name="send")
+
+
+def test_a_call_is_resolved_once_for_check_effect_and_execute():
     sender = Sender()
     registry = critical_registry(sender)
+    one = send()
     assert registry.risk("send") is RiskLevel.CRITICAL
-    assert registry.check(call('{"text": "hi"}', name="send")) is None
-    assert registry.preview(call('{"text": "hi"}', name="send")) == "send 'hi'"
-    assert sender.sent == []
+    assert registry.check(one) is None
+    assert registry.effect(one).shown == Shown("send", text="hi")
+    assert sender.ran == []
+    registry.execute(one)
+    assert sender.resolved == 1
 
 
-def test_critical_preview_failure_blocks_the_call():
+def test_a_granted_call_runs_what_a_yes_runs():
+    sender = Sender()
+    registry = critical_registry(sender)
+    one = send()
+    registry.check(one)
+    registry.grant(one)
+    assert registry.execute(one) == ToolResult("c1", "approved", None, approved=True)
+
+
+def test_a_call_not_granted_runs_what_needs_no_yes():
+    sender = Sender()
+    registry = critical_registry(sender)
+    one = send()
+    registry.check(one)
+    assert registry.execute(one) == ToolResult("c1", "ran", None)
+
+
+def test_without_an_approved_action_a_yes_runs_the_only_one():
+    registry = critical_registry(Sender(approved=False))
+    one = send()
+    registry.check(one)
+    registry.grant(one)
+    assert registry.execute(one) == ToolResult("c1", "ran", None, approved=True)
+
+
+def test_a_yes_holds_for_that_call_and_not_for_one_like_it():
+    sender = Sender()
+    registry = critical_registry(sender)
+    first, second = send(), send()
+    assert first == second and first is not second
+    registry.check(first)
+    registry.grant(first)
+    assert registry.effect(second) is None
+    assert registry.execute(second) == ToolResult("c1", "ran", None)
+    assert sender.resolved == 2
+
+
+def test_a_call_never_checked_is_resolved_and_not_granted():
+    sender = Sender()
+    registry = critical_registry(sender)
+    one = send()
+    with pytest.raises(ValueError):
+        registry.grant(one)
+    assert registry.execute(one) == ToolResult("c1", "ran", None)
+    assert sender.resolved == 1
+
+
+def test_a_grant_does_not_outlive_execute():
+    sender = Sender()
+    registry = critical_registry(sender)
+    one = send()
+    registry.check(one)
+    registry.grant(one)
+    registry.execute(one)
+    assert registry.effect(one) is None
+    with pytest.raises(ValueError):
+        registry.grant(one)
+    registry.execute(one)
+    assert sender.ran == ["approved", "ran"]
+
+
+def test_a_grant_does_not_outlive_another_check():
+    sender = Sender()
+    registry = critical_registry(sender)
+    one = send()
+    registry.check(one)
+    registry.grant(one)
+    registry.check(one)
+    registry.execute(one)
+    assert sender.ran == ["ran"]
+
+
+def test_a_check_that_fails_empties_what_is_held():
+    registry = critical_registry(Sender())
+    one = send()
+    registry.check(one)
+    assert registry.check(call("{}", name="send")) is not None
+    assert registry.effect(one) is None
+    with pytest.raises(ValueError):
+        registry.grant(one)
+
+
+def test_only_gives_a_registry_that_holds_nothing():
+    registry = critical_registry(Sender())
+    one = send()
+    registry.check(one)
+    some = registry.only(["send"])
+    assert some.effect(one) is None
+    with pytest.raises(ValueError):
+        some.grant(one)
+
+
+def test_a_resolve_that_fails_blocks_the_call():
     sender = Sender(fail=True)
     registry = critical_registry(sender)
-    result = registry.check(call('{"text": "hi"}', name="send"))
+    one = send()
+    result = registry.check(one)
     assert result == ToolResult("c1", "", "no such person")
-    assert registry.execute(call('{"text": "hi"}', name="send")) == result
-    assert sender.sent == []
+    assert registry.effect(one) is None
+    assert registry.execute(one) == result
+    assert sender.ran == []
+
+
+def test_an_action_that_fails_after_a_yes_still_says_it_was_approved():
+    def fail():
+        raise ToolError("gone")
+
+    class Tool:
+        def resolve(self, **_):
+            return Effect(lambda: "ran", Shown("send"), fail)
+
+    registry = critical_registry(Tool())
+    one = send()
+    registry.check(one)
+    registry.grant(one)
+    assert registry.execute(one) == ToolResult("c1", "", "gone", approved=True)
 
 
 def test_each_missing_field_is_reported_once():
@@ -334,31 +469,30 @@ def test_invisible_character_in_a_key(registry, recorder):
     assert recorder.calls == []
 
 
-@pytest.mark.parametrize("shown", [42, "", "  "])
-def test_critical_preview_must_be_text(shown):
-    class Odd(Sender):
-        def preview(self, **arguments):
-            return shown
+@pytest.mark.parametrize("effect", [
+    Effect(lambda: "ran"), Effect(lambda: "ran", "send it"), "send it", None,
+])  # fmt: skip
+def test_a_critical_effect_must_show_something(effect):
+    class Odd:
+        def resolve(self, **_):
+            return effect
 
-    sender = Odd()
-    registry = critical_registry(sender)
-    result = registry.check(call('{"text": "hi"}', name="send"))
-    assert result is not None and result.content == "" and "preview" in result.error
-    assert registry.execute(call('{"text": "hi"}', name="send")) == result
-    assert sender.sent == []
+    registry = critical_registry(Odd())
+    result = registry.check(send())
+    assert result is not None and result.content == "" and "send" in result.error
+    assert registry.execute(send()) == result
 
 
 def _raising(exception, where):
     class Tool:
-        def __call__(self):
-            if where == "run":
+        def resolve(self):
+            if where == "resolve":
                 raise exception
-            return "ran"
 
-        def preview(self):
-            if where == "preview":
+            def run():
                 raise exception
-            return "effect"
+
+            return Effect(run, Shown("quit"))
 
     registry = ToolRegistry()
     parameters = {"type": "object"}
@@ -366,7 +500,7 @@ def _raising(exception, where):
     return registry
 
 
-@pytest.mark.parametrize("where", ["run", "preview"])
+@pytest.mark.parametrize("where", ["run", "resolve"])
 @pytest.mark.parametrize("exception", [SystemExit(3), GeneratorExit()])
 def test_a_tool_cannot_stop_the_program(exception, where):
     result = _raising(exception, where).execute(call("{}", name="quit"))
@@ -374,7 +508,7 @@ def test_a_tool_cannot_stop_the_program(exception, where):
     assert type(exception).__name__ in result.error
 
 
-@pytest.mark.parametrize("where", ["run", "preview"])
+@pytest.mark.parametrize("where", ["run", "resolve"])
 def test_the_person_can_still_interrupt_a_tool(where):
     with pytest.raises(KeyboardInterrupt):
         _raising(KeyboardInterrupt(), where).execute(call("{}", name="quit"))
@@ -429,17 +563,15 @@ def test_an_error_with_a_surrogate_still_encodes():
     result.error.encode("utf-8")
 
 
-def _critical(**_):
-    return "sent"
-
-
-_critical.preview = lambda **_: "would send"
+class _Critical:
+    def resolve(self, **_):
+        return Effect(lambda: "sent", Shown("send"))
 
 
 def _three():
     registry = ToolRegistry()
     registry.register(echo_spec(name="first"), Recorder())
-    registry.register(echo_spec(name="send", risk=RiskLevel.CRITICAL), _critical)
+    registry.register(echo_spec(name="send", risk=RiskLevel.CRITICAL), _Critical())
     registry.register(echo_spec(name="last"), Recorder())
     return registry
 
@@ -461,8 +593,9 @@ def test_a_withheld_tool_keeps_its_risk_and_nothing_else():
     error = "unknown tool send; known tools: first"
     assert some.check(send).error == error
     assert some.execute(send).error == error
+    assert some.effect(send) is None
     with pytest.raises(ValueError):
-        some.preview(send)
+        some.grant(send)
 
 
 def test_the_risk_of_a_withheld_tool_survives_a_second_only():
@@ -478,3 +611,13 @@ def test_a_withheld_name_can_be_registered_again():
     assert some.risk("send") is RiskLevel.READ_ONLY
     assert [spec.name for spec in some.specs()] == ["first", "send"]
     assert some.only([]).risk("send") is RiskLevel.READ_ONLY
+
+
+def test_blank_content_of_a_file(tmp_path):
+    registry = build_registry(Store())
+    for spec, fn in files.make(Workspace.for_user("a", root=tmp_path)):
+        registry.register(spec, fn)
+
+    assert registry.check(ToolCall("1", "write_file", '{"path": "a.md", "content": ""}')) is None
+    refused = registry.check(ToolCall("2", "save_note", '{"content": " "}'))
+    assert "no visible character" in refused.error

@@ -1,21 +1,28 @@
+import json
 import logging
+from dataclasses import replace
 from datetime import datetime
 
 import pytest
 
+from iris.gates.approval import ApprovalGate
 from iris.harness.compaction import render
 from iris.harness.context_archive import ContextArchive
 from iris.harness.context_manager import ContextManager
 from iris.harness.gateway import ProviderError
 from iris.harness.tokens import message_tokens, tools_tokens
+from iris.harness.tool_turn import handle_calls
 from iris.mock_backend.store import Store
 from iris.modes import Mode
+from iris.planning import todos
 from iris.schemas.context import ContextBudgetExceeded, ContextPolicy, Message
 from iris.schemas.llm import LLMResponse, ToolCall, Usage
 from iris.schemas.run import AgentRun, StopReason, Turn
 from iris.schemas.tools import RiskLevel, ToolResult
 from iris.skills import Skill
-from iris.tools import build_registry
+from iris.tools import build_registry, documents, files
+from iris.tools.registry import ToolRegistry
+from iris.workspace.workspace import Workspace
 
 AT = datetime.fromisoformat("2026-12-18T10:00:00+01:00")
 TOOLS = [{"type": "function", "function": {"name": "a", "parameters": {}}}]
@@ -171,6 +178,37 @@ def test_protected_turns_stay_word_for_word():
     assert after[2:7] == [x for x in before if x.pinned and x.role != "system"][:5]
     assert after[2].tool_calls == denied.proposed_calls
     assert after[5].tool_calls == performed.proposed_calls and after[6].content == "sent to Marta"
+
+
+def approved(name: str, content: str, error: str | None = None, index: int = 1) -> Turn:
+    """A Turn with one call a person said yes to."""
+    handled = turn((name, content, error), index=index)
+    return replace(handled, results=[replace(handled.results[0], approved=True)])
+
+
+@pytest.mark.parametrize(("handled", "protected"), [
+    (approved("note", "replaced"), True),
+    (approved("send", "sent"), True),
+    (approved("note", "", "no longer as shown"), False),
+    (turn(("note", "", "DENIED")), True),
+    (turn(("note", "created", None)), False),
+    (turn(("send", "sent", None)), True),
+])  # fmt: skip
+def test_a_turn_is_protected_by_what_the_person_said_yes_to(handled, protected):
+    m = manager(Model())
+    exchange(m, "it", handled)
+    talk(m, 0, 8)
+    messages = ask(m)
+    assert m.measures.compactions == 1
+    assert any(x.tool_calls == handled.proposed_calls for x in messages) is protected
+
+
+@pytest.mark.parametrize("risk", [None, RISKS.get])
+def test_an_approved_result_stays_whole(risk):
+    long = "\n".join(f"line {i} blah blah blah" for i in range(200))
+    m = manager(Model(), ContextPolicy(max_tool_result_tokens=500), risk=risk)
+    exchange(m, "it", approved("note", long))
+    assert any(x.content == long for x in ask(m))
 
 
 def test_pending_group_stays():
@@ -527,3 +565,72 @@ def test_a_skill_loaded_again_after_a_compaction_is_whole():
     again = registry.execute(load)
     messages = m.build(open_run(Turn(1, [load], [again], None)))
     assert messages[-1].content == JOURNAL.instructions
+
+
+def test_a_file_replaced_or_deleted_stays_word_for_word_and_one_created_does_not(tmp_path):
+    workspace = Workspace.for_user("a", root=tmp_path / "files")
+    registry = ToolRegistry()
+    for spec, fn in files.make(workspace):
+        registry.register(spec, fn)
+    registry.register(documents.SPEC, documents.make(workspace))
+    for name in ("a.md", "b.md", "c.md"):
+        workspace.create(name, b"vecchio")
+    workspace.create("r.pdf", b"vecchio")
+    document = {"markdown": "Nuovo", "formato": "pdf", "nome": "r"}
+    asked = [
+        ("write_file", {"path": "a.md", "content": "replaced-by-text"}, True),
+        ("crea_documento", document, True),
+        ("delete_file", {"path": "b.md"}, True),
+        ("write_file", {"path": "c.md", "content": "denied-text"}, False),
+        ("write_file", {"path": "new.md", "content": "created-text"}, True),
+    ]
+    m = manager(Model(), risk=registry.risk)
+    for number, (tool, arguments, answer) in enumerate(asked):
+        call = ToolCall(f"call-{number}", tool, json.dumps(arguments))
+        gate = ApprovalGate(registry, lambda question, answer=answer: answer)
+        (outcome,) = handle_calls([call], "tool_calls", registry, gate)
+        exchange(m, str(number), Turn(1, [call], [outcome.result], None))
+    talk(m, 10, 8)
+
+    sent = ask(m)
+
+    kept = {message.tool_call_id for message in sent if message.role == "tool"}
+    assert kept == {"call-0", "call-1", "call-2", "call-3"}
+    assert any("replaced-by-text" in str(message.tool_calls) for message in sent)
+    assert not any("created-text" in str(message.tool_calls) for message in sent)
+
+
+def test_the_plan_is_read_again_after_a_compaction(tmp_path):
+    workspace = Workspace.for_user("a", root=tmp_path / "files")
+    registry = ToolRegistry()
+    for spec, fn in files.make(workspace):
+        registry.register(spec, fn)
+    registry.register(todos.SPEC, todos.make(workspace))
+
+    def performed(index: int, name: str, **arguments) -> Turn:
+        calls = [ToolCall(f"plan-{index}", name, json.dumps(arguments))]
+        (outcome,) = handle_calls(calls, "tool_calls", registry, ApprovalGate(registry, lambda description: False))
+        assert outcome.result.error is None
+        return Turn(index, calls, [outcome.result], None)
+
+    def plan(*steps: tuple[str, str]) -> list[dict]:
+        return [{"text": text, "status": status} for text, status in steps]
+
+    first = plan(("Gather the bills", "IN_PROGRESS"), ("Sum them", "PENDING"), ("Write the total", "PENDING"))
+    last = plan(("Gather the bills", "DONE"), ("Sum them", "IN_PROGRESS"), ("Write the total", "PENDING"))
+    m = manager(Model(), risk=registry.risk)
+    exchange(m, "first", performed(1, "write_todos", todos=first))
+    exchange(m, "last", performed(2, "write_todos", todos=last))
+    talk(m, 0, 8)
+
+    context = ask(m)
+
+    # Neither list is in the Context any more: only the file has the Plan.
+    assert m.measures.compactions == 1
+    assert "Gather the bills" not in str(context) and "write_todos" not in str(context)
+    read = performed(3, "read_file", path=todos.PLAN).results[0].content
+    assert [line for line in read.split("\n") if line.startswith(("1\t", "2\t", "3\t", "4\t"))][1:] == [
+        "2\t- [x] Gather the bills (fatto)",
+        "3\t- [ ] Sum them (in corso)",
+        "4\t- [ ] Write the total (da fare)",
+    ]

@@ -91,6 +91,8 @@ class Evaluator:
                 following = iter(seen.done)
                 in_order = all(tool in following for tool in wanted)
                 return None if in_order else f"expected {', '.join(wanted)}; done: {', '.join(seen.done) or 'none'}"
+            case "first_tool":
+                return None if seen.first == wanted else f"expected {wanted} first; first called: {seen.first or 'none'}"
             case "results_contain":
                 return _some("in no result of a tool", [t for t in wanted if t.casefold() not in seen.results])
             case "max_turns":
@@ -115,6 +117,7 @@ class _Seen:
     asked: set[str]  # Tools the model asked for, whatever came of it
     done: list[str]  # Tools of the calls that succeeded, in order
     results: str  # what those calls gave
+    first: str | None  # the Tool of the first call asked for
 
     @classmethod
     def of(cls, run: AgentRun) -> _Seen:
@@ -124,11 +127,13 @@ class _Seen:
             for call, result in zip(turn.proposed_calls, turn.results)
         ]
         done = [o for o in outcomes if o.status == "done"]
+        proposed = [call.name for turn in run.turns for call in turn.proposed_calls]
         return cls(
             without_marker(run.final_message or ""),
-            {call.name for turn in run.turns for call in turn.proposed_calls},
+            set(proposed),
             [o.call.name for o in done],
             "\n".join(o.result.content for o in done).casefold(),
+            next(iter(proposed), None),
         )
 
 

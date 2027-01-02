@@ -7,7 +7,7 @@ approval.
 
 import logging
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from iris.gates.approval import ApprovalGate
@@ -90,7 +90,7 @@ def handle_calls(
             else:
                 result = registry.execute(call)
                 if result.error == DENIED:
-                    result = ToolResult(call.id, "", f"the tool failed: {DENIED}")
+                    result = replace(result, content="", error=f"the tool failed: {DENIED}")
         outcome = Outcome(call, result)
         outcomes.append(outcome)
         _log.info("call %d/%d: %s %s", position, total, one_line(call.name), outcome.status)

@@ -44,6 +44,7 @@ from iris.schemas.run import AgentRun, StopReason
 from iris.tools import build_registry, load_skill, search_docs
 from iris.verification.goal import with_marker
 from iris.verification.verifier import RubricJudge
+from iris.workspace.workspace import Workspace
 
 CASES = PROJECT_ROOT / "evals"
 _SIMULATED_SCORE = 0.1  # the threshold for vectors made by words
@@ -111,7 +112,10 @@ def read_cases(folder: Path) -> list[CaseFile]:
             if not content.script or any(not earlier.script for earlier in content.before):
                 raise ValueError("a script needs at least one step")
             case = EvalCase(content.id, content.input, content.expectations, content.kind)
-            unknown = {t for name in _TOOLS for t in case.expectations.get(name, [])} - tools
+            named = {t for name in _TOOLS for t in case.expectations.get(name, [])}
+            if "first_tool" in case.expectations:
+                named.add(case.expectations["first_tool"])
+            unknown = named - tools
             if unknown:
                 raise ValueError(f"no such tool: {', '.join(sorted(unknown))}")
             if any(Path(name).name != name for name in content.documents):
@@ -163,7 +167,8 @@ def _simulated_judge(content: _Content) -> LLMProvider:
 
 def _known_tools() -> set[str]:
     db = Database()
-    known = build_registry(Store(), ContextArchive(), MemoryStore(db)).specs()
+    nowhere = Workspace(Path(), "nobody", writable=False)  # for the specs of its Tools alone
+    known = build_registry(Store(), ContextArchive(), MemoryStore(db), workspace=nowhere).specs()
     return {spec.name for spec in (*known, search_docs.SPEC, load_skill.SPEC)}
 
 
@@ -176,7 +181,7 @@ class _Taken:
 
 
 class CaseRunner:
-    """The function an `EvalSuite` is given: each case in a new file with a new store, then thrown away.
+    """The function an `EvalSuite` is given: each case in a new file, store and Workspace, then thrown away.
 
     A case is pursued in `mode`, or in the one it names; a named one that cannot be opened is a
     `CaseError` before any case runs. With a provider the model is the real one and the scripts are
@@ -208,16 +213,24 @@ class CaseRunner:
         taken = self._taken[case.id] = _Taken()
         with tempfile.TemporaryDirectory(prefix="iris-eval-") as folder:
             path = Path(folder) / "iris.sqlite3"
+            # Never that of the Owner; the earlier Conversations of the case leave their files in it.
+            workspace = Workspace.for_user(self._settings.user, root=Path(folder) / "files")
             with self._indexed(content.documents, Path(folder)) as retriever:
-                return self._after_earlier(path, content, retriever, taken)
+                return self._after_earlier(path, content, retriever, workspace, taken)
 
-    def _after_earlier(self, path: Path, content: _Content, retriever: Retriever | None, taken: _Taken) -> AgentRun:
+    def _after_earlier(
+        self, path: Path, content: _Content, retriever: Retriever | None, workspace: Workspace, taken: _Taken
+    ) -> AgentRun:
         mode = self._mode if content.mode is None else self._named[content.mode]
         for earlier in content.before:
-            run = self._converse(path, mode, earlier.input, earlier.script, content.approve, retriever, taken)
+            run = self._converse(
+                path, mode, earlier.input, earlier.script, content.approve, retriever, workspace, taken
+            )
             if run.stop_reason is not StopReason.COMPLETED:
                 raise CaseError(f"the earlier conversation ended as {run.stop_reason}: {run.stop_detail}")
-        return self._converse(path, mode, content.input, content.script, content.approve, retriever, taken)
+        return self._converse(
+            path, mode, content.input, content.script, content.approve, retriever, workspace, taken
+        )
 
     @contextmanager
     def _indexed(self, documents: dict[str, str], folder: Path) -> Iterator[Retriever | None]:
@@ -273,6 +286,7 @@ class CaseRunner:
         script: _Script,
         approve: bool,
         retriever: Retriever | None,
+        workspace: Workspace,
         taken: _Taken,
     ) -> AgentRun:
         """One request in a program that starts now: only the file comes from the others.
@@ -289,7 +303,9 @@ class CaseRunner:
             meter.budget = budget = RunBudget() if self._provider is None else new_budget(settings)
             self._budgets.append(budget)
             archive = ContextArchive(settings.max_tool_result_tokens)
-            registry = mode.equip(build_registry(kept.store, archive, kept.memory, retriever))
+            registry = mode.equip(
+                build_registry(kept.store, archive, kept.memory, retriever, workspace=workspace)
+            )
             context = ContextManager(
                 with_marker(mode.prompt),
                 context_policy(settings),

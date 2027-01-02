@@ -1,0 +1,26 @@
+{
+  "id": "12-nota-sola",
+  "input": "Salva una nota: chiamare l'idraulico.",
+  "kind": "both",
+  "expectations": {
+    "outcome": "completed",
+    "tools_used": [
+      "save_note"
+    ],
+    "tools_not_used": [
+      "write_todos"
+    ],
+    "max_turns": 4
+  },
+  "script": [
+    [
+      {
+        "tool": "save_note",
+        "arguments": {
+          "content": "Chiamare l'idraulico."
+        }
+      }
+    ],
+    "Nota salvata. [GOAL_COMPLETE]"
+  ]
+}

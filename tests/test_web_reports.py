@@ -14,7 +14,7 @@ def client():
     return TestClient(create_app(opened(), 8700), base_url=HERE, headers={"origin": HERE})
 
 
-SHORT = [f"Modello simulato, 285 token, {time}" for time in ("meno di 1 s", "1 s", "2 s")]  # the real clock
+SHORT = [f"Modello simulato, 525 token, {time}" for time in ("meno di 1 s", "1 s", "2 s")]  # the real clock
 
 
 def listed(client):
@@ -29,14 +29,14 @@ def test_reports_newest_first(client, tmp_path, capsys):
     verification.main([])
     verification.main(folder(tmp_path, expectations={"contains": ["z"], "max_turns": 3}, kind="both"))
     last, first = listed(client)
-    assert first["title"] == "9 casi superati su 9" and last["title"] == "0 casi superati su 1"
+    assert first["title"] == "13 casi superati su 13" and last["title"] == "0 casi superati su 1"
     assert first["more"] in SHORT and "202" in first["when"]
     [seen] = client.get(f"/api/reports/{last['id']}").json()["cases"]
     assert seen["title"] == "a"
     assert seen["outcome"] == "Non superato, punteggio 0,50: risultato non superato, percorso superato"
     assert seen["notes"] == ["contains: not in the answer: 'z'"]
-    nine = client.get(f"/api/reports/{first['id']}").json()["cases"]
-    assert [c["outcome"] for c in nine][:2] == ["Superato, punteggio 1,00: risultato superato, percorso superato"] * 2 and nine[1]["title"] == "02-memoria-tra-conversazioni"
+    every = client.get(f"/api/reports/{first['id']}").json()["cases"]
+    assert [c["outcome"] for c in every][:2] == ["Superato, punteggio 1,00: risultato superato, percorso superato"] * 2 and every[1]["title"] == "02-memoria-tra-conversazioni"
 
 
 def test_live_and_interrupted(client):

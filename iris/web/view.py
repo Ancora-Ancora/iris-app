@@ -14,9 +14,11 @@ from iris.config import ConfigError, Settings
 from iris.exchange import Answer, Asked, Exchange, Fault, Limits
 from iris.files import ATTACHMENTS
 from iris.harness.budget import is_spending_limit
-from iris.harness.tool_turn import Outcome
+from iris.harness.problems import quoted
+from iris.harness.tool_turn import DENIED, Outcome
 from iris.live_conversation import ConversationState, Earlier, Known
 from iris.modes import Mode
+from iris.planning import todos as planning
 from iris.rag.citations import Found, check, found_segments
 from iris.rag.documents import Indexed
 from iris.rag.index import EmbeddingMismatch
@@ -27,11 +29,12 @@ from iris.schemas.context import BUDGET_EXCEEDED
 from iris.schemas.llm import ToolCall
 from iris.schemas.media import ExtractMode
 from iris.schemas.run import AgentRun, StopReason, Turn
-from iris.schemas.text import is_blank, visible_only
+from iris.schemas.text import is_blank, spelled_out, visible_only
+from iris.schemas.tools import ToolError
 from iris.tools import documents, load_skill
 from iris.verification.goal import without_marker
 from iris.web import texts
-from iris.workspace.workspace import Listing
+from iris.workspace.workspace import Changed, Listing
 
 _LIMIT_UNITS = {
     StopReason.MAX_TURNS: "turns",
@@ -50,7 +53,8 @@ class Step:
     detail: str | None
     item: tuple[str, str | None] | None = None  # (title, text) for the list of a view
     key: tuple[int, int] | None = None  # (turn index, position in its Turn)
-    document: str | None = None  # the path of the one it created
+    wrote: tuple[str, str] | None = None  # (created, replaced, changed or deleted, path of the file)
+    plan: tuple[planning.Todo, ...] | None = None  # the one it wrote
 
 
 def _json(text: str) -> Any:
@@ -147,29 +151,92 @@ def _item(tool: str, status: str, text: str, detail: str | None, arguments: Any,
     return text, detail
 
 
+_ON_FILES = ("replace_file", "delete_file")  # the actions whose question is about a file that is there
+
+
+def _one_line(text: str) -> str:
+    return visible_only(text).replace("\n", " ")
+
+
+def _words(asked: Asked) -> texts.Words:
+    action, facts = asked.shown.action, dict(asked.shown.facts)
+    name, path = facts.get("name"), facts.get("path")
+    return texts.asking(
+        _one_line(action),
+        name=_one_line(name) if name else None,
+        path=quoted(path) if path else None,
+    )
+
+
+_FILE_TOOLS = ("ls", "glob", "grep", "read_file", "write_file", "edit_file", "delete_file")
+_WRITING = ("write_file", "edit_file", "delete_file")  # their outcome says what was done to which file
+
+
+def _document_asked(arguments: Any) -> str | None:
+    """The path a call of `crea_documento` asked for, also when it came to nothing."""
+    name, kind = _text(_field(arguments, "nome")), _field(arguments, "formato")
+    if name is None or not isinstance(kind, str):
+        return name
+    try:
+        return documents.path_of(name, kind)
+    except (ToolError, ValueError):
+        return name
+
+
+def _wrote(outcome: Outcome) -> tuple[str, str] | None:
+    """What a call that succeeded did to a file; `plan.md` is not among these: the Plan tells it."""
+    tool, content = outcome.call.name, outcome.result.content
+    if tool == documents.NAME and (path := _text(content)):
+        return "replaced" if outcome.result.approved else "created", path
+    if tool in _WRITING:
+        data = _json(content)
+        for what in ("created", "replaced", "changed", "deleted"):
+            if path := _text(_field(data, what)):
+                return what, path
+    return None
+
+
 def _read(turn: int, position: int, outcome: Outcome, exchange: Exchange) -> Step:
     call, status = outcome.call, outcome.status
     arguments = _json(call.arguments)
-    query = name = asked_text = file = document = skill = None
+    query = name = asked_text = file = skill = what = plan = None
+    wrote = _wrote(outcome) if status == "done" else None
     if call.name == load_skill.NAME:
         skill = _text(_field(arguments, "name"))
     elif call.name in ("search_web", "search_docs"):
         query = _text(_field(arguments, "query"))
     elif call.name == "read_document":
         file = (_text(_field(arguments, "path")) or "").removeprefix(f"{ATTACHMENTS}/") or None
-    elif call.name == documents.NAME and status == "done":
-        file = document = _text(outcome.result.content)
+    elif call.name == documents.NAME:
+        what, file = wrote or (None, _document_asked(arguments))
+    elif call.name in _FILE_TOOLS:
+        what, file = wrote or (None, _text(_field(arguments, "path")))
+        if call.name in ("ls", "grep") and file is not None and file.rstrip("/") in ("", "."):
+            file = None  # the whole Workspace
+        if call.name in ("glob", "grep"):
+            query = _text(_field(arguments, "pattern" if call.name == "glob" else "text"))
+            query = None if query is None else _one_line(query)
+    elif call.name == planning.SPEC.name:
+        file = planning.PLAN
+        if status == "done" and (todos := planning.todos_of(arguments)):
+            plan = tuple(todos)
     elif call.name == "send_message":
-        asked = next((a for a in exchange.asked if (a.turn, a.position) == (turn, position)), None)
-        name = asked.name if asked else (_text(_field(arguments, "to")) if status == "done" else None)
-        asked_text = asked.text if asked else None
-    text = texts.step_text(call.name, status, query=query, name=name, file=file, skill=skill)
+        messages = (a for a in exchange.asked if a.shown.action == "send_message")
+        asked = next((a for a in messages if (a.turn, a.position) == (turn, position)), None)
+        name = dict(asked.shown.facts).get("name") if asked else None
+        if name is None and status == "done":
+            name = _text(_field(arguments, "to"))
+        asked_text = asked.shown.text if asked else None
+    if status != "done":  # these are as the model wrote them, and nothing bounds them
+        file, query, skill = (None if given is None else shortened(given) for given in (file, query, skill))
+    named = None if file is None else quoted(file)
+    text = texts.step_text(call.name, status, query=query, name=name, file=named, skill=skill, what=what)
     if status == "done":
         detail = _detail(call.name, outcome.result.content)
     else:
         detail = _text(outcome.result.error) if status == "failed" else None
     item = _item(call.name, status, text, detail, arguments, outcome.result.content, name, asked_text)
-    return Step(call.name, status, text, detail, item, (turn, position), document)
+    return Step(call.name, status, text, detail, item, (turn, position), wrote, plan)
 
 
 def read_steps(exchange: Exchange) -> tuple[Step, ...]:
@@ -246,35 +313,105 @@ def _outcome(exchange: Exchange, limits: Limits, has_steps: bool) -> tuple[str |
         return texts.STOPPED, texts.ANSWER_NO_MODEL, detail
     if run.stop_reason is StopReason.DENIED and run.turns[-1].results:
         # The denied Turn is the last one: the final request failed, or a limit left no room for it.
-        return texts.STOPPED, texts.ANSWER_NOT_AFTER_DENIAL, detail
+        last = run.turns[-1]
+        denied = {c.name for c, r in zip(last.proposed_calls, last.results) if r.error == DENIED}
+        after = texts.ANSWER_NOT_AFTER_DENIAL if denied == {"send_message"} else texts.ANSWER_NOT_AFTER_NO
+        return texts.STOPPED, after, detail
     written = _model_text(exchange)
     if written is not None:
         return None, written, None
     return None, texts.ANSWER_NO_TEXT_STEPS if has_steps else texts.ANSWER_NO_TEXT, None
 
 
-def _message(asked: Asked, step: Step | None) -> dict:
-    """A message put to the person with its outcome; the box texts are the page's."""
+def _size_and_date(facts: dict[str, str], now: datetime) -> str:
+    """Of the file now; a value that is not what it should be is shown as it is."""
+    parts = []
+    if (size := facts.get("size")) is not None:
+        parts.append(texts.asked_size(int(size)) if size.isdecimal() and len(size) < 19 else size)
+    if (modified := facts.get("modified")) is not None:
+        moment = _moment(modified)
+        try:
+            parts.append(texts.since(moment.astimezone(), now) if moment else modified)
+        except (OverflowError, OSError, ValueError):
+            parts.append(modified)
+    return ", ".join(parts)
+
+
+def _facts(asked: Asked, waiting: bool, now: datetime) -> list[dict]:
+    """What is shown of the call beside its text, each under its label; none is left out."""
+    action, facts = asked.shown.action, dict(asked.shown.facts)
+    shown: list[tuple[str, str]] = []
+    file: list[dict] = []  # its name is kept apart: nothing else may touch how it reads
+    if action == "send_message":
+        name = facts.pop("name", None)
+        shown += [] if name is None else [(texts.FACT_LABELS["name"], name)]
+        place = [value for key in ("channel", "address") if (value := facts.pop(key, None)) is not None]
+        shown += [(texts.PLACE_LABEL, ", ".join(place))] if place else []
+    elif action in _ON_FILES:
+        path = facts.pop("path", None)
+        file = [] if path is None else [{"label": texts.FACT_LABELS["path"], "value": quoted(path)}]
+        # Once decided it is told by its path alone: the rest was of the file as it was then.
+        if now_there := _size_and_date(facts, now):
+            shown.append((texts.NOW_LABEL, now_there))
+        facts.pop("size", None)
+        facts.pop("modified", None)
+        if "format" in facts:
+            facts["format"] = facts["format"].upper()
+        if not waiting:
+            shown, facts = [], {}
+    # The labels are of our own actions: nobody knows what a key of another one stands for.
+    labels = texts.FACT_LABELS if action == "send_message" or action in _ON_FILES else {}
+    shown += [(labels.get(key, key), value) for key, value in facts.items()]
+    return file + [{"label": _one_line(label), "value": _one_line(value)} for label, value in shown]
+
+
+def _new_text(asked: Asked, outcome: str) -> tuple[str | None, str | None]:
+    """The text put to the person and the words over it; an empty one of a file is told, not shown."""
+    text, action = asked.shown.text, asked.shown.action
+    if text is None:
+        return None, None
+    if action != "replace_file":
+        return visible_only(text), None
+    written = outcome in ("waiting", "working", "done")
+    if text == "":
+        return None, texts.NOW_EMPTY if outcome == "done" else texts.EMPTIED if written else texts.NOT_EMPTIED
+    if is_blank(text):
+        return None, texts.BLANK_TEXT
+    return visible_only(text), texts.TEXT_INSTEAD if written else texts.TEXT_NOT_WRITTEN
+
+
+def _asked(asked: Asked, step: Step | None, there: Callable[[str], bool], now: datetime) -> dict:
+    """A call put to the person with its outcome."""
+    words = _words(asked)
     outcome, title, why, details = "waiting", None, None, None
     if asked.answer is Answer.NO:
-        outcome, title, why = "denied", texts.MESSAGE_NOT_SENT, texts.NOT_SENT_BY_CHOICE
+        outcome, title, why = "denied", words.refused, words.by_choice
     elif asked.answer is Answer.YES:
-        if step is None:  # approved, and what the send came to is not known yet
-            outcome, title = "sending", texts.MESSAGE_SENDING
+        if step is None:  # approved, and what the call came to is not known yet
+            outcome, title = "working", words.working
         elif step.status == "done":
-            outcome, title = "sent", texts.MESSAGE_SENT
+            outcome, title = "done", words.done
         else:
-            outcome, title, why = "failed", texts.MESSAGE_NOT_SENT, texts.SEND_FAILED
-            details = _clean(step.detail)
+            outcome, title, why = "failed", words.refused, words.failed
+            if asked.shown.action in _ON_FILES and step.detail == str(Changed()):
+                why = texts.FILE_CHANGED
+            else:
+                details = _clean(step.detail)
+    waiting = outcome == "waiting"
+    path = dict(asked.shown.facts).get("path") if asked.shown.action in _ON_FILES else None
+    text, text_label = _new_text(asked, outcome)
     return {
         "number": asked.number,
         "outcome": outcome,
+        "question": words.question if waiting else None,
         "title": title,
         "why": why,
-        "name": visible_only(asked.name),
-        "channel": visible_only(asked.channel),
-        "address": visible_only(asked.address),
-        "text": visible_only(asked.text),
+        "facts": _facts(asked, waiting, now),
+        # `path` is for the address, never to be shown.
+        "file": {"path": path, "name": quoted(path), "there": there(path)} if waiting and path is not None else None,
+        "lost": words.lost if waiting else None,
+        "text": text,
+        "text_label": text_label,
         "details": details,
     }
 
@@ -295,12 +432,38 @@ def _sources(answer: str | None, found: Found) -> list[dict]:
 
 
 def _documents(steps: tuple[Step, ...], there: Callable[[str], bool]) -> list[dict]:
-    """The Created documents of a request, once each; `path` is for the address, never to be shown."""
-    paths = dict.fromkeys(s.document for s in steps if s.document is not None)
-    return [{"name": visible_only(path), "path": path, "there": there(path)} for path in paths]
+    """The files a request created, replaced or changed, once each; one it then deleted is left to
+    its steps. `path` is for the address, never to be shown.
+    """
+    paths: dict[str, None] = {}
+    for what, path in (s.wrote for s in steps if s.wrote is not None):
+        if what == "deleted":
+            paths.pop(path, None)
+        else:
+            paths[path] = None
+    return [{"name": quoted(path), "path": path, "there": there(path)} for path in paths]
 
 
-def _exchanges(state: ConversationState, there: Callable[[str], bool]) -> list[dict]:
+def _plan(steps: tuple[Step, ...]) -> dict | None:
+    """The Plan as the request last wrote it."""
+    written = next((s.plan for s in reversed(steps) if s.plan is not None), None)
+    if written is None:
+        return None
+    done = sum(todo.status is planning.Status.DONE for todo in written)
+    return {
+        "title": texts.plan_title(done, len(written)),
+        "steps": [
+            {
+                "text": visible_only(todo.text),
+                "status": todo.status.value.lower(),
+                "said": texts.PLAN_STATES[todo.status.value.lower()],
+            }
+            for todo in written
+        ],
+    }
+
+
+def _exchanges(state: ConversationState, there: Callable[[str], bool], now: datetime) -> list[dict]:
     """Each with its Citations checked on what the Conversation had found by then."""
     shown, found, before = [], {}, None
     for exchange in state.exchanges:
@@ -309,16 +472,18 @@ def _exchanges(state: ConversationState, there: Callable[[str], bool]) -> list[d
                 found.setdefault(name, set()).update(segments)
         changed = before and exchange.mode and before != exchange.mode
         shown.append({
-            **_exchange(exchange, exchange.limits or state.limits, found, there),
+            **_exchange(exchange, exchange.limits or state.limits, found, there, now),
             "mode_changed": visible_only(texts.mode_name(exchange.mode)) if changed else None,
         })
         before = exchange.mode
     return shown
 
 
-def _exchange(exchange: Exchange, limits: Limits, found: Found, there: Callable[[str], bool]) -> dict:
+def _exchange(
+    exchange: Exchange, limits: Limits, found: Found, there: Callable[[str], bool], now: datetime
+) -> dict:
     steps = read_steps(exchange)
-    by_key = {s.key: s for s in steps if s.tool == "send_message"}
+    by_key = {s.key: s for s in steps}
     stopped = answer = details = None
     if exchange.ended:
         stopped, answer, details = _outcome(exchange, limits, bool(steps))
@@ -327,12 +492,13 @@ def _exchange(exchange: Exchange, limits: Limits, found: Found, there: Callable[
         "attachments": [visible_only(name) for name in exchange.attachments],
         "kept": exchange.protected and exchange.failure is None,  # a failed request is never kept
         "notice": _notice(exchange),
+        "plan": _plan(steps),
         "steps": [
             {"status": s.status, "text": visible_only(s.text), "detail": _clean(s.detail)}
             for s in steps
         ],
         "steps_title": _clean(_title(steps)),
-        "messages": [_message(a, by_key.get((a.turn, a.position))) for a in exchange.asked],
+        "asked": [_asked(a, by_key.get((a.turn, a.position)), there, now) for a in exchange.asked],
         "stopped": stopped,
         "answer": _clean(answer),
         "documents": _documents(steps, there),
@@ -493,6 +659,12 @@ def _runs(known: Known | None) -> dict:
     }
 
 
+def _recorded(call: ToolCall, text: str) -> str:
+    """Word for word: a call that writes names its file here too, and no two names may read the same."""
+    writes = call.name in _WRITING or call.name == documents.NAME
+    return spelled_out(text, keep="\n\t") if writes else visible_only(text)
+
+
 def trace(run: AgentRun) -> dict:
     """A recorded Run Turn by Turn, as the page shows it when opened."""
     return {
@@ -503,9 +675,9 @@ def trace(run: AgentRun) -> dict:
                 "calls": [
                     {
                         "name": visible_only(call.name),
-                        "arguments": visible_only(call.arguments),
+                        "arguments": _recorded(call, call.arguments),
                         "status": texts.STATUS_LINES[outcome.status] if outcome else None,
-                        "outcome": visible_only(outcome.message["content"]) if outcome else None,
+                        "outcome": _recorded(call, outcome.message["content"]) if outcome else None,
                     }
                     for call, outcome in _with_outcomes(turn)
                 ],
@@ -559,19 +731,20 @@ def _pending_and_waiting(state: ConversationState) -> tuple[dict | None, list[di
     asked = state.pending
     if asked is None:
         return None, []
-    exchange = len(state.exchanges) - 1
-    name = visible_only(asked.name)
-    words = name.split()
-    button = texts.send_button(words[0] if words else None)
+    words = _words(asked)
+    text, text_label = _new_text(asked, "waiting")
     return (
-        {"number": asked.number, "name": name, "button": button},
-        [
-            {
-                "title": visible_only(texts.message_to(asked.name)),
-                "text": visible_only(asked.text),
-                "exchange": exchange,
-            }
-        ],
+        {
+            "number": asked.number,
+            "yes": words.yes,
+            "no": words.no,
+            "said": texts.waits(words.line),
+            "leaving": words.leaving,
+            "hold": words.hold,
+            "heading": words.heading,
+        },
+        # An empty new text is said in its place.
+        [{"title": words.line, "text": text if text is not None else text_label, "exchange": len(state.exchanges) - 1}],
     )
 
 
@@ -623,12 +796,13 @@ def page(
     """
     views, earlier = _came_of(state), _earlier(state.earlier)
     pending, waiting = _pending_and_waiting(state)
+    now = now or datetime.now().astimezone()
     return {
         "id": state.id,
         "working": state.working,
         "unsaved": state.unsaved,
         "kept": state.kept,
-        "exchanges": _exchanges(state, there),
+        "exchanges": _exchanges(state, there, now),
         "saved": _saved(state, known),
         "pending": pending,
         "waiting": waiting,
@@ -636,6 +810,6 @@ def page(
         "outbox": {**views["outbox"], "earlier": earlier["outbox"]},
         "memory": _memory(known),
         "knowledge": _knowledge(Indexed() if known is None else known.indexed),
-        "files": _files(folder, listing, now or datetime.now().astimezone()),
+        "files": _files(folder, listing, now),
         "runs": _runs(known),
     }

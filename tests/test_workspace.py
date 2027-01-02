@@ -1,18 +1,22 @@
-"""The Workspace of an Owner: paths that cannot leave, and nothing replaced."""
+"""The Workspace of an Owner: paths that cannot leave, and nothing replaced or deleted unseen."""
 
 from __future__ import annotations
 
 import errno
 import os
 import stat
+import time
 from contextlib import contextmanager
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
 from iris.config import load_settings
 from iris.workspace import workspace
 from iris.workspace.workspace import (
+    Changed,
+    Entry,
     Listing,
     NameTaken,
     OutsideWorkspace,
@@ -152,8 +156,6 @@ def test_nothing_is_replaced(ws, kind):
     before = disk(ws.folder), taken.lstat()
 
     with pytest.raises(NameTaken, match="taken.pdf"):
-        ws.check_free("taken.pdf")
-    with pytest.raises(NameTaken, match="taken.pdf"):
         ws.create("taken.pdf", b"new")
 
     assert (disk(ws.folder), taken.lstat()) == before
@@ -163,8 +165,15 @@ def test_nothing_is_replaced(ws, kind):
 
 
 def test_a_name_taken_in_the_meantime(ws, monkeypatch):
-    ws.create("a.pdf", b"old")
-    monkeypatch.setattr(Workspace, "check_free", lambda self, path: None)
+    ws.create("other.pdf", b"other")
+    write_new_whole = workspace.write_new_whole
+
+    def meanwhile(path, data):
+        if path.name == "a.pdf":
+            path.write_bytes(b"old")
+        write_new_whole(path, data)
+
+    monkeypatch.setattr(workspace, "write_new_whole", meanwhile)
 
     with pytest.raises(NameTaken, match="a.pdf"):
         ws.create("a.pdf", b"new")
@@ -372,7 +381,7 @@ def test_a_file_that_cannot_be_read_hides_no_other(ws, monkeypatch, folder, aske
 def test_what_is_left_out_on_purpose_is_not_missing(ws):
     """Hidden files, links whatever their name, and the lock files of Office."""
     ws.create("a.pdf", b"x")
-    ws.create(".~a.pdf", b"x")
+    (ws.folder / ".~a.pdf").write_bytes(b"x")
     ws.create("sub/b.docx", b"x")
     for lock in ("~$a.docx", "sub/~$b.docx"):  # Word has the document open
         (ws.folder / lock).write_bytes(b"x")
@@ -418,3 +427,334 @@ def test_no_document_where_another_thing_has_the_name_of_the_mark(ws, kind):
         ws.create("sub/a.pdf", b"x")
 
     assert disk(ws.folder) == before
+
+
+def test_look(ws):
+    assert ws.look("relazioni/a.md") is None
+    assert not ws.folder.exists()
+
+    ws.create("relazioni/a.md", b"abc")
+    seen = ws.look("./relazioni//a.md")
+
+    assert (seen.path, seen.size) == ("relazioni/a.md", 3)
+    assert seen.modified.timestamp() == pytest.approx((ws.folder / "relazioni/a.md").stat().st_mtime)
+    assert str((ws.folder / "relazioni/a.md").stat().st_ino) not in repr(seen)
+    with pytest.raises(AttributeError):
+        seen.path = "b.md"
+    assert ws.look("nuova/a.md") is None
+
+
+@pytest.fixture
+def linked(ws):
+    """A Workspace with a file, a folder, and links to them that stay inside."""
+    ws.create("appunti.md", b"abc")
+    ws.create("relazioni/marzo.md", b"marzo")
+    (ws.folder / "link.md").symlink_to(ws.folder / "appunti.md")
+    (ws.folder / "scorciatoia").symlink_to(ws.folder / "relazioni")
+    (ws.folder / "vuoto.md").symlink_to(ws.folder / "missing.md")
+    (ws.folder / "mark.md").symlink_to(ws.folder / ".iris")
+    os.mkfifo(ws.folder / "pipe")
+    return ws
+
+
+@pytest.mark.parametrize(
+    "path, told",
+    [
+        ("../a.md", "not a path of the workspace"),
+        ("/etc/hosts", "not a path of the workspace"),
+        (".", "not a path of the workspace"),
+        (".iris", "hidden"),
+        ("relazioni/.nascosto", "hidden"),
+        (".cartella/a.md", "hidden"),
+        ("relazioni/~$marzo.docx", "hidden"),
+        ("relazioni", "folder"),
+        ("link.md", "through a link"),
+        ("vuoto.md", "through a link"),
+        ("scorciatoia/marzo.md", "through a link"),
+        ("scorciatoia/nuovo.md", "through a link"),
+        ("appunti.md/a.md", "not a folder"),
+        ("pipe", "not a file"),
+    ],
+)
+def test_what_cannot_be_looked_at_to_be_written(linked, path, told):
+    before = disk(linked.folder)
+    with pytest.raises(WorkspaceError, match=told) as failed:
+        linked.look(path)
+    assert str(linked.folder) not in str(failed.value)
+    assert disk(linked.folder) == before
+
+
+@pytest.mark.parametrize("path", ["scorciatoia/nuovo.md", "scorciatoia/marzo.md", ".nascosto", "sub/~$a.md"])
+def test_nothing_is_created_through_a_link_or_hidden(linked, path):
+    before = disk(linked.folder)
+    with pytest.raises(WorkspaceError, match="through a link|hidden"):
+        linked.create(path, b"x")
+    assert disk(linked.folder) == before
+
+
+def test_no_look_on_the_read_only_view_nor_beside_a_foreign_mark(ws):
+    with pytest.raises(ReadOnlyWorkspace):
+        ws.read_only().look("a.md")
+    assert not ws.folder.exists()
+
+    ws.folder.mkdir(parents=True)
+    (ws.folder / ".iris").write_bytes(b"of another program")
+    with pytest.raises(WorkspaceError, match=r'"\.iris"'):
+        ws.look("a.md")
+
+
+def test_a_workspace_reached_through_a_link(tmp_path):
+    (tmp_path / "altrove").mkdir()
+    (tmp_path / "files").symlink_to(tmp_path / "altrove")
+    ws = Workspace.for_user("anna", root=tmp_path / "files")
+    ws.create("sub/a.md", b"abc")
+
+    ws.replace(ws.look("sub/a.md"), b"de")
+    assert ws.read("sub/a.md", 10) == b"de"
+    assert ws.entries("sub") == [Entry("a.md", False, 2)]
+    ws.delete(ws.look("sub/a.md"))
+    assert ws.look("sub/a.md") is None
+
+
+def rewritten(path):
+    before = path.stat()
+    time.sleep(0.02)  # a kernel with coarse times would give the same change time
+    path.write_bytes(b"new")
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+
+def removed(path):
+    path.unlink()
+
+
+def swapped(path):
+    other = path.with_name("other")
+    other.write_bytes(b"new")
+    os.replace(other, path)
+
+
+def now_a_link(path):
+    path.rename(path.with_name("moved.md"))
+    path.symlink_to(path.with_name("moved.md"))
+
+
+def folder_now_a_link(path):
+    path.parent.rename(path.parent.with_name("moved"))
+    path.parent.symlink_to(path.parent.with_name("moved"))
+
+
+def contents(folder):
+    return {name: (folder / name).read_bytes() for name in disk(folder) if (folder / name).is_file()}
+
+
+@pytest.mark.parametrize("change", [rewritten, removed, swapped, now_a_link, folder_now_a_link])
+@pytest.mark.parametrize("how", ["replace", "delete"])
+def test_only_the_file_that_was_seen(ws, change, how):
+    ws.create("sub/a.md", b"old")
+    seen = ws.look("sub/a.md")
+    change(ws.folder / "sub/a.md")
+    before = disk(ws.folder), contents(ws.folder)
+
+    with pytest.raises(Changed) as failed:
+        ws.replace(seen, b"mine") if how == "replace" else ws.delete(seen)
+
+    assert str(failed.value) == str(Changed())
+    assert (disk(ws.folder), contents(ws.folder)) == before
+
+
+@pytest.mark.parametrize("permissions", [0o600, 0o640])
+def test_replace_and_delete(ws, permissions):
+    ws.create("sub/a.md", b"old")
+    path = ws.folder / "sub/a.md"
+    path.chmod(permissions)
+
+    assert ws.replace(ws.look("sub/a.md"), b"newer") == "sub/a.md"
+    assert (path.read_bytes(), mode(path)) == (b"newer", permissions)
+    assert disk(ws.folder) == [".iris", "sub", "sub/a.md"]
+
+    assert ws.delete(ws.look("sub/a.md")) is None
+    assert disk(ws.folder) == [".iris", "sub"]
+
+
+def test_nothing_replaced_or_deleted_on_the_read_only_view(ws):
+    ws.create("a.md", b"old")
+    seen = ws.look("a.md")
+    with pytest.raises(ReadOnlyWorkspace):
+        ws.read_only().replace(seen, b"new")
+    with pytest.raises(ReadOnlyWorkspace):
+        ws.read_only().delete(seen)
+    assert (ws.folder / "a.md").read_bytes() == b"old"
+
+
+def test_a_change_made_while_the_new_file_is_written(ws, monkeypatch):
+    ws.create("a.md", b"old")
+    seen = ws.look("a.md")
+    fdopen = os.fdopen
+
+    def meanwhile(handle, *how):
+        swapped(ws.folder / "a.md")
+        return fdopen(handle, *how)
+
+    monkeypatch.setattr(os, "fdopen", meanwhile)
+    with pytest.raises(Changed):
+        ws.replace(seen, b"mine")
+
+    assert (ws.folder / "a.md").read_bytes() == b"new"
+    assert disk(ws.folder) == [".iris", "a.md"]
+
+
+@pytest.mark.parametrize("stop", [KeyboardInterrupt(), OSError(errno.ENOSPC, "No space left on device", "/secret")])
+@pytest.mark.parametrize("how", ["create", "replace"])
+def test_a_write_interrupted_half_way(ws, monkeypatch, stop, how):
+    ws.create("a.md", b"old")
+    seen = ws.look("a.md")
+
+    class Half:
+        def __init__(self, handle, _):
+            self.handle = handle
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *error):
+            os.close(self.handle)
+
+        def write(self, data):
+            os.write(self.handle, data[:1])
+            raise stop
+
+    monkeypatch.setattr(os, "fdopen", Half)
+    with pytest.raises(KeyboardInterrupt if isinstance(stop, KeyboardInterrupt) else WorkspaceError) as failed:
+        ws.create("b.md", b"new") if how == "create" else ws.replace(seen, b"new")
+
+    assert "/secret" not in str(failed.value)
+    assert disk(ws.folder) == [".iris", "a.md"]
+    assert (ws.folder / "a.md").read_bytes() == b"old"
+    assert [file.path for file in ws.files(10).files] == ["a.md"]
+
+
+def test_a_disk_without_hard_links(ws, monkeypatch):
+    def refused(source, link):
+        raise PermissionError(errno.EPERM, "Operation not permitted", str(source))
+
+    monkeypatch.setattr(os, "link", refused)
+    ws.create("a.md", b"old")
+    with pytest.raises(NameTaken):
+        ws.create("a.md", b"new")
+
+    assert (ws.folder / "a.md").read_bytes() == b"old"
+
+
+def test_a_replacement_marks_the_folder_the_person_filled(ws):
+    ws.folder.mkdir(parents=True)
+    (ws.folder / "a.md").write_bytes(b"of the person")
+    assert not workspace.in_a_workspace(ws.folder)
+
+    ws.replace(ws.look("a.md"), b"of IRIS")
+
+    assert workspace.in_a_workspace(ws.folder)
+    assert disk(ws.folder) == [".iris", "a.md"]
+
+
+@pytest.mark.parametrize("kind", ["file", "folder", "link"])
+def test_nothing_is_touched_beside_a_foreign_mark(ws, kind):
+    ws.folder.mkdir(parents=True)
+    (ws.folder / "a.md").write_bytes(b"of the person")
+    seen = ws.look("a.md")  # the foreign thing comes after
+    mark = ws.folder / ".iris"
+    if kind == "file":
+        mark.write_bytes(b"of another program")
+    elif kind == "folder":
+        mark.mkdir()
+    else:
+        mark.symlink_to(ws.folder / "missing")
+    before = disk(ws.folder)
+
+    for write in (lambda: ws.create("b.md", b"x"), lambda: ws.replace(seen, b"x")):
+        with pytest.raises(WorkspaceError, match=r'"\.iris"'):
+            write()
+
+    assert disk(ws.folder) == before
+    assert (ws.folder / "a.md").read_bytes() == b"of the person"
+
+
+def test_read(linked):
+    for view in (linked, linked.read_only()):
+        assert view.read("appunti.md", 3) == b"abc"
+        assert view.read("link.md", 100) == b"abc"
+        assert view.read("scorciatoia/marzo.md", 100) == b"marzo"
+
+
+@pytest.mark.parametrize(
+    "path, told",
+    [
+        ("appunti.md", "larger than 2 bytes"),
+        (".iris", "hidden"),
+        ("mark.md", "hidden"),
+        ("relazioni/~$a.docx", "hidden"),
+        ("relazioni", "folder"),
+        ("missing.md", "no such file"),
+        ("vuoto.md", "no such file"),
+        ("appunti.md/a", "no such file"),
+        ("pipe", "not a file"),
+        ("../a.md", "not a path of the workspace"),
+    ],
+)
+def test_what_cannot_be_read(linked, path, told):
+    with pytest.raises(WorkspaceError, match=told) as failed:
+        linked.read(path, 2)
+    assert str(linked.folder) not in str(failed.value)
+
+
+def test_entries(linked):
+    (linked.folder / ".nascosto").write_bytes(b"x")
+    (linked.folder / "~$a.docx").write_bytes(b"x")
+
+    for view in (linked, linked.read_only()):
+        expected = [Entry("appunti.md", False, 3), Entry("relazioni", True, None)]
+        assert view.entries() == view.entries(".") == view.entries("") == expected
+        assert view.entries("relazioni") == view.entries("scorciatoia") == [Entry("marzo.md", False, 5)]
+
+
+@pytest.mark.parametrize(
+    "path, told",
+    [
+        ("appunti.md", "a file, not a folder"),
+        ("missing", "no such folder"),
+        ("pipe", "not a folder"),
+        (".cartella", "hidden"),
+        ("..", "not a path of the workspace"),
+    ],
+)
+def test_no_entries(linked, path, told):
+    with pytest.raises(WorkspaceError, match=told) as failed:
+        linked.entries(path)
+    assert str(linked.folder) not in str(failed.value)
+
+
+def test_a_workspace_not_there_has_no_entries(ws, tmp_path):
+    assert ws.entries() == []
+    with pytest.raises(WorkspaceError, match="no such folder"):
+        ws.entries("sub")
+    assert not (tmp_path / "files").exists()
+
+
+def test_a_folder_name_the_disk_refuses_is_told_without_its_place(ws, tmp_path, monkeypatch):
+    """As Python 3.12 does, which raises where later ones answer that it is no link."""
+    ws.create("a.md", b"x")
+
+    def refused(path):
+        raise OSError(errno.ENAMETOOLONG, "File name too long", str(path))
+
+    monkeypatch.setattr(Path, "is_symlink", refused)
+    before = disk(tmp_path)
+    for write in (lambda path: ws.look(path), lambda path: ws.create(path, b"x")):
+        with pytest.raises(WorkspaceError) as failed:
+            write("x" * 300 + "/a.md")
+        assert str(tmp_path) not in str(failed.value)
+    assert disk(tmp_path) == before
+
+
+def test_entries_judge_a_name_as_the_files_do(ws):
+    ws.create("sub/~nota.md", b"x")  # "~" means something only at the start of a path
+    assert [entry.name for entry in ws.entries("sub")] == [file.path.split("/")[-1] for file in ws.files(10).files]

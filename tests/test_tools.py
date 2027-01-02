@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from iris.gates.approval import description
 from iris.mock_backend.store import Store
 from iris.schemas.llm import ToolCall
 from iris.schemas.tools import RiskLevel
@@ -145,7 +146,10 @@ def test_unknown_recipient_and_channel(store, registry):
 
 
 def _preview(registry, **arguments):
-    return registry.preview(call("send_message", **arguments))
+    """What the terminal shows of a message."""
+    asked = call("send_message", **arguments)
+    assert registry.check(asked) is None
+    return description(asked, registry.effect(asked))
 
 
 def test_preview(registry):
@@ -202,14 +206,18 @@ def test_find_recipient_finds_the_contact_by_name():
     )
 
 
-def test_effect_is_the_contact_and_the_text_as_the_outbox_keeps_it():
-    from iris.tools.send_message import effect
+def test_resolve_shows_the_contact_and_the_text_as_the_outbox_keeps_it():
+    from iris.tools.send_message import make
 
     store = Store()
-    contact, text = effect(store, "marta", "  Arrivo alle 8 \n")
-    assert (contact.name, text) == ("Marta Rossi", "Arrivo alle 8")
-    assert store.add_message(contact.id, "  Arrivo alle 8 \n").text == text
-    assert effect(store, "marta", "Ciao", contact.channel)[0] == contact
+    before = store.snapshot()
+    effect = make(store).resolve("marta", "  Arrivo alle 8 \n")
+    facts = dict(effect.shown.facts)
+    assert (effect.shown.action, facts["name"], effect.shown.text) == ("send_message", "Marta Rossi", "Arrivo alle 8")
+    assert (facts["channel"], facts["address"]) == ("telegram", "@marta_rossi")
+    assert store.snapshot() == before  # nothing is changed before the call runs
+    sent = json.loads(effect.run())["sent"]
+    assert (sent["name"], sent["text"]) == ("Marta Rossi", "Arrivo alle 8")
 
 
 def test_find_recipient_raises_for_unknown_and_ambiguous_names():

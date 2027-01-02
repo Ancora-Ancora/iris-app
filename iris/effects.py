@@ -6,6 +6,7 @@ from pathlib import Path
 
 from iris.harness.problems import one_line
 from iris.harness.tool_turn import Outcome
+from iris.schemas.effect import FileChange
 from iris.schemas.run import Turn
 from iris.schemas.text import visible_only
 
@@ -25,17 +26,17 @@ def effect_lines(before: dict, after: dict) -> list[str]:
     return [one_line(line) for line in lines]
 
 
-def print_effects(before: dict, after: dict, *, kept: bool = False, documents: Sequence[Path] = ()) -> None:
-    """The simulated effects and, apart, the documents created, which are real files."""
+def print_effects(before: dict, after: dict, *, kept: bool = False, files: Sequence[FileChange] = ()) -> None:
+    """The simulated effects and, apart, what was done to the files, which are real."""
     lines = effect_lines(before, after)
     if lines:
         where = "kept on this computer" if kept else "not kept"
         print(f"[effects, simulated and {where}]", file=sys.stderr)
         for line in lines:
             print(f"  {line}", file=sys.stderr)
-    elif not documents:
+    elif not files:
         print("[no effects]", file=sys.stderr)
-    print_documents(documents)
+    print_files(files)
 
 
 def path_shown(path: Path) -> str:
@@ -43,12 +44,27 @@ def path_shown(path: Path) -> str:
     return visible_only(str(path)).replace("\n", " ").replace("\t", " ")
 
 
-def print_documents(documents: Sequence[Path]) -> None:
-    if not documents:
+def file_lines(files: Sequence[FileChange]) -> list[str]:
+    """One line for each file, in the order of its first change, with everything that was done to it."""
+    done: dict[Path, list[str]] = {}
+    for change in files:
+        what = done.setdefault(change.path, [])
+        if change.what not in what:
+            what.append(change.what)
+    return [f"{path_shown(path)}: {_listed(what)}" for path, what in done.items()]
+
+
+def _listed(words: list[str]) -> str:
+    *first, last = words
+    return f"{', '.join(first)} and {last}" if first else last
+
+
+def print_files(files: Sequence[FileChange]) -> None:
+    if not files:
         return
-    print("[documents created, real files on this computer]", file=sys.stderr)
-    for path in documents:
-        print(f"  {path_shown(path)}", file=sys.stderr)
+    print("[files of the workspace, real files on this computer]", file=sys.stderr)
+    for line in file_lines(files):
+        print(f"  {line}", file=sys.stderr)
 
 
 def turn_line(turn: Turn) -> str:
