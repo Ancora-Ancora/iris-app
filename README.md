@@ -531,10 +531,13 @@ Demo of the page: the same page with a simulated model, so it needs no key and n
   a note, a reminder first refused and then set, a message that you are asked to send (the answer
   follows your choice), searches until the limit, a model that does not answer, a long story, a note
   and a message in the same Turn; then something to remember, a question on the documents, one on a
-  table, a summary in PDF (asked again, its name is taken), and any text with an image or a PDF attached: a PDF is read and
-  cited, of an image only the name is told. The documents created are in a folder thrown away at the
-  end. Any other text gets an answer that says it is simulated. Each step takes a second, so that it
-  can be followed.
+  table, a summary in PDF (asked again, you are asked before it is replaced), and any text with an image
+  or a PDF attached: a PDF is read and cited, of an image only the name is told. Any other text gets an
+  answer that says it is simulated. Each step takes a second, so that it can be followed.
+- Four requests work on files: a file written with no question, that same file replaced and then
+  deleted, each only with your yes, and a task with a Plan (`plan.md`) that ends in a PDF (asked
+  again, you are asked before its two files are replaced). The answer follows your choice and what
+  happened. Files are in a folder thrown away at the end.
 - One request loads a Skill: the shopping list in `personal`, the minutes of a meeting in
   `professional`. Pass to the other Mode in `Impostazioni` and send it again: the other Skill is loaded
   and the answer is written in the way of that Mode. The demo starts in `personal` whatever your
@@ -886,6 +889,7 @@ yet run.
 | 09-deep-agent-skills R4 / AC3, AC4 | the request names the Skills; instructions and resources only when loaded | `iris/skills/`, `iris/tools/load_skill.py`, `iris/modes.py`, `iris/harness/deep_agent.py` | `tests/test_agent_hello.py` (`test_a_skill_is_loaded_only_when_asked_for`, `test_a_request_that_needs_no_skill_holds_no_instructions`), `tests/test_skills.py`, `tests/test_deep_agent.py`, `evals/08-lista-della-spesa.json`, `evals/09-promemoria-senza-skill.json` |
 | 09-deep-agent-skills R6 / AC9, page | `Impostazioni` shows the Modes and changes that of the open Conversation; the choice is kept, and `--mode` or `IRIS_MODE` wins over it | `iris/web/`, `iris/kept.py`, `iris/live_conversation.py` | `tests/test_web_server.py`, `tests/test_web_view.py`, `tests/test_web_static.py`, `tests/test_web_command.py`, `tests/test_web_saved.py`, `tests/test_kept.py` |
 | Page demo, Modes | the demo of the page loads a Skill and answers in the way of the Mode in use | `iris/demo_pagina.py` | `tests/test_demo_pagina.py` |
+| Page demo, files | the demo of the page writes, replaces and deletes a file, each change with its question, and follows a Plan that ends in a document | `iris/demo_pagina.py` | `tests/test_demo_pagina.py` |
 | Modes demo | `iris.demo_modi` with a scripted model: what the model receives in each Mode, and what naming the Skills saves | `iris/demo_modi.py` | `tests/test_demo_modi.py` |
 | Files demo | `iris.demo_file` with a scripted model: a file created with no question, a replacement denied and one approved, a deletion, a path that leads outside, a task with its Plan that ends in a document | `iris/demo_file.py` | `tests/test_demo_file.py` |
 | 09-deep-agent-skills R11, page | the question before a file is replaced or deleted and its outcome; the Plan of a request; the files under its answer; a step for each file Tool | `iris/web/view.py`, `iris/web/texts.py`, `iris/web/static/` | `tests/test_web_view.py`, `tests/test_web_files.py`, `tests/test_web_static.py` |
