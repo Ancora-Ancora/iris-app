@@ -19,7 +19,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 from iris.harness.problems import quoted
-from iris.planning.todos import is_plan
+from iris.planning.todos import is_plan, takes_its_name
 from iris.schemas.effect import Effect, FileChange, Shown
 from iris.schemas.text import is_blank
 from iris.schemas.tools import RiskLevel, ToolError, ToolSpec
@@ -138,6 +138,15 @@ def one_line_name(name: str) -> None:
         raise ToolError("the name is on one line, without control characters")
 
 
+def not_in_place_of_the_plan(path: str) -> None:
+    """For a file about to be made: its folders are made too, and one named as the Plan would keep it out."""
+    if takes_its_name(path):
+        raise ToolError(
+            "plan.md, by whatever capitals, is the name of your plan, which only write_todos writes: "
+            "no folder is made with that name, choose another one"
+        )
+
+
 def _not_the_plan(path: str) -> None:
     """Before anything is asked: only `write_todos` writes the Plan."""
     if is_plan(path):
@@ -184,6 +193,7 @@ class _WriteFile:
 
         if seen is None:
             one_line_name(path)  # a file of the person with such a name may still be replaced
+            not_in_place_of_the_plan(path)
             return Effect(create)
 
         def replace() -> str:

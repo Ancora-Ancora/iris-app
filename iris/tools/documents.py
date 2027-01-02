@@ -10,7 +10,7 @@ from iris.harness.typeset import NotDrawable, typeset
 from iris.schemas.effect import Effect, FileChange
 from iris.schemas.text import is_blank
 from iris.schemas.tools import RiskLevel, ToolError, ToolSpec
-from iris.tools.files import one_line_name, shown_file
+from iris.tools.files import not_in_place_of_the_plan, one_line_name, shown_file
 from iris.workspace.workspace import NotAFile, ThroughLink, Workspace, WorkspaceError
 
 NAME = "crea_documento"
@@ -71,6 +71,7 @@ class _CreaDocumento:
             return self._write("created", lambda: self._workspace.create(path, data))
 
         if seen is None:
+            not_in_place_of_the_plan(path)
             return Effect(create)
 
         def replace() -> str:

@@ -62,8 +62,18 @@ _LINE = re.compile(r"- \[([ x])\] (.+) \(([^()]+)\)")
 def is_plan(path: str) -> bool:
     """Whether a write by this path would be one of the Plan, on any disk."""
     parts = Path(path).parts
+    return len(parts) == 1 and _is_its_name(parts[0])
+
+
+def takes_its_name(path: str) -> bool:
+    """Whether a file made by this path would need a folder where the Plan is to be."""
+    parts = Path(path).parts
+    return len(parts) > 1 and _is_its_name(parts[0])
+
+
+def _is_its_name(name: str) -> bool:
     # Some disks ignore capitals, and those of Windows drop the dots and spaces at the end of a name.
-    return len(parts) == 1 and unicodedata.normalize("NFC", parts[0]).rstrip(" .").casefold() == PLAN
+    return unicodedata.normalize("NFC", name).rstrip(" .").casefold() == PLAN
 
 
 def as_text(todos: list[Todo]) -> str:

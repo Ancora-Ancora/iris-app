@@ -190,6 +190,31 @@ def test_the_name_is_refused_before_there_is_a_plan(ws):
     assert not ws.folder.exists()
 
 
+@pytest.mark.parametrize("folder", ["plan.md", "Plan.MD", "./plan.md", "plan.md.", "plan.md/sub"])
+def test_no_other_tool_makes_a_folder_with_the_name_of_the_plan(ws, folder):
+    desk = Desk(ws)
+
+    for done in (
+        desk("write_file", path=f"{folder}/x.md", content="mio"),
+        desk("crea_documento", markdown="# Mio", formato="pdf", nome=f"{folder}/x"),
+    ):
+        assert "write_todos" in done.error
+
+    assert not ws.folder.exists() and desk.gate.asked == []
+    assert desk.plan(*THREE).error is None
+
+
+def test_a_folder_of_the_person_with_the_name_of_the_plan_is_still_used(ws):
+    desk = Desk(ws)
+    desk("write_file", path="a.md", content="x")
+    (ws.folder / "plan.md").mkdir()
+    (ws.folder / "plan.md" / "x.md").write_text("della persona")
+
+    assert desk("edit_file", path="plan.md/x.md", old="della", new="di una").error is None
+    assert desk("write_file", path="plan.md/x.md", content="nuovo").error is None
+    assert desk("delete_file", path="plan.md/x.md").error is None
+
+
 def test_the_plan_is_read_and_the_same_name_elsewhere_is_free(ws):
     """After a compaction or a Restart the file alone has every step as last written."""
     desk = Desk(ws)
