@@ -228,8 +228,8 @@ def create_app(
 ) -> FastAPI:
     """The application that serves the page of `live` at `port` of this computer.
 
-    `files` keeps what the page attaches, `workspace` holds the documents created: both must be
-    those `live` was given. `settings` say where the Modes are: without them none can be chosen.
+    `files` keeps what the page attaches, `workspace` holds the files IRIS reads and writes, the
+    documents it creates among them: both must be those `live` was given. `settings` say where the Modes are: without them none can be chosen.
     """
     app = _ProtectedApp(port)
     app.mount("/static", StaticFiles(directory=_STATIC))

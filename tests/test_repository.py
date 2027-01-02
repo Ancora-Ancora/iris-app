@@ -51,7 +51,7 @@ def test_commands_of_the_loop_name_no_vendor():
 
 def test_the_folder_of_the_files_is_said_to_hold_the_created_documents():
     example = " ".join((ROOT / ".env.example").read_text(encoding="utf-8").replace("\n# ", " ").split())
-    assert "Files attached to a request and documents IRIS creates" in example
+    assert "The files IRIS reads and writes, among them the Attachments and the Created documents" in example
     guide = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
     # The folder holds more than what IRIS creates, and both guides say so.
     assert (
