@@ -14,6 +14,7 @@ from iris.harness.tokens import message_tokens, tools_tokens
 from iris.harness.tool_turn import handle_calls
 from iris.mock_backend.store import Store
 from iris.modes import Mode
+from iris.planning import todos
 from iris.schemas.context import ContextBudgetExceeded, ContextPolicy, Message
 from iris.schemas.llm import LLMResponse, ToolCall, Usage
 from iris.schemas.run import AgentRun, StopReason, Turn
@@ -597,3 +598,39 @@ def test_a_file_replaced_or_deleted_stays_word_for_word_and_one_created_does_not
     assert kept == {"call-0", "call-1", "call-2", "call-3"}
     assert any("replaced-by-text" in str(message.tool_calls) for message in sent)
     assert not any("created-text" in str(message.tool_calls) for message in sent)
+
+
+def test_the_plan_is_read_again_after_a_compaction(tmp_path):
+    workspace = Workspace.for_user("a", root=tmp_path / "files")
+    registry = ToolRegistry()
+    for spec, fn in files.make(workspace):
+        registry.register(spec, fn)
+    registry.register(todos.SPEC, todos.make(workspace))
+
+    def performed(index: int, name: str, **arguments) -> Turn:
+        calls = [ToolCall(f"plan-{index}", name, json.dumps(arguments))]
+        (outcome,) = handle_calls(calls, "tool_calls", registry, ApprovalGate(registry, lambda description: False))
+        assert outcome.result.error is None
+        return Turn(index, calls, [outcome.result], None)
+
+    def plan(*steps: tuple[str, str]) -> list[dict]:
+        return [{"text": text, "status": status} for text, status in steps]
+
+    first = plan(("Gather the bills", "IN_PROGRESS"), ("Sum them", "PENDING"), ("Write the total", "PENDING"))
+    last = plan(("Gather the bills", "DONE"), ("Sum them", "IN_PROGRESS"), ("Write the total", "PENDING"))
+    m = manager(Model(), risk=registry.risk)
+    exchange(m, "first", performed(1, "write_todos", todos=first))
+    exchange(m, "last", performed(2, "write_todos", todos=last))
+    talk(m, 0, 8)
+
+    context = ask(m)
+
+    # Neither list is in the Context any more: only the file has the Plan.
+    assert m.measures.compactions == 1
+    assert "Gather the bills" not in str(context) and "write_todos" not in str(context)
+    read = performed(3, "read_file", path=todos.PLAN).results[0].content
+    assert [line for line in read.split("\n") if line.startswith(("1\t", "2\t", "3\t", "4\t"))][1:] == [
+        "2\t- [x] Gather the bills (fatto)",
+        "3\t- [ ] Sum them (in corso)",
+        "4\t- [ ] Write the total (da fare)",
+    ]

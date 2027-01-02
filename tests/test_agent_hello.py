@@ -174,6 +174,19 @@ def test_deny_without_asking(script, ask, capsys):
     assert "[no effects]" in captured.err
 
 
+def test_deny_without_asking_leaves_the_file_to_be_replaced(script, ask, capsys):
+    path = Workspace.for_user("local").folder / "appunti.md"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"my notes\n")
+    script(calls(("write_file", {"path": "appunti.md", "content": "new notes\n"})), answer("ignored"))
+    assert main(["--nega", "--trace", "Rewrite my notes"]) == 0
+    err = capsys.readouterr().err
+    data, _ = json.JSONDecoder().raw_decode(err[err.index("{") :])
+    assert [r["error"] for r in data["turns"][0]["results"]] == ["DENIED"]
+    assert ask == [] and "stop: denied" in err
+    assert path.read_bytes() == b"my notes\n"
+
+
 def test_call_proposed_after_a_denial_is_shown_as_not_run(script, ask, capsys):
     script(calls(MESSAGE), calls(MESSAGE))
     assert main(["--nega", "Tell Marta"]) == 0

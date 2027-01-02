@@ -397,7 +397,7 @@ def on_files(root, approve: bool = False) -> tuple[TestClient, Workspace]:
     workspace = Workspace.for_user("local", root=root)
     spawn = Answering(approve=approve, timeout=10)
     spawn.live = demo.demo_live(pause=0, spawn=spawn, workspace=workspace)
-    app = create_app(spawn.live, 8700, workspace=workspace)
+    app = create_app(spawn.live, 8700, workspace=workspace, settings=demo.demo_settings())
     return TestClient(app, base_url=HERE, headers={"origin": HERE}), workspace
 
 
@@ -558,7 +558,7 @@ def test_a_task_with_a_plan_leaves_the_person_s_plan_alone(with_workspace):
 @pytest.mark.parametrize("order", [demo.REQUESTS, demo.REQUESTS[::-1], (STORY, *demo.REQUESTS[:5])])
 def test_the_demo_with_a_workspace_summarises_once_the_seven_are_sent(with_workspace, order, mode):
     client, _ = with_workspace
-    assert client.post("/api/mode", json={"conversation": client.get("/api/conversation").json()["id"], "mode": mode})
+    choose(client, mode)
     shown = [send(client, text) for text in order]
     assert any(e["notice"] for e in client.get("/api/conversation").json()["exchanges"])
     assert_no_restart(shown)

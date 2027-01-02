@@ -3,8 +3,8 @@ import json
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from iris.schemas.effect import Effect, Shown
 from iris.mock_backend.store import Store
+from iris.schemas.effect import Effect, Shown
 from iris.schemas.llm import ToolCall
 from iris.schemas.tools import RiskLevel, ToolError, ToolResult, ToolSpec
 from iris.tools import build_registry, files
