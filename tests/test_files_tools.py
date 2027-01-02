@@ -781,6 +781,8 @@ def test_a_file_the_person_named_on_two_lines_is_still_replaced(ws):
         (b"uno\r\ndue\r\n", "uno\ndue\n"),
         (b"uno\r\ndue", "uno\ndue"),
         (b"\xef\xbb\xbf\n\n  uno due \n\n", "uno due"),
+        (b"abc\xe2\x80\x8b", "abc"),  # a zero-width space is not seen
+        (b"\xe2\x80\x8babc\xef\xbb\xbf", "abc"),  # nor is a BOM, wherever it is
     ],
 )
 def test_all_but_the_blank_space_around_is_the_whole_content(ws, content, old):

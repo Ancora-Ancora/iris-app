@@ -21,6 +21,7 @@ from pathlib import Path
 from iris.harness.problems import quoted
 from iris.planning.todos import is_plan
 from iris.schemas.effect import Effect, FileChange, Shown
+from iris.schemas.text import is_blank
 from iris.schemas.tools import RiskLevel, ToolError, ToolSpec
 from iris.tools.registry import Tool
 from iris.workspace.workspace import Listing, Seen, Workspace, WorkspaceError
@@ -397,9 +398,8 @@ def _edited(text: str, old: str, new: str) -> str:
         raise ToolError("the passage is not in the file: give it exactly as the file has it")
     if len(at) > 1:
         raise ToolError("the passage is in the file more than once: give a longer one, that is there once")
-    # All but blank space: `read_file` does not show whether the last line ends, so it is often left out.
-    around = text[: at[0]].removeprefix("\ufeff") + text[at[0] + len(old) :]
-    if not around.strip():
+    # All but what cannot be seen: `read_file` does not show whether the last line ends, so it is often left out.
+    if is_blank(text[: at[0]] + text[at[0] + len(old) :]):
         raise ToolError("the passage is the whole file: write the new text with write_file")
     return text[: at[0]] + new + text[at[0] + len(old) :]
 
