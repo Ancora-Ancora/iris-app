@@ -13,8 +13,10 @@ from iris.harness.turn_controller import TurnController
 from iris.kept import kept_in
 from iris.live_conversation import Closed, LiveConversation, NotSaved, Unsaved
 from iris.schemas.context import ContextPolicy
+from iris.schemas.effect import Shown
 from iris.web.server import create_app
 from iris.web.view import page
+from iris.workspace.workspace import Workspace
 from tests.fakes import Answering
 from tests.modes import a_mode
 
@@ -31,7 +33,7 @@ def path(tmp_path):
     return tmp_path / "iris.sqlite3"
 
 
-def opened(path, *steps, approve=True, controller=None):
+def opened(path, *steps, approve=True, controller=None, workspace=None):
     db = Database(path)
     spawn = Answering(approve=approve, timeout=10)
     provider = ScriptedProvider(steps or [answer("Ciao.")])
@@ -42,6 +44,7 @@ def opened(path, *steps, approve=True, controller=None):
         controller=controller or TurnController(),
         kept=kept_in(db),
         spawn=spawn,
+        workspace=workspace,
     )
     spawn.live.provider = provider
     return spawn.live
@@ -74,6 +77,29 @@ def test_found_again_after_the_server(path, approve):
     assert without_numbers(view["exchanges"]) == without_numbers(before["exchanges"])
     for name in ("records", "outbox"):
         assert view[name] == before[name]
+
+
+def test_questions_on_files_are_found_again(path, tmp_path):
+    workspace = Workspace(tmp_path / "files", "anna")
+    workspace.create("appunti.md", b"SEGRETO di prima")
+    workspace.create("vecchio.md", b"x")
+    replaced = ("write_file", {"path": "appunti.md", "content": "Pane"})
+    first = opened(path, calls(replaced), answer("Fatto."), workspace=workspace)
+    ask(first, "Riscrivi")
+    again = opened(path, calls(("delete_file", {"path": "vecchio.md"})), answer("No."), approve=False, workspace=workspace)
+    again.restart(again.state().id, first.state().id)
+    ask(again, "Cancella")
+    last = opened(path, workspace=workspace)
+    last.restart(last.state().id, again.state().id)
+    asked = [a for e in last.state().exchanges for a in e.asked]
+    assert [(a.shown.action, dict(a.shown.facts)["path"], a.shown.text, a.answer) for a in asked] == [
+        ("replace_file", "appunti.md", "Pane", "yes"),
+        ("delete_file", "vecchio.md", None, "no"),
+    ]
+    assert all(isinstance(a.shown, Shown) for a in asked)
+    record = kept_in(Database(path)).states.read(again.state().id, 1000).record
+    assert "SEGRETO" not in record and str(tmp_path) not in record
+    assert [e["messages"] for e in seen(last)["exchanges"]] == [[], []]
 
 
 def test_going_on_with_a_saved_one(path):

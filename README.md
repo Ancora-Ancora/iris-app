@@ -356,8 +356,8 @@ a text of its own (`crea_documento`) and, before a task of more than two actions
   with its full path and what was done to it (`created`, `replaced`, `changed`, `deleted`), and the chat also says it
   as soon as it is done (`[file created: ...]`).
 - A new file is written without asking, and `edit_file` changes one passage without asking. **Replacing or deleting a
-  file asks you first**, showing which file and, for a replacement, the new text; `--nega` denies. The page cannot ask
-  about files yet: there the replacement or deletion is denied.
+  file asks you first**, showing which file and, for a replacement, the new text; `--nega` denies. The page does not show
+  questions about files yet: there the Run waits and the file stays as it is, until a new conversation or Ctrl-C ends it.
 - **A yes holds for one call, and for the file as it was shown**: if the file changed, was removed or replaced while
   you were deciding, it is left as it is. Between that last comparison and the replacement or deletion there is still
   an instant: what another program writes right then is lost, for no lock would hold a program that does not ask for it.

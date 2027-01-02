@@ -7,12 +7,14 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import cache
+from typing import Annotated, Any
 
-from pydantic import TypeAdapter
+from pydantic import BeforeValidator, TypeAdapter
 
 from iris.harness.database import DatabaseError
 from iris.harness.problems import one_line
 from iris.harness.tool_turn import Outcome
+from iris.schemas.effect import Shown
 from iris.schemas.run import AgentRun, Turn
 
 _MAX_TITLE = 200
@@ -39,16 +41,22 @@ class Answer(StrEnum):
 
 @dataclass(frozen=True)
 class Asked:
-    """A critical message put to the person, as the Outbox would keep it, and their answer."""
+    """A critical call put to the person: what they were shown of it and their answer."""
 
     number: int  # given by the server, never repeated while it runs
     turn: int  # the index of its Turn
     position: int  # of the call in its Turn, from 0
-    name: str
-    channel: str
-    address: str
-    text: str
+    shown: Shown
     answer: Answer
+
+
+def _as_saved_now(record: Any) -> Any:
+    """A question saved when only messages were asked about, in the form of now."""
+    message = ("name", "channel", "address")
+    if not isinstance(record, dict) or "shown" in record or not {*message, "text"} <= record.keys():
+        return record  # of now, or neither: then the validation refuses it
+    facts = [(key, record[key]) for key in message]
+    return {**record, "shown": {"action": "send_message", "facts": facts, "text": record["text"]}}
 
 
 @dataclass(frozen=True)
@@ -71,7 +79,7 @@ class Exchange:
     failure: Failure | None = None
     compacted: bool = False  # the Context was compacted to pursue this request
     restarted: bool = False
-    asked: tuple[Asked, ...] = ()
+    asked: tuple[Annotated[Asked, BeforeValidator(_as_saved_now)], ...] = ()
     current: tuple[Outcome, ...] = ()  # the Turn in progress, in call order
     limits: Limits | None = None  # those its Run had
     attachments: tuple[str, ...] = ()  # the names of the files sent with it

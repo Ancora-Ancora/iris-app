@@ -18,6 +18,7 @@ from iris.schemas.context import ContextPolicy
 from iris.web import server
 from iris.web.server import create_app
 from iris.web.view import page
+from iris.workspace.workspace import Workspace
 from tests.modes import a_mode, own_folders, write_mode
 
 WAIT = 5  # seconds: the most a test with a real thread waits for an event
@@ -683,3 +684,35 @@ def test_an_invalid_decision_is_refused(body):
     assert (response.status_code, response.json()) == (422, {"error": "invalid"})
     live.decide(live.state().id, live.state().pending.number, approve=False)
     assert end(live, threads) == []
+
+
+def test_a_question_on_a_file_is_not_drawn_yet_and_the_page_still_answers(tmp_path):
+    workspace = Workspace(tmp_path / "files", "anna")
+    workspace.create("appunti.md", b"vecchio")
+    threads = []
+
+    def spawn(job):
+        threads.append(threading.Thread(target=job, daemon=True))
+        threads[-1].start()
+
+    replaced = ("write_file", {"path": "appunti.md", "content": "nuovo"})
+    live = LiveConversation(
+        ScriptedProvider([calls(replaced), answer("Fatto.")]), a_mode("You are IRIS."), policy=ContextPolicy(),
+        controller=TurnController(), spawn=spawn, workspace=workspace,
+    )  # fmt: skip
+    client = browser(live)
+    client.post(REQUESTS, json=request_body(live))
+    deadline = time.monotonic() + WAIT
+    while live.state().pending is None:
+        assert time.monotonic() < deadline, "the file was never asked about"
+        time.sleep(0.001)
+    response = client.get(STATE)
+    shown = response.json()
+    assert response.status_code == 200 and shown["working"]
+    assert (shown["pending"], shown["waiting"], shown["exchanges"][0]["messages"]) == (None, [], [])
+    body = {"conversation": shown["id"], "number": live.state().pending.number, "approve": True}
+    assert client.post("/api/decisions", json=body).status_code == 200
+    threads[0].join(WAIT)
+    assert (workspace.folder / "appunti.md").read_bytes() == b"nuovo"
+    ended = client.get(STATE).json()["exchanges"][0]
+    assert ended["messages"] == [] and [s["status"] for s in ended["steps"]] == ["done"]

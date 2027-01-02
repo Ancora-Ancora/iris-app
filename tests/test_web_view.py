@@ -22,6 +22,7 @@ from iris.live_conversation import (
     LiveConversation,
 )
 from iris.schemas.context import ContextPolicy
+from iris.schemas.effect import Shown
 from iris.schemas.llm import LLMResponse, ToolCall, Usage
 from iris.schemas.run import AgentRun, StopReason, Turn
 from iris.schemas.text import visible_only
@@ -66,7 +67,8 @@ def live(provider, *, policy=ContextPolicy(), controller=None) -> LiveConversati
 
 def message_asked(turn, position, name, channel, address, text, *, number=1, answer=Answer.NO):
     """A message put to the person, by default denied."""
-    return Asked(number, turn, position, name, channel, address, text, answer)
+    facts = (("name", name), ("channel", channel), ("address", address))
+    return Asked(number, turn, position, Shown("send_message", facts, text), answer)
 
 
 def shown(conversation, *requests):

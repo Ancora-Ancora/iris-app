@@ -196,10 +196,12 @@ an empty value counts as unset. See `README.md`.
   nothing else, and `RubricJudge` is the only judge. `EvalSuite` knows only a function from a case to its
   Run. Never change IRIS just to make a case pass, nor repeat a live case until it does.
 - A saved Conversation is written whole with `StateManager.write` (ADR-0011): by the page after each
-  finished Run, by the chat with `/save`. Its messages come only from `ContextManager.conversation()`, and
-  go back only through `resume()`, with the Runs of its record. `write` is given when the
-  Checkpoint it replaces was saved and refuses with `Changed` when another program saved meanwhile.
-  `save` is the course contract, for other callers.
+  finished Run, by the chat with `/save`. What the person was asked is in its record as `Asked.shown`, and
+  the fields `name`, `channel`, `address` and `text` of an earlier record are still read
+  (`iris/exchange.py`). Its messages come only from `ContextManager.conversation()`, and go back only
+  through `resume()`, with the Runs of its record. `write` is given when the Checkpoint it replaces was
+  saved and refuses with `Changed` when another program saved meanwhile. `save` is the course contract,
+  for other callers.
 - The Profile and the Memories are text written by the model from what the person said: they enter a
   request as data, never as a system message.
 - Text rules, kept in one place each: invisible characters are refused and a text with no visible

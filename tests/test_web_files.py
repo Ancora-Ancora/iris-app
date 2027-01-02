@@ -17,6 +17,7 @@ from iris.schemas.context import ContextPolicy
 from iris.web import server
 from iris.web.server import create_app
 from iris.workspace.workspace import Workspace
+from tests.fakes import Answering
 from tests.modes import a_mode
 from tests.test_web_server import assert_forbidden, assert_protected
 
@@ -32,12 +33,14 @@ def ws(tmp_path):
     return Workspace.for_user("anna", root=tmp_path / "files")
 
 
-def opened(workspace, *steps, kept=None):
+def opened(workspace, *steps, kept=None, spawn=lambda job: job()):
     """A page on a Conversation with a scripted model that can create documents in `workspace`."""
     live = LiveConversation(
         ScriptedProvider(steps or [answer("Fatto")]), a_mode("You are IRIS."), policy=ContextPolicy(),
-        controller=TurnController(), spawn=lambda job: job(), kept=kept, workspace=workspace,
+        controller=TurnController(), spawn=spawn, kept=kept, workspace=workspace,
     )  # fmt: skip
+    if isinstance(spawn, Answering):
+        spawn.live = live
     return TestClient(create_app(live, 8700, workspace=workspace), base_url=HERE, headers={"origin": HERE})
 
 
@@ -317,9 +320,9 @@ def test_a_document_under_its_answer(ws):
 
 def test_a_name_taken_shows_nothing_under_the_answer(ws):
     ws.create("riepilogo.pdf", b"x")
-    exchange = ask(opened(ws, calls(CREATED), answer("No.")))
+    # Replacing asks: the answer is no.
+    exchange = ask(opened(ws, calls(CREATED), answer("No."), spawn=Answering(approve=False)))
     assert exchange["documents"] == []
-    # Replacing asks, and the page cannot show that question yet: it denies.
     assert [step["status"] for step in exchange["steps"]] == ["denied"]
     assert (ws.folder / "riepilogo.pdf").read_bytes() == b"x"
 

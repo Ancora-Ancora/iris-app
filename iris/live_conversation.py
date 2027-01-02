@@ -50,7 +50,7 @@ from iris.schemas.media import Content, ExtractMode, text_of
 from iris.schemas.run import AgentRun, Turn
 from iris.schemas.text import is_blank, writable
 from iris.schemas.tools import RiskLevel, ToolResult, ToolSpec
-from iris.tools import build_registry, read_document, send_message
+from iris.tools import build_registry, read_document
 from iris.tools.registry import Tool as RegisteredTool, ToolRegistry
 from iris.workspace.workspace import Workspace
 
@@ -120,7 +120,7 @@ class ConversationState:
 
     @property
     def pending(self) -> Asked | None:
-        """The message waiting for the person's decision, if any."""
+        """The call waiting for the person's decision, if any."""
         if not self.exchanges:
             return None
         waiting = (a for a in self.exchanges[-1].asked if a.answer is Answer.WAITING)
@@ -721,17 +721,6 @@ class LiveConversation:
 
         Called in the thread of the Run, by its gate; the wait does not hold the lock.
         """
-        denial = _denial(call)
-        try:
-            shown = effect.shown
-            if shown.action != send_message.SPEC.name or shown.text is None:
-                raise ValueError("no words for this call")
-            facts = dict(shown.facts)
-            name, channel, address = facts["name"], facts["channel"], facts["address"]
-        except Exception as error:  # what the page cannot say is not approved
-            _log.warning("the page cannot show a call, call denied: %s", type(error).__name__)
-            self._add_step(conversation, denial)
-            return False
         # Read before the call is shown: the answer can come as soon as it is.
         waiting_since = conversation.controller.clock()
         with self._lock:
@@ -743,10 +732,7 @@ class LiveConversation:
                 pending.number,
                 len(exchange.turns) + 1,
                 len(exchange.current),
-                name,
-                channel,
-                address,
-                shown.text,
+                effect.shown,
                 Answer.WAITING,
             )
             conversation.pending = pending
@@ -757,7 +743,7 @@ class LiveConversation:
             conversation.pending = None
             if pending.answer is Answer.YES and not conversation.provider.abandoned:
                 return True  # `decide` showed the yes; `_Watched` records what the call does
-        self._add_step(conversation, denial)
+        self._add_step(conversation, _denial(call))
         return False
 
     def _fail(self, conversation: _Conversation, error: BaseException) -> None:

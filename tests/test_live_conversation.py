@@ -30,9 +30,9 @@ from iris.schemas.context import BUDGET_EXCEEDED, ContextPolicy
 from iris.schemas.llm import ToolCall
 from iris.schemas.run import StopReason
 from iris.skills import Skill
-from iris.schemas.effect import FileChange
+from iris.schemas.effect import FileChange, Shown
 from iris.tools import KNOWN_TOOLS
-from iris.workspace.workspace import Workspace
+from iris.workspace.workspace import Changed, Workspace
 from tests.fakes import Answering
 from tests.modes import a_mode
 
@@ -325,9 +325,9 @@ def test_a_message_is_not_sent_and_the_state_says_what_it_was(stores):
     assert note.error is None and message.error == DENIED
     assert exchange.run.stop_reason is StopReason.DENIED
     number = exchange.asked[0].number
-    assert exchange.asked == (
-        Asked(number, 1, 1, "Marta Rossi", "telegram", "@marta_rossi", "Arrivo alle 8", Answer.NO),
-    )
+    facts = (("name", "Marta Rossi"), ("channel", "telegram"), ("address", "@marta_rossi"))
+    shown = Shown("send_message", facts, "Arrivo alle 8")
+    assert exchange.asked == (Asked(number, 1, 1, shown, Answer.NO),)
     (store,) = stores
     assert store.list_messages() == [] and len(store.list_notes()) == 3
 
@@ -335,7 +335,7 @@ def test_a_message_is_not_sent_and_the_state_says_what_it_was(stores):
 def test_only_messages_put_to_the_person_are_asked():
     unknown = ("send_message", {"to": "Nobody", "text": "Ciao"})
     exchange = ask(answering(Model(calls(MESSAGE, unknown, LUCA), answer("No."))), "Write")
-    assert [(a.position, a.name) for a in exchange.asked] == [(0, "Marta Rossi"), (2, "Luca Bianchi")]
+    assert [(a.position, to(a)) for a in exchange.asked] == [(0, "Marta Rossi"), (2, "Luca Bianchi")]
 
 
 # protected content, compactions and Restarts
@@ -439,7 +439,7 @@ def test_the_turns_done_before_a_fault_stay_with_what_was_not_sent():
     exchange = ask(answering(FailingAfterFirst([calls(NOTE, MESSAGE)])), "Note and message")
     assert exchange.failure.fault is Fault.UNEXPECTED and exchange.run is None
     assert len(exchange.turns) == 1
-    assert [(a.name, a.answer) for a in exchange.asked] == [("Marta Rossi", Answer.NO)]
+    assert [(to(a), a.answer) for a in exchange.asked] == [("Marta Rossi", Answer.NO)]
 
 
 # on_run
@@ -775,6 +775,11 @@ def pending(live: LiveConversation) -> Asked:
     return _until(lambda: live.state().pending)
 
 
+def to(asked: Asked) -> str:
+    """The recipient of a question on a message."""
+    return dict(asked.shown.facts)["name"]
+
+
 def outbox(live: LiveConversation) -> list:
     return live.close()[1]["messages"]
 
@@ -782,8 +787,9 @@ def outbox(live: LiveConversation) -> list:
 def test_a_yes_in_the_page_sends_one_message():
     live, spawn = started(Model(calls(("send_message", {"to": "marta", "text": "Arrivo alle 8"})), answer("Sent.")))
     asked = pending(live)
-    assert (asked.name, asked.channel, asked.address) == ("Marta Rossi", "telegram", "@marta_rossi")
-    assert (asked.turn, asked.position, asked.text, asked.answer) == (1, 0, "Arrivo alle 8", Answer.WAITING)
+    assert asked.shown.action == "send_message" and asked.shown.text == "Arrivo alle 8"
+    assert asked.shown.facts == (("name", "Marta Rossi"), ("channel", "telegram"), ("address", "@marta_rossi"))
+    assert (asked.turn, asked.position, asked.answer) == (1, 0, Answer.WAITING)
     assert live.state().working
     live.decide(live.state().id, asked.number, approve=True)
     assert live.state().exchanges[0].asked[0].answer is Answer.YES and live.state().pending is None
@@ -890,16 +896,16 @@ def test_close_wakes_a_pending_call_with_a_denial(stores):
 def test_two_critical_calls_are_asked_one_at_a_time():
     live, spawn = started(Model(calls(MESSAGE, LUCA), answer("One sent.")))
     first = pending(live)
-    assert first.name == "Marta Rossi" and len(live.state().exchanges[0].asked) == 1
+    assert to(first) == "Marta Rossi" and len(live.state().exchanges[0].asked) == 1
     live.decide(live.state().id, first.number, approve=True)
     second = _until(lambda: (p := live.state().pending) and p.number != first.number and p)
-    assert (second.name, second.position, second.number) == ("Luca Bianchi", 1, first.number + 1)
+    assert (to(second), second.position, second.number) == ("Luca Bianchi", 1, first.number + 1)
     (done,) = live.state().exchanges[0].current
     assert done.call.name == "send_message" and done.status == "done"
     live.decide(live.state().id, second.number, approve=False)
     spawn.wait()
     (exchange,) = live.state().exchanges
-    assert [(a.name, a.answer) for a in exchange.asked] == [
+    assert [(to(a), a.answer) for a in exchange.asked] == [
         ("Marta Rossi", Answer.YES),
         ("Luca Bianchi", Answer.NO),
     ]
@@ -918,8 +924,8 @@ def test_a_pending_call_waits_across_reads():
     assert outbox(live) == []
 
 
-def test_a_critical_call_the_page_has_no_words_for_is_denied_and_shown(monkeypatch):
-    from iris.schemas.effect import Effect, Shown
+def test_a_critical_call_of_any_action_waits_for_the_person(monkeypatch):
+    from iris.schemas.effect import Effect
     from iris.schemas.tools import RiskLevel, ToolSpec
 
     ran = []
@@ -940,10 +946,12 @@ def test_a_critical_call_the_page_has_no_words_for_is_denied_and_shown(monkeypat
     mode = a_mode("You are IRIS.", tools=KNOWN_TOOLS | {"pause", "wipe"})
     live, spawn = started(Model(calls(("wipe", {}), ("pause", {})), answer("Not done.")), mode=mode)
     try:
+        asked = pending(live)
+        assert asked.shown == Shown("wipe")
+        live.decide(live.state().id, asked.number, approve=False)
         assert reached.wait(WAIT)
         (exchange,) = live.state().exchanges
         assert [(o.call.name, o.status) for o in exchange.current] == [("wipe", "denied")]
-        assert exchange.asked == ()
     finally:
         go.set()
     spawn.wait()
@@ -1292,3 +1300,71 @@ def test_a_change_after_a_run_was_abandoned_does_not_reach_it():
     spawn.wait(0)
     assert live.state() is after and [e.mode for e in after.exchanges] == ["professional"]
     assert [r[0][0]["content"] for r in provider.requests] == [WORK.prompt, PERSONAL.prompt]
+
+
+# A file to replace or delete waits as a message does
+
+REPLACE = ("write_file", {"path": "appunti.md", "content": "nuovo"})
+DELETE = ("delete_file", {"path": "appunti.md"})
+
+
+@pytest.fixture
+def notes(tmp_path):
+    """A Workspace with one file of the person."""
+    workspace = Workspace(tmp_path / "files", "anna")
+    workspace.create("appunti.md", b"vecchio")
+    return workspace
+
+
+def approved(live):
+    live.decide(live.state().id, pending(live).number, approve=True)
+
+
+def denied(live):
+    live.decide(live.state().id, pending(live).number, approve=False)
+
+
+@pytest.mark.parametrize("asked_for, action, text", [(REPLACE, "replace_file", "nuovo"), (DELETE, "delete_file", None)])
+def test_a_file_waits_with_what_the_gate_shows(notes, tmp_path, asked_for, action, text):
+    live, spawn = started(Model(calls(asked_for), answer("Done.")), "Change it", workspace=notes)
+    asked = pending(live)
+    assert (asked.shown.action, asked.shown.text, asked.answer) == (action, text, Answer.WAITING)
+    assert dict(asked.shown.facts)["path"] == "appunti.md"
+    assert str(tmp_path) not in repr(live.state()) and (notes.folder / "appunti.md").read_bytes() == b"vecchio"
+    denied(live)
+    spawn.wait()
+    (exchange,) = live.state().exchanges
+    assert exchange.turns[0].results[0].error == DENIED and exchange.asked[0].answer is Answer.NO
+    assert (notes.folder / "appunti.md").read_bytes() == b"vecchio" and live.files() == ()
+
+
+@pytest.mark.parametrize("asked_for, left", [(REPLACE, b"nuovo"), (DELETE, None)])
+def test_a_yes_in_the_page_changes_the_file(notes, asked_for, left):
+    live, spawn = started(Model(calls(asked_for), answer("Done.")), "Change it", workspace=notes)
+    approved(live)
+    spawn.wait()
+    result = live.state().exchanges[0].turns[0].results[0]
+    assert result.error is None and result.approved
+    file = notes.folder / "appunti.md"
+    assert (file.read_bytes() if file.exists() else None) == left
+
+
+@pytest.mark.parametrize("abandon", [restart, close])
+@pytest.mark.parametrize("asked_for", [REPLACE, DELETE])
+def test_an_abandoned_question_leaves_the_file(notes, asked_for, abandon):
+    live, spawn = started(Model(calls(asked_for), answer("Done.")), "Change it", workspace=notes)
+    pending(live)
+    abandon(live)
+    spawn.wait()
+    assert (notes.folder / "appunti.md").read_bytes() == b"vecchio" and live.files() == ()
+
+
+@pytest.mark.parametrize("asked_for", [REPLACE, DELETE])
+def test_a_file_changed_while_it_waits_is_left_alone(notes, asked_for):
+    live, spawn = started(Model(calls(asked_for), answer("Done.")), "Change it", workspace=notes)
+    pending(live)
+    (notes.folder / "appunti.md").write_bytes(b"di un altro programma")
+    approved(live)
+    spawn.wait()
+    assert str(Changed()) in live.state().exchanges[0].turns[0].results[0].error
+    assert (notes.folder / "appunti.md").read_bytes() == b"di un altro programma"

@@ -147,6 +147,15 @@ def _item(tool: str, status: str, text: str, detail: str | None, arguments: Any,
     return text, detail
 
 
+def _fact(asked: Asked, key: str) -> str:
+    return dict(asked.shown.facts)[key]
+
+
+def _is_message(asked: Asked) -> bool:
+    """Any other question, or a saved one that lacks a fact, is not drawn."""
+    return asked.shown.action == "send_message" and {"name", "channel", "address"} <= dict(asked.shown.facts).keys()
+
+
 def _read(turn: int, position: int, outcome: Outcome, exchange: Exchange) -> Step:
     call, status = outcome.call, outcome.status
     arguments = _json(call.arguments)
@@ -160,9 +169,10 @@ def _read(turn: int, position: int, outcome: Outcome, exchange: Exchange) -> Ste
     elif call.name == documents.NAME and status == "done":
         file = document = _text(outcome.result.content)
     elif call.name == "send_message":
-        asked = next((a for a in exchange.asked if (a.turn, a.position) == (turn, position)), None)
-        name = asked.name if asked else (_text(_field(arguments, "to")) if status == "done" else None)
-        asked_text = asked.text if asked else None
+        messages = filter(_is_message, exchange.asked)
+        asked = next((a for a in messages if (a.turn, a.position) == (turn, position)), None)
+        name = _fact(asked, "name") if asked else (_text(_field(arguments, "to")) if status == "done" else None)
+        asked_text = asked.shown.text if asked else None
     text = texts.step_text(call.name, status, query=query, name=name, file=file, skill=skill)
     if status == "done":
         detail = _detail(call.name, outcome.result.content)
@@ -271,10 +281,10 @@ def _message(asked: Asked, step: Step | None) -> dict:
         "outcome": outcome,
         "title": title,
         "why": why,
-        "name": visible_only(asked.name),
-        "channel": visible_only(asked.channel),
-        "address": visible_only(asked.address),
-        "text": visible_only(asked.text),
+        "name": visible_only(_fact(asked, "name")),
+        "channel": visible_only(_fact(asked, "channel")),
+        "address": visible_only(_fact(asked, "address")),
+        "text": visible_only(asked.shown.text or ""),
         "details": details,
     }
 
@@ -332,7 +342,7 @@ def _exchange(exchange: Exchange, limits: Limits, found: Found, there: Callable[
             for s in steps
         ],
         "steps_title": _clean(_title(steps)),
-        "messages": [_message(a, by_key.get((a.turn, a.position))) for a in exchange.asked],
+        "messages": [_message(a, by_key.get((a.turn, a.position))) for a in exchange.asked if _is_message(a)],
         "stopped": stopped,
         "answer": _clean(answer),
         "documents": _documents(steps, there),
@@ -557,18 +567,19 @@ def _with_outcomes(turn: Turn) -> list[tuple[ToolCall, Outcome | None]]:
 def _pending_and_waiting(state: ConversationState) -> tuple[dict | None, list[dict]]:
     """The Pending call for the thread, and the list of what waits for the person."""
     asked = state.pending
-    if asked is None:
+    if asked is None or not _is_message(asked):
         return None, []
     exchange = len(state.exchanges) - 1
-    name = visible_only(asked.name)
+    recipient = _fact(asked, "name")
+    name = visible_only(recipient)
     words = name.split()
     button = texts.send_button(words[0] if words else None)
     return (
         {"number": asked.number, "name": name, "button": button},
         [
             {
-                "title": visible_only(texts.message_to(asked.name)),
-                "text": visible_only(asked.text),
+                "title": visible_only(texts.message_to(recipient)),
+                "text": visible_only(asked.shown.text or ""),
                 "exchange": exchange,
             }
         ],

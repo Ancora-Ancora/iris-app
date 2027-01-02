@@ -412,7 +412,7 @@ def test_a_document_created_and_then_its_name_taken(with_workspace):
 
     again = send(client, demo.DOCUMENT_REQUEST)
     assert again["answer"] == "Non ho creato il documento: c'è già un file con quel nome."
-    # Replacing asks, and the page cannot show that question yet: it denies.
+    # Replacing asks, and the answer of this page is no.
     assert [step["status"] for step in again["steps"]] == ["denied"] and again["documents"] == []
     assert (workspace.folder / "riepilogo.pdf").read_bytes() == data
 
