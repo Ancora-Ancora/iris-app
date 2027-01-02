@@ -14,6 +14,7 @@ from iris.config import ConfigError, Settings
 from iris.exchange import Answer, Asked, Exchange, Fault, Limits
 from iris.files import ATTACHMENTS
 from iris.harness.budget import is_spending_limit
+from iris.harness.problems import quoted
 from iris.harness.tool_turn import DENIED, Outcome
 from iris.live_conversation import ConversationState, Earlier, Known
 from iris.modes import Mode
@@ -154,13 +155,22 @@ def _one_line(text: str) -> str:
     return visible_only(text).replace("\n", " ")
 
 
+def _named(path: str) -> str:
+    """A file's name as its question reads it: no two names read the same.
+
+    As on the terminal, and quoted also with a space at an end, which the page would not show.
+    """
+    read = quoted(path)
+    return f'"{path}"' if read == path != path.strip() else read
+
+
 def _words(asked: Asked) -> texts.Words:
     action, facts = asked.shown.action, dict(asked.shown.facts)
     name, path = facts.get("name"), facts.get("path")
     return texts.asking(
         _one_line(action),
         name=_one_line(name) if name else None,
-        path=_one_line(path) if path else None,
+        path=_named(path) if path else None,
     )
 
 
@@ -267,8 +277,9 @@ def _outcome(exchange: Exchange, limits: Limits, has_steps: bool) -> tuple[str |
     if run.stop_reason is StopReason.DENIED and run.turns[-1].results:
         # The denied Turn is the last one: the final request failed, or a limit left no room for it.
         last = run.turns[-1]
-        messages = all(c.name == "send_message" for c, r in zip(last.proposed_calls, last.results) if r.error == DENIED)
-        return texts.STOPPED, texts.ANSWER_NOT_AFTER_DENIAL if messages else texts.ANSWER_NOT_AFTER_NO, detail
+        denied = {c.name for c, r in zip(last.proposed_calls, last.results) if r.error == DENIED}
+        after = texts.ANSWER_NOT_AFTER_DENIAL if denied == {"send_message"} else texts.ANSWER_NOT_AFTER_NO
+        return texts.STOPPED, after, detail
     written = _model_text(exchange)
     if written is not None:
         return None, written, None
@@ -293,6 +304,7 @@ def _facts(asked: Asked, waiting: bool, now: datetime) -> list[dict]:
     """What is shown of the call beside its text, each under its label; none is left out."""
     action, facts = asked.shown.action, dict(asked.shown.facts)
     shown: list[tuple[str, str]] = []
+    file: list[dict] = []  # its name is kept apart: nothing else may touch how it reads
     if action == "send_message":
         name = facts.pop("name", None)
         shown += [] if name is None else [(texts.FACT_LABELS["name"], name)]
@@ -300,7 +312,7 @@ def _facts(asked: Asked, waiting: bool, now: datetime) -> list[dict]:
         shown += [(texts.PLACE_LABEL, ", ".join(place))] if place else []
     elif action in _ON_FILES:
         path = facts.pop("path", None)
-        shown += [] if path is None else [(texts.FACT_LABELS["path"], path)]
+        file = [] if path is None else [{"label": texts.FACT_LABELS["path"], "value": _named(path)}]
         # Once decided it is told by its path alone: the rest was of the file as it was then.
         if now_there := _size_and_date(facts, now):
             shown.append((texts.NOW_LABEL, now_there))
@@ -309,11 +321,11 @@ def _facts(asked: Asked, waiting: bool, now: datetime) -> list[dict]:
         if "format" in facts:
             facts["format"] = facts["format"].upper()
         if not waiting:
-            shown, facts = shown[:1] if path is not None else [], {}
+            shown, facts = [], {}
     # The labels are of our own actions: nobody knows what a key of another one stands for.
     labels = texts.FACT_LABELS if action == "send_message" or action in _ON_FILES else {}
     shown += [(labels.get(key, key), value) for key, value in facts.items()]
-    return [{"label": _one_line(label), "value": _one_line(value)} for label, value in shown]
+    return file + [{"label": _one_line(label), "value": _one_line(value)} for label, value in shown]
 
 
 def _new_text(asked: Asked, outcome: str) -> tuple[str | None, str | None]:
@@ -326,6 +338,8 @@ def _new_text(asked: Asked, outcome: str) -> tuple[str | None, str | None]:
     written = outcome in ("waiting", "working", "done")
     if text == "":
         return None, texts.NOW_EMPTY if outcome == "done" else texts.EMPTIED if written else texts.NOT_EMPTIED
+    if is_blank(text):
+        return None, texts.BLANK_TEXT
     return visible_only(text), texts.TEXT_INSTEAD if written else texts.TEXT_NOT_WRITTEN
 
 
@@ -357,7 +371,7 @@ def _asked(asked: Asked, step: Step | None, there: Callable[[str], bool], now: d
         "why": why,
         "facts": _facts(asked, waiting, now),
         # `path` is for the address, never to be shown.
-        "file": {"path": path, "there": there(path)} if waiting and path is not None else None,
+        "file": {"path": path, "name": _named(path), "there": there(path)} if waiting and path is not None else None,
         "lost": words.lost if waiting else None,
         "text": text,
         "text_label": text_label,

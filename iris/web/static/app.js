@@ -135,7 +135,7 @@ function drawQuestion({ number, outcome, question, title, why, facts, file, lost
     link.remove();
   } else {
     link.href = addressOf(file.path);
-    link.querySelector(".which").textContent = file.path;
+    link.querySelector(".which").textContent = file.name;
   }
   put(box, "lost", lost);
   put(box, "text-label", text_label);

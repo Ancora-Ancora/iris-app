@@ -394,7 +394,7 @@ def asking(workspace, *calls_):
 def test_the_answer_to_the_question_of_a_file(ws, proposed, approve, title, content):
     ws.create("appunti.md", b"vecchio")
     client, waiting, decided = asking(ws, proposed)
-    assert waiting()["exchanges"][0]["asked"][0]["file"] == {"path": "appunti.md", "there": True}
+    assert waiting()["exchanges"][0]["asked"][0]["file"] == {"path": "appunti.md", "name": "appunti.md", "there": True}
     assert (ws.folder / "appunti.md").read_bytes() == b"vecchio"
     assert decided(approve)["title"] == title
     left = ws.folder / "appunti.md"
@@ -408,7 +408,7 @@ def test_a_look_at_the_file_leaves_the_question_waiting(ws):
     assert client.get(FILES + "appunti.md").content == b"vecchio"
     assert waiting()["pending"] == before
     (ws.folder / "appunti.md").unlink()
-    assert waiting()["exchanges"][0]["asked"][0]["file"] == {"path": "appunti.md", "there": False}
+    assert waiting()["exchanges"][0]["asked"][0]["file"] == {"path": "appunti.md", "name": "appunti.md", "there": False}
     decided(False)
 
 

@@ -43,6 +43,7 @@ TEXT_NOT_WRITTEN = "Nuovo testo:"
 EMPTIED = "Il file resterà vuoto."
 NOW_EMPTY = "Ora il file è vuoto."
 NOT_EMPTIED = "Il nuovo testo era vuoto."
+BLANK_TEXT = "Nel nuovo testo non c'è nessun carattere visibile."
 
 # What a fact put to the person is called, by its key; one without a label keeps its key.
 FACT_LABELS = {"name": "A", "path": "File", "format": "Formato"}

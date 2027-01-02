@@ -842,7 +842,7 @@ def test_a_replacement_asked():
             {"label": "File", "value": "appunti.md"},
             {"label": "Adesso", "value": "1,2 kB, del 30 dicembre 18:02"},
         ],
-        "file": {"path": "appunti.md", "there": True},
+        "file": {"path": "appunti.md", "name": "appunti.md", "there": True},
         "lost": "Il contenuto di adesso andrà perso.",
         "text": "pagare la bolletta",
         "text_label": "Al suo posto:",
@@ -871,7 +871,7 @@ def test_a_deletion_asked_has_no_new_text():
 
 
 def test_a_file_gone_while_its_question_waits_has_no_download():
-    assert the_question(about_a_file(there=False))["file"] == {"path": "appunti.md", "there": False}
+    assert the_question(about_a_file(there=False))["file"] == {"path": "appunti.md", "name": "appunti.md", "there": False}
 
 
 def test_an_empty_new_text_is_told():
@@ -976,12 +976,60 @@ def test_an_altered_question_never_breaks_the_page_and_can_be_answered(action, a
         assert len(view["waiting"]) == 1
 
 
-def test_a_name_with_a_line_break_stays_on_one_line():
-    view = about_a_file(facts_=(("path", "a\nb.md"), ("size", "1")))
-    assert view["pending"]["yes"] == "Sostituisci a b.md"
-    assert facts(the_question(view))["File"] == "a b.md"
-    assert view["waiting"][0]["title"] == "Sostituire a b.md"
-    assert the_question(view)["file"]["path"] == "a\nb.md"  # for the address, as it is
+# each read as itself: as it is where every character is seen, else quoted as on the terminal
+NAMES = {
+    "a b.md": "a b.md",
+    "a  b.md": "a  b.md",
+    "a\nb.md": '"a\\nb.md"',
+    "a\xa0b.md": '"a\\u00a0b.md"',
+    " a b.md": '" a b.md"',
+    "a b.md ": '"a b.md "',
+}
+
+
+def test_names_that_look_alike():
+    for path, read in NAMES.items():
+        view = about_a_file("delete_file", None, facts_=(("path", path), ("size", "1")), tool="delete_file")
+        question = the_question(view)
+        assert facts(question)["File"] == read
+        assert question["file"] == {"path": path, "name": read, "there": True}  # the address takes it as it is
+        pending = view["pending"]
+        assert pending["yes"] == f"Cancella {read}" and pending["leaving"] == f"Il file {read} resterà com'è."
+        assert pending["said"] == f"Cancellare {read}: aspetta la tua decisione"
+        assert view["waiting"][0]["title"] == f"Cancellare {read}"
+        left = about_a_file("delete_file", None, facts_=(("path", path),), answer=Answer.NO)
+        assert facts(the_question(left))["File"] == read
+    assert len(set(NAMES.values())) == len(NAMES)
+
+
+def test_the_name_of_a_person_is_not_quoted():
+    asked = message_asked(1, 0, "Marta\nRossi", "telegram", "@m", "Ciao", answer=Answer.WAITING)
+    view = page(ConversationState("id", True, Limits(8, None, None), (Exchange("r", asked=(asked,)),)))
+    assert view["pending"]["said"] == "Messaggio a Marta Rossi: aspetta la tua decisione"
+
+
+@pytest.mark.parametrize("text", [" ", "  \n\n\t\n", "\u200b"])
+@pytest.mark.parametrize(
+    ("answer_", "result"),
+    [
+        (Answer.WAITING, None),
+        (Answer.YES, ToolResult("c1", "{}", approved=True)),
+        (Answer.NO, ToolResult("c1", "", DENIED)),
+    ],
+)
+def test_a_blank_new_text_is_told(text, answer_, result):
+    view = about_a_file(text=text, answer=answer_, result=result)
+    told = "Nel nuovo testo non c'è nessun carattere visibile."
+    assert (the_question(view)["text"], the_question(view)["text_label"]) == (None, told)
+    if answer_ is Answer.WAITING:
+        assert view["waiting"][0]["text"] == told
+
+
+def test_a_run_stopped_by_a_denial_that_no_call_shows_does_not_speak_of_a_message():
+    turn = Turn(1, [call("save_note")], [ToolResult("c1", "{}")], None)
+    run = AgentRun("r", [turn], "p", StopReason.DENIED, Usage(0, 0), None, None, None)
+    state = ConversationState("id", False, Limits(8, 60, 1000), (Exchange("r", turns=(turn,), run=run),))
+    assert page(state)["exchanges"][0]["answer"].startswith("Dopo il tuo no ")
 
 
 def test_no_answer_after_a_file_left_as_it_was_does_not_speak_of_a_message():
