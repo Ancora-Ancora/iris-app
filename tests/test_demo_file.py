@@ -57,7 +57,7 @@ def test_the_file_after_each_question(sections):
     (new,) = _held(approved, "lista.md")
     assert "write_file done" in approved and new != first
     # The new text is shown in the question, before it is in the file.
-    assert f"| {new[0]}" in approved
+    assert f"| {new[-1]}" in approved
     assert "delete_file done" in deleted and "lista.md is not there" in deleted
 
 

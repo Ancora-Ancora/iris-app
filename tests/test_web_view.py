@@ -1447,6 +1447,25 @@ def test_unreadable_arguments_of_a_file_tool_never_break_the_page(tool, argument
         assert exchange["steps"][0]["text"] and exchange["plan"] is None
 
 
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("read_file", {"path": "a" * 5000}),
+        ("glob", {"pattern": "a" * 5000}),
+        ("crea_documento", {"markdown": "# A", "formato": "pdf", "nome": "a" * 5000}),
+        ("load_skill", {"name": "a" * 5000}),
+        ("search_web", {"query": "a" * 5000}),
+        ("read_document", {"path": "a" * 5000}),
+    ],
+)
+def test_a_step_that_did_not_happen_cuts_a_very_long_argument_of_the_model(tool, arguments):
+    for step in (bad(call(tool, arguments)), bad(call(tool, arguments), DENIED)):
+        (told,) = texts(by_hand(step))
+        assert len(told) < 300
+        if told.count("a" * 20):  # a sentence that names it says that it is cut
+            assert "…" in told
+
+
 def test_a_replaced_document_is_not_told_as_created():
     replaced = call("crea_documento", {"markdown": "# A", "formato": "pdf", "nome": "a"})
     exchange = by_hand((replaced, ToolResult("c1", "a.pdf", approved=True)))

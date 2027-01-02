@@ -236,6 +236,8 @@ def _read(turn: int, position: int, outcome: Outcome, exchange: Exchange) -> Ste
         if name is None and status == "done":
             name = _text(_field(arguments, "to"))
         asked_text = asked.shown.text if asked else None
+    if status != "done":  # these are as the model wrote them, and nothing bounds them
+        file, query, skill = (None if given is None else shortened(given) for given in (file, query, skill))
     named = None if file is None else _named(file)
     text = texts.step_text(call.name, status, query=query, name=name, file=named, skill=skill, what=what)
     if status == "done":

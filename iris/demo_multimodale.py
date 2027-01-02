@@ -170,6 +170,9 @@ def _documents() -> None:
                 file = workspace.resolve(outcome.result.content)
             else:
                 print(f"error: {outcome.result.error}")
+                if kind != "pdf" or before is None:  # the call had no file to leave alone
+                    print()
+                    continue
                 file = pdf
                 if file.read_bytes() == before:
                     print(f"{file.name} is as it was, byte for byte:")

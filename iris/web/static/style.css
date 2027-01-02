@@ -175,7 +175,7 @@ summary { cursor:pointer; width:fit-content; margin:-4px 0; padding:10px 0; font
 blockquote { margin-top:12px; font-size:16px; }
 blockquote.new { margin-top:4px; padding-left:12px; border-left:3px solid var(--edge); }
 /* two files may differ by their spaces alone: every place that names one keeps them */
-.to dd,.message .decide button,#waiting .thing b,dialog .leaving,.steps-title,.documents .title,.plan .text { white-space:pre-wrap; } /* names */
+.to dd,.message .decide button,#waiting .thing b,dialog .leaving,.steps-title,.documents .title { white-space:pre-wrap; } /* names */
 
 /* what the person writes */
 .write { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; flex:none; width:100%; max-width:1100px; margin:0 auto; padding:0 20px 12px; }

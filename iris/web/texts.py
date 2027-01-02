@@ -366,10 +366,10 @@ def step_text(
     """
     done = status == "done"
     if tool == "load_skill":
-        what = f" di «{skill_name(skill)}»" if skill else ""
+        of_skill = f" di «{skill_name(skill)}»" if skill else ""
         if done:
-            return f"Ha caricato {'le istruzioni' + what if what else 'delle istruzioni'}"
-        return f"Istruzioni{what} non caricate"
+            return f"Ha caricato {'le istruzioni' + of_skill if of_skill else 'delle istruzioni'}"
+        return f"Istruzioni{of_skill} non caricate"
     if tool == "search_web":
         if done:
             return f"Ha cercato «{query}»" if query else "Ha cercato sul web"

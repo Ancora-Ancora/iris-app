@@ -388,7 +388,7 @@ def test_a_name_keeps_its_spaces_wherever_it_is_shown():
     kept = re.search(r"([^{}]*)\{ white-space:pre-wrap; \}\s*/\* names \*/", style)
     assert kept and {s.strip() for s in kept.group(1).split("*/")[-1].split(",")} == {
         ".to dd", ".message .decide button", "#waiting .thing b", "dialog .leaving",
-        ".steps-title", ".documents .title", ".plan .text",
+        ".steps-title", ".documents .title",  # a step of the Plan is a `.text`, kept by that rule
     }  # fmt: skip
     script = (STATIC / "app.js").read_text(encoding="utf-8")
     assert 'link.querySelector(".which").textContent = file.name;' in script
@@ -455,11 +455,11 @@ def test_the_view_of_the_documents_says_what_is_sent():
 def test_the_view_of_the_files_says_where_they_are_and_how_to_delete_one():
     document = (STATIC / "index.html").read_text(encoding="utf-8")
     view = document.split('data-view="file"')[1].split('data-view="esecuzioni"')[0]
-    assert ('I documenti che IRIS crea per te, in <code id="folder"></code>. '
+    assert ('I tuoi file e quelli che IRIS crea per te, in <code id="folder"></code>. '
             "Per cancellare un file, toglilo dalla cartella o chiedilo a IRIS.") in view  # fmt: skip
     for words in (
         "<h2>I tuoi file</h2>",
-        "Qui troverai i documenti che IRIS crea per te.",
+        "Qui troverai i file della cartella: i tuoi e quelli che IRIS crea per te.",
         "Qui vedi i 200 più recenti: gli altri sono nella cartella.",
     ):
         assert words in view
@@ -574,4 +574,6 @@ def test_the_plan_is_under_its_request_and_says_its_states_in_words():
 def test_the_plan_is_folded_by_the_page_only_when_it_appears_or_its_request_ends():
     """Whatever else the person unfolds or folds stays so."""
     script = (STATIC / "app.js").read_text(encoding="utf-8")
-    assert re.findall(r"plan\.open = .*", script) == ["plan.open = !ended;"]
+    assert re.findall(r".*plan\.open = .*", script) == [
+        '  if (first || (ended && plan.dataset.ended === "no")) plan.open = !ended;'
+    ]

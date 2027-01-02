@@ -88,7 +88,7 @@ _SITUATIONS = (
             calls(("read_file", {"path": "spese-marzo.md"})),
             calls(_plan(1), ("write_file", {"path": "bozza.md", "content": _SUMMARY})),
             calls(_plan(2), ("crea_documento", {"markdown": _SUMMARY, "formato": "pdf", "nome": "riepilogo-marzo"})),
-            calls(("write_todos", {"todos": [{"text": text, "status": Status.DONE} for text in _STEPS]})),
+            calls(_plan(len(_STEPS))),
             answer("Il riepilogo è in riepilogo-marzo.pdf."),
         ],
         None,

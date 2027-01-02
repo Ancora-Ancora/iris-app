@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from iris import demo_multimodale
+from iris.tools import documents
 from tests.draw_fixtures import MEDIA
 
 
@@ -113,6 +114,22 @@ def test_two_documents_and_a_refusal(run, tmp_path, monkeypatch):
         assert "300" not in text
     # The question says where the file is; nothing else names a folder of this computer.
     assert out.count(str(tmp_path)) == asked.count(str(tmp_path)) == 1
+
+
+@pytest.mark.parametrize("failing", ["pdf", "docx"])
+def test_a_document_that_fails_is_told_without_a_word_on_a_file_it_never_touched(run, tmp_path, monkeypatch, failing):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    drawn = documents.typeset
+
+    def typeset(markdown, formato, title):
+        if formato == failing and "300" not in markdown:
+            raise documents.NotDrawable("it cannot be drawn")
+        return drawn(markdown, formato, title)
+
+    monkeypatch.setattr(documents, "typeset", typeset)
+    out = run("documenti")
+    first = out[out.index("=== crea_documento") : out.index("question:\n") if "question:\n" in out else None]
+    assert "error: it cannot be drawn" in first and "as it was" not in first
 
 
 def test_four_citations_of_one_cell_and_one_supports_it(run):
