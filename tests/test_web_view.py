@@ -31,7 +31,7 @@ from iris.web import texts as words
 from iris.modes import list_modes, open_mode
 from iris.schemas.media import ExtractMode
 from iris.web.view import page, read_steps, settings_of
-from iris.workspace.workspace import Listing, WorkspaceFile
+from iris.workspace.workspace import Changed, Listing, WorkspaceFile
 from tests.fakes import Answering
 from tests.modes import a_mode, own_folders, write_mode, write_skill
 
@@ -84,6 +84,10 @@ def one(provider, request="Ciao", **options):
 
 def texts(exchange):
     return [s["text"] for s in exchange["steps"]]
+
+
+def facts(entry) -> dict:
+    return {f["label"]: f["value"] for f in entry["facts"]}
 
 
 def call(name, arguments="{}", id="c1"):
@@ -252,10 +256,10 @@ def test_a_message_not_sent_names_its_recipient_and_goes_in_messages():
     exchange = one(Model(calls(NOTE, MESSAGE), answer("Non inviato.")), request="Scrivi a Marta")
     assert texts(exchange) == ["Ha salvato una nota", "Messaggio a Marta Rossi non inviato"]
     assert exchange["steps"][1]["status"] == "denied"
-    (message,) = exchange["messages"]
+    (message,) = exchange["asked"]
     assert message["outcome"] == "denied"
-    assert {k: message[k] for k in ("name", "channel", "address", "text")} == {
-        "name": "Marta Rossi", "channel": "telegram", "address": "@marta_rossi", "text": "Arrivo alle 8",
+    assert {**facts(message), "text": message["text"]} == {
+        "A": "Marta Rossi", "Su": "telegram, @marta_rossi",  "text": "Arrivo alle 8",
     }
     assert exchange["steps_title"] == "2 passaggi, 1 non riuscito"
 
@@ -418,7 +422,7 @@ def test_no_answer_after_a_denial(steps, options):
     (exchange,) = shown(conversation, "Scrivi a Marta")
     assert conversation.state().exchanges[0].run.stop_reason is StopReason.DENIED
     assert (exchange["stopped"], exchange["answer"]) == ("Fermata prima di finire", AFTER_DENIAL)
-    assert exchange["details"] is None and len(exchange["messages"]) == 1
+    assert exchange["details"] is None and len(exchange["asked"]) == 1
 
 
 @pytest.mark.parametrize("reason", ["length", "content_filter", "other"])
@@ -523,7 +527,7 @@ def test_the_page_is_json():
     assert json.loads(json.dumps(view)) == view
     assert set(view) == {"id", "working", "exchanges", "pending", "waiting", "records", "outbox", "memory", "unsaved", "kept", "saved", "runs", "knowledge", "files"}
     assert set(view["exchanges"][0]) == {
-        "request", "kept", "notice", "steps", "steps_title", "messages", "stopped", "answer",
+        "request", "kept", "notice", "steps", "steps_title", "asked", "stopped", "answer",
         "details", "ended", "sources", "pages", "attachments", "documents", "mode_changed",
     }
     assert set(view["exchanges"][0]["steps"][0]) >= {"status", "text", "detail"}
@@ -562,7 +566,7 @@ def test_a_failed_note_and_reminder_carry_the_error_as_detail():
 @pytest.mark.parametrize("answer", [Answer.WAITING, Answer.YES])
 def test_a_message_not_denied_is_not_shown_as_denied(answer):
     asked = message_asked(1, 0, "Marta Rossi", "telegram", "@marta_rossi", "Ciao", answer=answer)
-    (message,) = by_hand(ok(call("send_message")), asked=[asked])["messages"]
+    (message,) = by_hand(ok(call("send_message")), asked=[asked])["asked"]
     assert message["outcome"] != "denied"
 
 
@@ -713,10 +717,20 @@ def with_asked(*steps, answer=Answer.WAITING, name="Marta Rossi"):
 
 def test_a_waiting_call_is_pending_and_among_what_waits():
     view = with_asked()
-    assert view["pending"] == {"number": 1, "name": "Marta Rossi", "button": "Invia a Marta"}
-    (message,) = view["exchanges"][0]["messages"]
-    assert message["outcome"] == "waiting" and message["name"] == "Marta Rossi"
-    assert message["title"] is None
+    assert view["pending"] == {
+        "number": 1,
+        "yes": "Invia a Marta",
+        "no": "Non inviare",
+        "said": "Messaggio a Marta Rossi: aspetta la tua decisione",
+        "leaving": "Il messaggio a Marta Rossi in attesa non verrà inviato.",
+        "hold": "Prima decidi sul messaggio in attesa",
+        "heading": "Apri il messaggio per decidere",
+    }
+    (message,) = view["exchanges"][0]["asked"]
+    assert message["outcome"] == "waiting" and message["question"] == "Invio questo messaggio?"
+    assert message["title"] is None and message["file"] is None and message["lost"] is None
+    assert facts(message) == {"A": "Marta Rossi", "Su": "telegram, @marta_rossi"}
+    assert (message["text"], message["text_label"]) == ("Arrivo alle 8", None)
     assert view["waiting"] == [{"title": "Messaggio a Marta Rossi", "text": "Arrivo alle 8", "exchange": 0}]
     assert view["outbox"] == {"sent": [], "missed": [], "earlier": []}
     assert view["exchanges"][0]["steps"] == []
@@ -730,9 +744,9 @@ def test_nothing_is_pending_once_decided():
 def test_a_message_sent_carries_the_contacts_name_not_the_calls():
     sent = call("send_message", {"to": "marta", "text": "Arrivo alle 8"})
     view = with_asked(ok(sent), answer=Answer.YES)
-    (message,) = view["exchanges"][0]["messages"]
-    assert (message["outcome"], message["title"], message["why"]) == ("sent", "Messaggio inviato", None)
-    assert message["name"] == "Marta Rossi" and message["details"] is None
+    (message,) = view["exchanges"][0]["asked"]
+    assert (message["outcome"], message["title"], message["why"]) == ("done", "Messaggio inviato", None)
+    assert facts(message)["A"] == "Marta Rossi" and message["details"] is None and message["question"] is None
     assert view["exchanges"][0]["steps"][0]["text"] == "Ha inviato un messaggio a Marta Rossi"
     assert view["outbox"]["sent"] == [{"title": "Marta Rossi", "text": "Arrivo alle 8", "exchange": 0}]
     assert view["outbox"]["missed"] == []
@@ -740,14 +754,14 @@ def test_a_message_sent_carries_the_contacts_name_not_the_calls():
 
 def test_a_message_approved_and_not_yet_sent_asks_nothing():
     view = with_asked(answer=Answer.YES)
-    (message,) = view["exchanges"][0]["messages"]
-    assert (message["outcome"], message["title"], message["why"]) == ("sending", "Invio in corso", None)
+    (message,) = view["exchanges"][0]["asked"]
+    assert (message["outcome"], message["title"], message["why"]) == ("working", "Invio in corso", None)
     assert view["pending"] is None and view["waiting"] == []
 
 
 def test_a_message_denied_by_choice():
     view = with_asked(bad(call("send_message"), DENIED), answer=Answer.NO)
-    (message,) = view["exchanges"][0]["messages"]
+    (message,) = view["exchanges"][0]["asked"]
     assert (message["outcome"], message["title"], message["why"]) == (
         "denied", "Messaggio non inviato", "Hai scelto di non inviarlo.",
     )
@@ -756,7 +770,7 @@ def test_a_message_denied_by_choice():
 
 def test_a_message_approved_and_then_failed():
     view = with_asked(bad(call("send_message"), "telegram down"), answer=Answer.YES)
-    (message,) = view["exchanges"][0]["messages"]
+    (message,) = view["exchanges"][0]["asked"]
     assert (message["outcome"], message["title"], message["why"], message["details"]) == (
         "failed", "Messaggio non inviato", "L'invio non è riuscito.", "telegram down",
     )
@@ -781,17 +795,205 @@ def test_a_message_in_the_turn_in_progress_is_matched_by_its_future_turn_index()
     asked = message_asked(2, 0, "Marta Rossi", "telegram", "@m", "Ciao", answer=Answer.YES)
     exchange = Exchange("r", turns=(done,), current=now, asked=(asked,))
     view = page(ConversationState("id", True, Limits(8, None, None), (exchange,)))
-    assert view["exchanges"][0]["messages"][0]["outcome"] == "sent"
+    assert view["exchanges"][0]["asked"][0]["outcome"] == "done"
     assert texts(view["exchanges"][0])[1] == "Ha inviato un messaggio a Marta Rossi"
 
 
 def test_markup_in_a_name_is_shown_as_text():
     view = with_asked(name="<b>Marta</b> Rossi")
-    assert view["pending"]["name"] == "<b>Marta</b> Rossi"
-    assert view["pending"]["button"] == "Invia a <b>Marta</b>"
-    assert view["exchanges"][0]["messages"][0]["name"] == "<b>Marta</b> Rossi"
+    assert view["pending"]["said"] == "Messaggio a <b>Marta</b> Rossi: aspetta la tua decisione"
+    assert view["pending"]["yes"] == "Invia a <b>Marta</b>"
+    assert facts(view["exchanges"][0]["asked"][0])["A"] == "<b>Marta</b> Rossi"
     assert view["waiting"][0]["title"] == "Messaggio a <b>Marta</b> Rossi"
     assert json.loads(json.dumps(view)) == view
+
+
+# the question, the outcome and the wait of a file
+
+NOW_OF_FILES = datetime(2026, 12, 31, 12, 0).astimezone()
+APPUNTI = (("path", "appunti.md"), ("size", "1200"), ("modified", "2026-12-30T18:02:00"))
+CHANGED = str(Changed())
+
+
+def about_a_file(action="replace_file", text="pagare la bolletta", *, answer=Answer.WAITING, result=None,
+                 facts_=APPUNTI, tool="write_file", there=True):
+    """The page of one request whose one call was put to the person."""
+    asked = Asked(1, 1, 0, Shown(action, facts_, text), answer)
+    turns = () if result is None else (Turn(1, [call(tool)], [result], None),)
+    exchange = Exchange("Riscrivi appunti.md", turns=turns, asked=(asked,))
+    state = ConversationState("id", True, Limits(8, None, None), (exchange,))
+    return page(state, now=NOW_OF_FILES, there=lambda path: there)
+
+
+def the_question(view) -> dict:
+    (entry,) = view["exchanges"][0]["asked"]
+    return entry
+
+
+def test_a_replacement_asked():
+    view = about_a_file()
+    assert the_question(view) == {
+        "number": 1,
+        "outcome": "waiting",
+        "question": "Sostituisco questo file?",
+        "title": None,
+        "why": None,
+        "facts": [
+            {"label": "File", "value": "appunti.md"},
+            {"label": "Adesso", "value": "1,2 kB, del 30 dicembre 18:02"},
+        ],
+        "file": {"path": "appunti.md", "there": True},
+        "lost": "Il contenuto di adesso andrà perso.",
+        "text": "pagare la bolletta",
+        "text_label": "Al suo posto:",
+        "details": None,
+    }
+    assert view["pending"] == {
+        "number": 1,
+        "yes": "Sostituisci appunti.md",
+        "no": "Lascia com'è",
+        "said": "Sostituire appunti.md: aspetta la tua decisione",
+        "leaving": "Il file appunti.md resterà com'è.",
+        "hold": "Prima decidi sul file in attesa",
+        "heading": "Apri la domanda per decidere",
+    }
+    assert view["waiting"] == [{"title": "Sostituire appunti.md", "text": "pagare la bolletta", "exchange": 0}]
+
+
+def test_a_deletion_asked_has_no_new_text():
+    view = about_a_file("delete_file", None, tool="delete_file")
+    question = the_question(view)
+    assert question["question"] == "Cancello questo file?" and question["lost"] == "Non si può recuperare."
+    assert (question["text"], question["text_label"]) == (None, None)
+    assert (view["pending"]["yes"], view["pending"]["no"]) == ("Cancella appunti.md", "Lascia com'è")
+    assert view["pending"]["said"] == "Cancellare appunti.md: aspetta la tua decisione"
+    assert view["waiting"] == [{"title": "Cancellare appunti.md", "text": None, "exchange": 0}]
+
+
+def test_a_file_gone_while_its_question_waits_has_no_download():
+    assert the_question(about_a_file(there=False))["file"] == {"path": "appunti.md", "there": False}
+
+
+def test_an_empty_new_text_is_told():
+    question = the_question(about_a_file(text=""))
+    assert (question["text"], question["text_label"]) == (None, "Il file resterà vuoto.")
+    assert about_a_file(text="")["waiting"][0]["text"] == "Il file resterà vuoto."
+    replaced = the_question(about_a_file(text="", answer=Answer.YES, result=ToolResult("c1", "{}", approved=True)))
+    assert replaced["text_label"] == "Ora il file è vuoto."
+    left = the_question(about_a_file(text="", answer=Answer.NO))
+    assert left["text_label"] == "Il nuovo testo era vuoto."
+
+
+def test_a_document_says_its_new_format():
+    document = (("path", "riepilogo.pdf"), ("size", "24000"), ("format", "pdf"))
+    question = the_question(about_a_file(text="# Riepilogo", facts_=document, tool="crea_documento"))
+    assert facts(question) == {"File": "riepilogo.pdf", "Adesso": "24 kB", "Formato": "PDF"}
+
+
+@pytest.mark.parametrize(
+    ("size", "modified", "said"),
+    [
+        ("1", "2026-12-30T18:02:00", "1 byte, del 30 dicembre 18:02"),
+        ("999", "2026-12-08T09:05:00", "999 byte, dell'8 dicembre 09:05"),
+        ("2000", "2026-11-11T09:05:00", "2 kB, dell'11 novembre 09:05"),
+        ("1500000", "2025-12-30T18:02:00", "1,5 MB, del 30 dicembre 2025 18:02"),
+        ("molti", "ieri", "molti, ieri"),
+        ("9" * 5000, "ieri", "9" * 5000 + ", ieri"),  # longer than Python turns into a number
+    ],
+)
+def test_the_size_and_date_of_the_file_asked_about(size, modified, said):
+    given = (("path", "a.md"), ("size", size), ("modified", modified))
+    assert facts(the_question(about_a_file(facts_=given)))["Adesso"] == said
+
+
+@pytest.mark.parametrize(
+    ("action", "tool", "title", "working"),
+    [
+        ("replace_file", "write_file", "File sostituito", "Sostituzione in corso"),
+        ("delete_file", "delete_file", "File cancellato", "Cancellazione in corso"),
+    ],
+)
+def test_the_outcome_of_a_yes_for_a_file(action, tool, title, working):
+    running = about_a_file(action, answer=Answer.YES, tool=tool)
+    assert (the_question(running)["outcome"], the_question(running)["title"]) == ("working", working)
+    assert running["pending"] is None and running["waiting"] == []
+    done = the_question(about_a_file(action, answer=Answer.YES, tool=tool, result=ToolResult("c1", "{}", approved=True)))
+    assert (done["outcome"], done["title"], done["why"], done["details"]) == ("done", title, None, None)
+    assert facts(done) == {"File": "appunti.md"}  # the path, and the new text
+    assert (done["question"], done["lost"], done["file"]) == (None, None, None)
+    assert done["text"] == "pagare la bolletta"
+
+
+def test_a_file_left_by_choice():
+    left = the_question(about_a_file(answer=Answer.NO, result=ToolResult("c1", "", DENIED)))
+    assert (left["outcome"], left["title"], left["why"]) == (
+        "denied", "File non toccato", "Hai scelto di lasciarlo com'era.",
+    )
+    assert (left["text"], left["text_label"], left["details"]) == ("pagare la bolletta", "Nuovo testo:", None)
+
+
+def test_a_file_changed_after_it_was_shown_is_told_apart_from_other_failures():
+    changed = the_question(about_a_file(answer=Answer.YES, result=ToolResult("c1", "", CHANGED)))
+    assert (changed["outcome"], changed["title"], changed["why"], changed["details"]) == (
+        "failed", "File non toccato", "È cambiato dopo che te l'ho mostrato.", None,
+    )
+    other = the_question(about_a_file(answer=Answer.YES, result=ToolResult("c1", "", "Permission denied")))
+    assert (other["title"], other["why"], other["details"]) == ("File non toccato", None, "Permission denied")
+
+
+def test_the_outbox_holds_no_file():
+    for answer_, result in [
+        (Answer.YES, ToolResult("c1", "{}", approved=True)),
+        (Answer.NO, ToolResult("c1", "", DENIED)),
+        (Answer.YES, ToolResult("c1", "", CHANGED)),
+    ]:
+        assert about_a_file(answer=answer_, result=result)["outbox"] == {"sent": [], "missed": [], "earlier": []}
+
+
+def test_an_action_without_words_is_told_by_its_name():
+    given = (("service", "calendario"), ("size", "12"))
+    view = about_a_file("add_event", "Riunione", facts_=given, tool="add_event")
+    question = the_question(view)
+    assert question["question"] == "add_event" and question["file"] is None and question["lost"] is None
+    assert facts(question) == {"service": "calendario", "size": "12"}  # a fact without a label: its key
+    assert (question["text"], question["text_label"]) == ("Riunione", None)
+    assert (view["pending"]["yes"], view["pending"]["no"]) == ("Approva", "Non approvare")
+    assert view["pending"]["said"] == "add_event: aspetta la tua decisione"
+    assert view["waiting"] == [{"title": "add_event", "text": "Riunione", "exchange": 0}]
+    denied = the_question(about_a_file("add_event", answer=Answer.NO, facts_=given))
+    assert denied["title"] == "add_event: non approvato"
+
+
+@pytest.mark.parametrize("action", ["send_message", "replace_file", "delete_file", "add_event"])
+@pytest.mark.parametrize("answer_", list(Answer))
+def test_an_altered_question_never_breaks_the_page_and_can_be_answered(action, answer_):
+    view = about_a_file(action, None, facts_=(), answer=answer_)
+    assert json.loads(json.dumps(view)) == view
+    assert the_question(view)["facts"] == []
+    if answer_ is Answer.WAITING:
+        pending = view["pending"]
+        assert pending["yes"] and pending["no"] and pending["said"] and pending["leaving"]
+        assert len(view["waiting"]) == 1
+
+
+def test_a_name_with_a_line_break_stays_on_one_line():
+    view = about_a_file(facts_=(("path", "a\nb.md"), ("size", "1")))
+    assert view["pending"]["yes"] == "Sostituisci a b.md"
+    assert facts(the_question(view))["File"] == "a b.md"
+    assert view["waiting"][0]["title"] == "Sostituire a b.md"
+    assert the_question(view)["file"]["path"] == "a\nb.md"  # for the address, as it is
+
+
+def test_no_answer_after_a_file_left_as_it_was_does_not_speak_of_a_message():
+    asked = Asked(1, 1, 0, Shown("replace_file", APPUNTI, "x"), Answer.NO)
+    exchange = by_hand(bad(call("write_file"), DENIED), reason=StopReason.DENIED, asked=[asked])
+    assert exchange["answer"] == "Fatto"
+    run = AgentRun("r", [Turn(1, [call("write_file")], [ToolResult("c1", "", DENIED)], None)],
+                   "p", StopReason.DENIED, Usage(0, 0), None, None, None)  # fmt: skip
+    state = ConversationState("id", False, Limits(8, 60, 1000), (Exchange("r", turns=tuple(run.turns), run=run),))
+    assert page(state)["exchanges"][0]["answer"] == (
+        "Dopo il tuo no non sono riuscita a scrivere una risposta: qui sotto trovi cosa ho fatto."
+    )
 
 
 # the files of the Workspace, and the documents under an answer

@@ -3,6 +3,8 @@
 import asyncio
 import json
 import os
+import threading
+import time
 from urllib.parse import quote, unquote
 
 import pytest
@@ -341,3 +343,93 @@ def test_deleted_since_and_opened_again(ws, tmp_path):
     assert again() == [{"name": "riepilogo.pdf", "path": "riepilogo.pdf", "there": True}]
     (ws.folder / "riepilogo.pdf").unlink()
     assert again() == [{"name": "riepilogo.pdf", "path": "riepilogo.pdf", "there": False}]
+
+
+# The question for a file, and what comes of the answer
+
+WAIT = 5  # seconds: the most a test waits for the Run
+REPLACE = ("write_file", {"path": "appunti.md", "content": "pagare la bolletta"})
+DELETE = ("delete_file", {"path": "appunti.md"})
+REDRAW = ("crea_documento", {"markdown": "# Nuovo", "formato": "pdf", "nome": "riepilogo"})
+CHANGED_SINCE = "È cambiato dopo che te l'ho mostrato."
+
+
+def asking(workspace, *calls_):
+    """A page with a call on a file waiting; what ends its Run follows."""
+    threads = []
+
+    def spawn(job):
+        threads.append(threading.Thread(target=job, daemon=True))
+        threads[-1].start()
+
+    client = opened(workspace, *[calls(one) for one in calls_], answer("Fatto."), spawn=spawn)
+    ask(client)
+
+    def waiting():
+        deadline = time.monotonic() + WAIT
+        while (state := client.get(STATE).json())["pending"] is None:
+            assert time.monotonic() < deadline, "nothing was asked"
+            time.sleep(0.001)
+        return state
+
+    def decided(approve):
+        state = waiting()
+        body = {"conversation": state["id"], "number": state["pending"]["number"], "approve": approve}
+        assert client.post("/api/decisions", json=body).status_code == 200
+        threads[0].join(WAIT)
+        return client.get(STATE).json()["exchanges"][-1]["asked"][0]
+
+    return client, waiting, decided
+
+
+@pytest.mark.parametrize(
+    ("proposed", "approve", "title", "content"),
+    [
+        (REPLACE, True, "File sostituito", b"pagare la bolletta"),
+        (REPLACE, False, "File non toccato", b"vecchio"),
+        (DELETE, True, "File cancellato", None),
+        (DELETE, False, "File non toccato", b"vecchio"),
+    ],
+)
+def test_the_answer_to_the_question_of_a_file(ws, proposed, approve, title, content):
+    ws.create("appunti.md", b"vecchio")
+    client, waiting, decided = asking(ws, proposed)
+    assert waiting()["exchanges"][0]["asked"][0]["file"] == {"path": "appunti.md", "there": True}
+    assert (ws.folder / "appunti.md").read_bytes() == b"vecchio"
+    assert decided(approve)["title"] == title
+    left = ws.folder / "appunti.md"
+    assert (left.read_bytes() if left.exists() else None) == content
+
+
+def test_a_look_at_the_file_leaves_the_question_waiting(ws):
+    ws.create("appunti.md", b"vecchio")
+    client, waiting, decided = asking(ws, REPLACE)
+    before = waiting()["pending"]
+    assert client.get(FILES + "appunti.md").content == b"vecchio"
+    assert waiting()["pending"] == before
+    (ws.folder / "appunti.md").unlink()
+    assert waiting()["exchanges"][0]["asked"][0]["file"] == {"path": "appunti.md", "there": False}
+    decided(False)
+
+
+@pytest.mark.parametrize(
+    ("name", "proposed"), [("appunti.md", REPLACE), ("appunti.md", DELETE), ("riepilogo.pdf", REDRAW)]
+)
+def test_a_file_changed_while_asked_is_left_and_said_so(ws, name, proposed):
+    ws.create(name, b"vecchio")
+    _, waiting, decided = asking(ws, proposed)
+    waiting()
+    (ws.folder / name).write_bytes(b"cambiato a mano")
+    outcome = decided(True)
+    assert (outcome["title"], outcome["why"], outcome["details"]) == ("File non toccato", CHANGED_SINCE, None)
+    assert (ws.folder / name).read_bytes() == b"cambiato a mano"
+
+
+def test_a_new_conversation_leaves_the_file_asked_about(ws):
+    ws.create("appunti.md", b"vecchio")
+    client, waiting, _ = asking(ws, DELETE)
+    old = waiting()
+    assert old["pending"]["leaving"] == "Il file appunti.md resterà com'è."
+    new = client.post(STATE, json={"conversation": old["id"]}).json()
+    assert new["pending"] is None and new["exchanges"] == []
+    assert (ws.folder / "appunti.md").read_bytes() == b"vecchio"

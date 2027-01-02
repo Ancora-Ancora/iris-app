@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import PurePosixPath
@@ -24,6 +25,9 @@ ANSWER_NOT_AFTER_DENIAL = (
     "Dopo il messaggio non inviato non sono riuscita a scrivere una risposta: "
     "qui sotto trovi cosa ho fatto."
 )
+ANSWER_NOT_AFTER_NO = (
+    "Dopo il tuo no non sono riuscita a scrivere una risposta: qui sotto trovi cosa ho fatto."
+)
 ANSWER_ACCESS = "Non ho accesso al modello. Non ricorderò questa richiesta."
 ANSWER_UNEXPECTED = "Qualcosa è andato storto. Non ricorderò questa richiesta."
 
@@ -32,6 +36,18 @@ MESSAGE_SENT = "Messaggio inviato"
 MESSAGE_NOT_SENT = "Messaggio non inviato"
 NOT_SENT_BY_CHOICE = "Hai scelto di non inviarlo."
 SEND_FAILED = "L'invio non è riuscito."
+
+FILE_CHANGED = "È cambiato dopo che te l'ho mostrato."
+TEXT_INSTEAD = "Al suo posto:"  # over the new text of a file, before and after it took its place
+TEXT_NOT_WRITTEN = "Nuovo testo:"
+EMPTIED = "Il file resterà vuoto."
+NOW_EMPTY = "Ora il file è vuoto."
+NOT_EMPTIED = "Il nuovo testo era vuoto."
+
+# What a fact put to the person is called, by its key; one without a label keeps its key.
+FACT_LABELS = {"name": "A", "path": "File", "format": "Formato"}
+PLACE_LABEL = "Su"  # the channel and the address of a message, on one line
+NOW_LABEL = "Adesso"  # the size and date of a file as it is
 
 NO_RESULTS = "Nessun risultato"
 NO_MEMORIES = "Nessun ricordo"
@@ -346,3 +362,92 @@ def message_to(name: str | None) -> str:
 
 def send_button(first_name: str | None) -> str:
     return f"Invia a {first_name}" if first_name else "Invia"
+
+
+@dataclass(frozen=True)
+class Words:
+    """What the page says of one call put to the person: asked, waiting and decided."""
+
+    question: str
+    yes: str
+    no: str
+    line: str  # what waits, in `In attesa` and to a screen reader
+    leaving: str  # what becomes of it with a new Conversation
+    hold: str  # in the box for a new request
+    heading: str  # over the list of `In attesa`
+    working: str
+    done: str
+    refused: str  # the title after a no, and after a yes that failed
+    by_choice: str | None = None
+    lost: str | None = None
+    failed: str | None = None  # the reason of a yes that failed, when there is one for all of them
+
+
+def asking(action: str, *, name: str | None = None, path: str | None = None) -> Words:
+    """`name` is the recipient of a message, `path` the file; each is left out of the words when not known."""
+    if action == "send_message":
+        who = name.split() if name else []
+        return Words(
+            question="Invio questo messaggio?",
+            yes=send_button(who[0] if who else None),
+            no="Non inviare",
+            line=message_to(name),
+            leaving=f"Il messaggio{f' a {name}' if name else ''} in attesa non verrà inviato.",
+            hold="Prima decidi sul messaggio in attesa",
+            heading="Apri il messaggio per decidere",
+            working=MESSAGE_SENDING,
+            done=MESSAGE_SENT,
+            refused=MESSAGE_NOT_SENT,
+            by_choice=NOT_SENT_BY_CHOICE,
+            failed=SEND_FAILED,
+        )
+    if action in ("replace_file", "delete_file"):
+        replacing = action == "replace_file"
+        file = f" {path}" if path else ""
+        return Words(
+            question="Sostituisco questo file?" if replacing else "Cancello questo file?",
+            yes=f"{'Sostituisci' if replacing else 'Cancella'}{file}",
+            no="Lascia com'è",
+            line=f"{'Sostituire' if replacing else 'Cancellare'}{file}",
+            leaving=f"Il file{file} resterà com'è.",
+            hold="Prima decidi sul file in attesa",
+            heading="Apri la domanda per decidere",
+            working="Sostituzione in corso" if replacing else "Cancellazione in corso",
+            done="File sostituito" if replacing else "File cancellato",
+            refused="File non toccato",
+            by_choice="Hai scelto di lasciarlo com'era.",
+            lost="Il contenuto di adesso andrà perso." if replacing else "Non si può recuperare.",
+        )
+    # Nobody has words for it: it is told by its name.
+    return Words(
+        question=action,
+        yes="Approva",
+        no="Non approvare",
+        line=action,
+        leaving=f"{action}, in attesa, non verrà eseguito.",
+        hold="Prima decidi su quello che è in attesa",
+        heading="Apri la domanda per decidere",
+        working=f"{action}: in corso",
+        done=f"{action}: fatto",
+        refused=f"{action}: non approvato",
+    )
+
+
+def waits(line: str) -> str:
+    """What a screen reader is told once of a call that starts to wait."""
+    return f"{line}: aspetta la tua decisione"
+
+
+def asked_size(value: int) -> str:
+    """`1,2 kB`, of the file a question is about."""
+    if value < 1_000:
+        return f"{value} byte"
+    unit, size = ("kB", value / 1_000) if value < 999_950 else ("MB", value / 1_000_000)  # never 1000,0 kB
+    return f"{size:.1f}".removesuffix(".0").replace(".", ",") + f" {unit}"
+
+
+def since(moment: datetime, now: datetime) -> str:
+    """`del 30 dicembre 18:02`, with the year when it is far: more than half a year from now."""
+    of = "dell'" if moment.day in (8, 11) else "del "
+    year = f" {moment.year}" if abs((now.date() - moment.date()).days) > 183 else ""
+    return f"{of}{moment.day} {_MONTHS[moment.month - 1]}{year} {moment:%H:%M}"

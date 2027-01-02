@@ -263,17 +263,13 @@ def test_menu_starts_closed_on_a_phone(start):
 
 
 def test_page_holds_the_words_of_a_message_waiting_for_the_person(start):
-    """The words around the message are the page's; names, addresses and the button come from the state."""
+    """The title of a page that waits is its own; every sentence about what waits comes from the state."""
     words = " ".join(start.texts) + " " + " ".join(
         value for _, attrs in start.tags for name, value in attrs.items() if name.startswith("data-") and value
     )
     for text in (
-        "Invio questo messaggio?",
-        "Non inviare",
         "Dettagli",
-        "Prima decidi sul messaggio in attesa",
         "Aspetta te · IRIS",
-        "aspetta la tua decisione",
     ):
         assert text in words
     assert "Da questa pagina non è ancora possibile approvare gli invii." not in words
@@ -285,14 +281,23 @@ def test_script_answers_a_message_and_reads_no_unsent_list():
     assert ".unsent" not in script and "unsent" not in script
 
 
-def test_confirmation_says_the_message_waiting_will_not_be_sent():
-    """The line is part of the dialog's label, hidden until a message waits; the name comes from the state."""
+def test_confirmation_says_what_becomes_of_what_waits():
+    """The line is part of the dialog's label, hidden until something waits; the sentence comes from the state."""
     document = (STATIC / "index.html").read_text(encoding="utf-8")
     dialog = re.search(r"<dialog[^>]*>(.*?)</dialog>", document, re.DOTALL).group(1)
     label = re.search(r'<div id="question">(.*?)</div>', dialog, re.DOTALL).group(1)
-    line = re.search(r'<p class="leaving" hidden>(.*?)</p>', label, re.DOTALL).group(1)
-    named = re.sub(r'<span class="name"></span>', "Marta Rossi", line)
-    assert named == "Il messaggio a Marta Rossi in attesa non verrà inviato."
+    assert '<p class="leaving" hidden></p>' in label
+    assert 'leavingLine.textContent = pending?.leaving' in (STATIC / "app.js").read_text(encoding="utf-8")
+
+
+def test_the_words_of_what_waits_are_the_servers():
+    """The question, its answers and the lines about it differ between a message and a file."""
+    document = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert "messaggio in attesa" not in document and "Apri il messaggio" not in document
+    assert "Invio questo messaggio" not in document and "Non inviare" not in document
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    for used in ("pending.yes", "pending.no", "pending.said", "pending.hold", "pending.heading"):
+        assert used in script
 
 
 def test_a_message_box_can_hold_the_focus_its_buttons_leave():
@@ -330,7 +335,7 @@ def test_an_answer_to_a_conversation_already_ended_is_told():
 def test_a_message_waiting_is_told_by_conversation_and_number():
     """The numbers start again from 1 with each server: alone they do not tell a new Pending call from an old one."""
     script = (STATIC / "app.js").read_text(encoding="utf-8")
-    body = re.search(r"function drawPending\(waiting\) \{(.*?)\n\}", script, re.DOTALL).group(1)
+    body = re.search(r"function drawPending\(\) \{(.*?)\n\}", script, re.DOTALL).group(1)
     assert "`${conversation} ${pending.number}`" in body
     assert "told = pending.number" not in body
 
@@ -340,7 +345,7 @@ def test_a_message_just_shown_cannot_be_answered_yet():
     script = (STATIC / "app.js").read_text(encoding="utf-8")
     assert int(re.search(r"const NOTICING = (\d+);", script).group(1)) >= 900  # the slowest double click
     assert "const canDecide = () => online && !sending && noticing === null;" in script
-    pending = re.search(r"function drawPending\(waiting\) \{(.*?)\n\}", script, re.DOTALL).group(1)
+    pending = re.search(r"function drawPending\(\) \{(.*?)\n\}", script, re.DOTALL).group(1)
     new = re.search(r"if \(key && key !== told\) \{(.*?)\n  \}", pending, re.DOTALL).group(1)
     assert "holdAnswers();" in new
     decide = re.search(r"async function decide\(.*?\n}", script, re.DOTALL).group(0)
@@ -368,6 +373,14 @@ def test_a_message_uncovered_cannot_be_answered_yet():
     assert 'if (name === "") onUncover();' in view
     closed = re.search(r'dialog\.addEventListener\("close", \(\) => \{(.*?)\n\}\);', script, re.DOTALL).group(1)
     assert "holdAnswers();" in closed
+
+
+def test_the_download_of_the_question_is_a_link_never_held():
+    """It leaves the question as it is: only the two answers are buttons, and only buttons are held."""
+    document = (STATIC / "index.html").read_text(encoding="utf-8")
+    template = document.split('<template id="message">')[1].split("</template>")[0]
+    assert '<a class="download" download>Scarica<span class="sr"> <span class="which"></span></span></a>' in template
+    assert template.index('class="download"') < template.index('class="decide"')
 
 
 def test_both_answers_look_disabled_while_they_are():
@@ -432,7 +445,7 @@ def test_the_view_of_the_files_says_where_they_are_and_how_to_delete_one():
     document = (STATIC / "index.html").read_text(encoding="utf-8")
     view = document.split('data-view="file"')[1].split('data-view="esecuzioni"')[0]
     assert ('I documenti che IRIS crea per te, in <code id="folder"></code>. '
-            "Per eliminarne uno, cancellalo da quella cartella.") in view  # fmt: skip
+            "Per cancellare un file, toglilo dalla cartella o chiedilo a IRIS.") in view  # fmt: skip
     for words in (
         "<h2>I tuoi file</h2>",
         "Qui troverai i documenti che IRIS crea per te.",

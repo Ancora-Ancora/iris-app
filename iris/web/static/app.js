@@ -10,7 +10,7 @@ const PATIENCE_WITH_FILES = 60000; // while it receives a file, or prepares thos
 const MOST_FILES = 4; // of a request, as the server says
 const LARGEST_FILE = 20_000_000; // bytes
 const READABLE = /\.(png|jpe?g|webp|pdf)$/i; // a first look at the name: the server looks inside
-const NOTICING = 1000; // ms before a message just shown or uncovered can be answered: longer than the slowest double click
+const NOTICING = 1000; // ms before a question just shown or uncovered can be answered: longer than the slowest double click
 const SILENT = "silent"; // the refusal of a server that does not answer
 
 const byId = (id) => document.getElementById(id);
@@ -46,9 +46,9 @@ let drawn = []; // the text of each of its exchanges
 let working = false; // a Run is in progress
 let unsaved = false; // what it says would be lost
 let kept = false; // it is in the menu
-let pending = null; // the message waiting for the person, as the state gives it
+let pending = null; // what waits for the person, as the state gives it
 let told = null; // the last one held and told to a screen reader: its Conversation and number
-let noticing = null; // the timer of NOTICING: while it runs, no message can be answered
+let noticing = null; // the timer of NOTICING: while it runs, nothing can be answered
 let online = false; // the last answer of the server came
 let sending = false; // an action is waiting for its answer
 let sent = 0; // the number of the last request to the server
@@ -78,15 +78,15 @@ function keepingFocus(change) {
   } else if (beside === menu) {
     menu.querySelector("a").focus();
   } else {
-    (sameMessage(focused) ?? region()).focus({ preventScroll: true });
+    (sameQuestion(focused) ?? region()).focus({ preventScroll: true });
   }
 }
 
 /** What the keyboard scrolls in the view shown. */
 const region = () => document.querySelector("[data-view]:not([hidden]) .scroll");
 
-/** The box now drawn for the message that `element` was in, or for one of its buttons: its outcome. */
-function sameMessage(element) {
+/** The box now drawn for the question that `element` was in, or for one of its buttons: its outcome. */
+function sameQuestion(element) {
   const number = element.closest?.(".message")?.dataset.number;
   const box = number && thread.querySelector(`.message[data-number="${number}"]`);
   return box && holds(box) ? box : null;
@@ -113,25 +113,44 @@ function drawStep({ status, text, detail }) {
   return step;
 }
 
-/** A message put to the person: asked with its two answers when it is the one waiting, else its outcome. */
-function drawMessage({ number, outcome, title, why, name, channel, address, text, details }, asks) {
+/** Where the browser saves a file of the Workspace from. */
+const addressOf = (path) => `/api/files/${path.split("/").map(encodeURIComponent).join("/")}`;
+
+/** A call put to the person: asked with its two answers when it is the one waiting, else its outcome. */
+function drawQuestion({ number, outcome, question, title, why, facts, file, lost, text, text_label, details }, asks) {
   const box = copy("message");
   box.dataset.number = number;
-  const waiting = outcome === "waiting";
-  box.classList.toggle("waiting", waiting);
-  box.querySelector(".question").hidden = !waiting;
-  put(box, "title", waiting ? null : title);
+  box.classList.toggle("waiting", outcome === "waiting");
+  put(box, "question", question);
+  put(box, "title", title);
   put(box, "reason", why);
-  put(box, "name", name);
-  put(box, "place", `${channel}, ${address}`);
-  box.querySelector("blockquote").textContent = text;
+  box.querySelector(".to").replaceChildren(
+    ...facts.flatMap(({ label, value }) => [
+      Object.assign(document.createElement("dt"), { textContent: label }),
+      Object.assign(document.createElement("dd"), { textContent: value }),
+    ]),
+  );
+  const link = box.querySelector(".download");
+  if (file === null) {
+    link.remove();
+  } else {
+    link.href = addressOf(file.path);
+    link.querySelector(".which").textContent = file.path;
+  }
+  put(box, "lost", lost);
+  put(box, "text-label", text_label);
   put(box, "cause", details);
+  const quoted = box.querySelector("blockquote");
+  quoted.textContent = text ?? "";
+  quoted.hidden = text === null;
+  quoted.classList.toggle("new", text_label !== null);
   box.querySelector(".failure").hidden = details === null;
   const decide = box.querySelector(".decide");
   decide.hidden = !asks;
   if (asks) {
     box.classList.add("asks");
-    box.querySelector(".yes").textContent = pending.button;
+    box.querySelector(".yes").textContent = pending.yes;
+    box.querySelector(".no").textContent = pending.no;
     for (const button of decide.children) {
       button.dataset.number = number;
       button.disabled = !canDecide(); // drawControls, after each draw, has the last word
@@ -140,19 +159,24 @@ function drawMessage({ number, outcome, title, why, name, channel, address, text
   return box;
 }
 
-/** Bring the messages of one exchange up to date; a box that stays is not touched, nor what is unfolded. */
-function drawMessages(list, messages) {
-  const entries = messages.map((message) => [message, message.number === pending?.number]);
-  const texts = entries.map((entry) => JSON.stringify(entry));
+/** Bring the questions of one exchange up to date; a box that stays is not touched, nor what is unfolded. */
+function drawQuestions(list, questions) {
+  const entries = questions.map((entry) => [entry, entry.number === pending?.number]);
+  // A file that goes or comes back takes or gives its link, and the box stays as it is.
+  const texts = entries.map(([entry, asks]) =>
+    JSON.stringify([{ ...entry, file: entry.file?.path ?? null }, asks]),
+  );
   [...list.children].forEach((box, i) => {
     if (things.get(box) !== texts[i]) box.remove();
   });
-  entries.forEach(([message, asks], i) => {
-    const there = list.children[i];
-    if (there && things.get(there) === texts[i]) return;
-    const box = drawMessage(message, asks);
-    things.set(box, texts[i]);
-    list.insertBefore(box, there ?? null);
+  entries.forEach(([entry, asks], i) => {
+    let box = list.children[i];
+    if (!box || things.get(box) !== texts[i]) {
+      box = drawQuestion(entry, asks);
+      things.set(box, texts[i]);
+      list.insertBefore(box, list.children[i] ?? null);
+    }
+    if (entry.file !== null) box.querySelector(".download").hidden = !entry.file.there;
   });
 }
 
@@ -200,7 +224,7 @@ function drawFiles(list, template, files, fill) {
     if (!there.has(path)) {
       item.dataset.path = path;
       item.querySelector(".title").textContent = item.querySelector(".which").textContent = name;
-      item.querySelector("a").href = `/api/files/${path.split("/").map(encodeURIComponent).join("/")}`;
+      item.querySelector("a").href = addressOf(path);
     }
     fill(item, file);
     if (list.children[i] !== item) list.insertBefore(item, list.children[i] ?? null);
@@ -229,7 +253,7 @@ function fill(element, exchange) {
   );
   find("files").hidden = exchange.attachments.length === 0;
   find("kept").hidden = !exchange.kept;
-  drawMessages(find("asked"), exchange.messages);
+  drawQuestions(find("asked"), exchange.asked);
   put(element, "stopped", exchange.stopped);
   put(element, "answer", exchange.answer);
   put(element, "details", exchange.details);
@@ -246,7 +270,7 @@ function fill(element, exchange) {
     folded.append(steps);
   } else {
     folded.hidden = true;
-    find("asked").before(steps); // what the Turn did so far, above the message it waits on
+    find("asked").before(steps); // what the Turn did so far, above the question it waits on
   }
   find("working").hidden = exchange.ended;
 }
@@ -483,7 +507,7 @@ function goTo(position) {
   const exchange = exchanges.children[position].querySelector(".exchange");
   exchange.classList.add("lit");
   exchange.scrollIntoView({ block: "start" });
-  exchange.querySelector(".asks")?.scrollIntoView({ block: "nearest" }); // the message waiting first
+  exchange.querySelector(".asks")?.scrollIntoView({ block: "nearest" }); // the question waiting first
   look(); // at once: the thread has just been shown, and may go back to its end
   exchange.querySelector(".request").focus({ preventScroll: true });
 }
@@ -510,8 +534,8 @@ function scrollToEnd() {
 function draw(state, text) {
   if (text === shown) return;
   pending = state.pending;
-  // An exchange is drawn again also when the message it asks stops or starts waiting for the person.
-  const asks = (exchange) => exchange.messages.some((message) => message.number === pending?.number);
+  // An exchange is drawn again also when what it asks stops or starts waiting for the person.
+  const asks = (exchange) => exchange.asked.some((entry) => entry.number === pending?.number);
   const now = state.exchanges.map((exchange) => JSON.stringify([exchange, asks(exchange)])); // before any change
   const first = shown === null;
   if (state.id !== conversation) {
@@ -539,7 +563,7 @@ function draw(state, text) {
   working = state.working;
   byId("mode-wait").hidden = !working || state.settings === null;
   byId("lasting").hidden = working || state.settings === null;
-  drawPending(state.waiting[0]);
+  drawPending();
   shown = text;
   if (atEnd) scrollToEnd();
 }
@@ -557,22 +581,25 @@ function show(state, text) {
   }
 }
 
-/** Tell that IRIS waits for the person: in the title, and once for each message to a screen reader.
+/** Tell that IRIS waits for the person: in the title, and once for each question to a screen reader.
  *
- * A message just shown is also held: it cannot be answered at once.
+ * A question just shown is also held: it cannot be answered at once. What the page says of it is the
+ * state's: a message and a file have words of their own.
  */
-function drawPending(waiting) {
+function drawPending() {
   document.title = pending ? document.body.dataset.waitingTitle : pageTitle;
   const key = pending && `${conversation} ${pending.number}`; // each server numbers from 1 again
   if (key && key !== told) {
     told = key;
     holdAnswers();
-    announce(`${waiting.title}: ${document.body.dataset.waitingNews}`);
+    announce(pending.said);
   }
+  if (pending) byId("waiting").querySelector("h2").textContent = pending.heading;
+  hold.textContent = pending?.hold ?? "";
   drawLeaving();
 }
 
-/** Hold the answers for a while: a message that appears, or that the menu, another view or the confirmation stops
+/** Hold the answers for a while: a question that appears, or that the menu, another view or the confirmation stops
  * covering, can be under the pointer of a double click made on something else.
  */
 function holdAnswers() {
@@ -591,7 +618,7 @@ function drawLeaving() {
   dialog.querySelector(".lost").hidden = !open || !unsaved;
   dialog.querySelector(".safe").hidden = !open || working || unsaved || !kept;
   leavingLine.hidden = !pending || conversation !== leaving;
-  leavingLine.querySelector(".name").textContent = pending?.name ?? "";
+  leavingLine.textContent = pending?.leaving ?? "";
 }
 
 const canDecide = () => online && !sending && noticing === null;
@@ -607,11 +634,11 @@ function drawControls() {
     for (const button of thread.querySelectorAll(".decide button")) button.disabled = !canDecide();
     for (const button of chosenList.querySelectorAll("button")) button.disabled = sending;
   });
-  draft.placeholder = pending ? draft.dataset.pending : working ? draft.dataset.working : placeholder;
+  draft.placeholder = pending ? pending.hold : working ? draft.dataset.working : placeholder;
   drawHold();
 }
 
-/** While a message waits, say why a text written in the box is not sent. */
+/** While something waits, say why a text written in the box is not sent. */
 function drawHold() {
   hold.hidden = !pending || draft.value === "";
 }
@@ -796,9 +823,9 @@ async function send(text, { fromBox }) {
   }
 }
 
-/** Answer the message `number`; when the answer is refused, the outcome of the state tells what came of it.
+/** Answer the question `number`; when the answer is refused, the outcome of the state tells what came of it.
  *
- * The state of another Conversation does not hold the message: then a notice tells it.
+ * The state of another Conversation does not hold the question: then a notice tells it.
  */
 async function decide(number, approve) {
   if (!canDecide()) return;

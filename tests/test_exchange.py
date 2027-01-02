@@ -82,9 +82,9 @@ def test_messages_saved_before_the_files_open_as_they_were():
         (Asked(2, 1, 0, shown, Answer.NO),),
     ]
     view = page(ConversationState("s", False, Limits(8, None, None), exchanges))
-    messages = [m for e in view["exchanges"] for m in e["messages"]]
-    assert [(m["outcome"], m["name"], m["channel"], m["address"], m["text"]) for m in messages] == [
-        (outcome, "Marta Rossi", "telegram", "@marta_rossi", "Arrivo alle 8") for outcome in ("sent", "denied")
+    messages = [m for e in view["exchanges"] for m in e["asked"]]
+    assert [(m["outcome"], [f["value"] for f in m["facts"]], m["text"]) for m in messages] == [
+        (outcome, ["Marta Rossi", "telegram, @marta_rossi"], "Arrivo alle 8") for outcome in ("done", "denied")
     ]
 
 
@@ -95,7 +95,7 @@ def test_a_question_saved_without_what_was_shown_cannot_be_read():
 
 
 @pytest.mark.parametrize("missing", ["name", "channel", "address"])
-def test_a_saved_question_on_a_message_that_lacks_a_fact_is_left_out_of_the_page(missing):
+def test_a_saved_question_on_a_message_that_lacks_a_fact_is_drawn_with_what_it_has(missing):
     sent = ToolCall("c", "send_message", '{"to": "marta", "text": "Ciao"}')
     turn = Turn(1, [sent], [ToolResult("c", "", "DENIED")], None, Usage(1, 2), "tool_calls")
     shown = Shown("send_message", tuple(f for f in FACTS if f[0] != missing), "Ciao")
@@ -103,7 +103,9 @@ def test_a_saved_question_on_a_message_that_lacks_a_fact_is_left_out_of_the_page
     exchange = Exchange("r", turns=(turn,), run=run, asked=(Asked(1, 1, 0, shown, Answer.NO),))
     saved = read_exchanges(exchanges_as_text([exchange]))
     (view,) = page(ConversationState("s", False, Limits(8, None, None), saved))["exchanges"]
-    assert view["messages"] == [] and [s["status"] for s in view["steps"]] == ["denied"]
+    (entry,) = view["asked"]
+    assert (entry["outcome"], entry["text"]) == ("denied", "Ciao") and len(entry["facts"]) >= 1
+    assert [s["status"] for s in view["steps"]] == ["denied"]
 
 
 @pytest.mark.parametrize("text", ["", "{", "[{}]", "3"])

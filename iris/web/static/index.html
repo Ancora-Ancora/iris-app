@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="/static/style.css">
 <script type="module" src="/static/app.js"></script>
 </head>
-<body data-waiting-title="Aspetta te · IRIS" data-waiting-news="aspetta la tua decisione">
+<body data-waiting-title="Aspetta te · IRIS">
 <nav id="menu" class="menu" aria-label="Menu">
   <div class="brand"><b>IRIS</b><button class="icon" id="close-menu" type="button" aria-label="Chiudi il menu"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v10H2zM6 3v10"/></svg></button></div>
   <ul>
@@ -96,8 +96,8 @@
         <form class="composer" id="composer">
           <ul class="chosen" id="chosen" aria-label="File da inviare con la richiesta" aria-live="polite" hidden></ul>
           <label class="sr" for="draft">Richiesta</label>
-          <textarea id="draft" rows="2" placeholder="Scrivi a IRIS. Invio per mandare, Maiusc+Invio per andare a capo" data-working="IRIS sta lavorando" data-pending="Prima decidi sul messaggio in attesa"></textarea>
-          <p class="hold" id="hold" hidden>Prima decidi sul messaggio in attesa</p>
+          <textarea id="draft" rows="2" placeholder="Scrivi a IRIS. Invio per mandare, Maiusc+Invio per andare a capo" data-working="IRIS sta lavorando"></textarea>
+          <p class="hold" id="hold" hidden></p>
           <div class="row">
             <button type="button" class="attach" id="attach" disabled>Allega</button>
             <input type="file" id="files" multiple hidden accept=".png,.jpg,.jpeg,.webp,.pdf">
@@ -110,7 +110,7 @@
 
     <section class="view" data-view="attesa" data-title="In attesa" hidden>
       <div class="scroll" tabindex="0" role="region" aria-label="In attesa"><div class="column">
-      <section class="pile waits" id="waiting" hidden><h2>Apri il messaggio per decidere</h2><ul></ul></section>
+      <section class="pile waits" id="waiting" hidden><h2></h2><ul></ul></section>
       <p class="nothing" hidden>Niente ti aspetta</p>
       </div></div>
     </section>
@@ -157,7 +157,7 @@
     </section>
     <section class="view" data-view="file" data-title="File" hidden>
       <div class="scroll" tabindex="0" role="region" aria-label="File"><div class="column">
-      <p class="simulated" id="where-files" hidden>I documenti che IRIS crea per te, in <code id="folder"></code>. Per eliminarne uno, cancellalo da quella cartella.</p>
+      <p class="simulated" id="where-files" hidden>I documenti che IRIS crea per te, in <code id="folder"></code>. Per cancellare un file, toglilo dalla cartella o chiedilo a IRIS.</p>
       <p class="alert" id="files-unreadable" role="status" hidden></p>
       <section class="pile" id="my-files" hidden><h2>I tuoi file</h2><p class="simulated" id="more-files" hidden>Qui vedi i 200 più recenti: gli altri sono nella cartella.</p><ul></ul></section>
       <p class="nothing" hidden>Qui troverai i documenti che IRIS crea per te.</p>
@@ -203,7 +203,7 @@
       <span class="busy" hidden>IRIS sta ancora lavorando all'ultima richiesta, che andrà persa.</span>
       <span class="lost" hidden>Non sono riuscita a salvarla: i messaggi andranno persi.</span>
       <span class="safe" hidden>È salvata: la ritrovi nel menu.</span></p>
-    <p class="leaving" hidden>Il messaggio a <span class="name"></span> in attesa non verrà inviato.</p>
+    <p class="leaving" hidden></p>
   </div>
   <div class="decide">
     <button class="yes" id="confirm" type="button">Lascia</button>
@@ -312,15 +312,20 @@
 
 <template id="message">
   <section class="message" tabindex="-1">
-    <h2 class="question">Invio questo messaggio?</h2>
+    <h2 class="question"></h2>
     <h2 class="title"></h2>
     <p class="reason"></p>
-    <dl class="to"><dt>A</dt><dd class="name"></dd><dt>Su</dt><dd class="place"></dd></dl>
+    <div class="about">
+      <dl class="to"></dl>
+      <a class="download" download>Scarica<span class="sr"> <span class="which"></span></span></a>
+    </div>
+    <p class="lost"></p>
+    <p class="text-label"></p>
     <blockquote></blockquote>
     <details class="failure"><summary>Dettagli</summary><p class="cause"></p></details>
     <div class="decide">
       <button class="yes" type="button" data-approve="true"></button>
-      <button type="button" data-approve="false">Non inviare</button>
+      <button class="no" type="button" data-approve="false"></button>
     </div>
   </section>
 </template>

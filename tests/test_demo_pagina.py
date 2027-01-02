@@ -146,7 +146,7 @@ def test_a_reminder_refused_and_then_set(client):
 def test_a_message_denied_and_said_not_sent(client):
     exchange = send(client, MESSAGE)
     assert [step["status"] for step in exchange["steps"]] == ["denied"]
-    assert exchange["messages"][0]["title"] == "Messaggio non inviato"
+    assert exchange["asked"][0]["title"] == "Messaggio non inviato"
     assert exchange["answer"] == "Non ho inviato il messaggio a Marta: hai scelto di non inviarlo."
     assert len(client.get("/api/conversation").json()["outbox"]["missed"]) == 1
 
@@ -155,7 +155,7 @@ def test_a_message_approved_and_said_sent():
     client = TestClient(create_app(answering_live(approve=True), 8700), base_url=HERE, headers={"origin": HERE})
     exchange = send(client, MESSAGE)
     assert [step["status"] for step in exchange["steps"]] == ["done"]
-    assert exchange["messages"][0]["title"] == "Messaggio inviato"
+    assert exchange["asked"][0]["title"] == "Messaggio inviato"
     assert exchange["answer"] == "Ho inviato il messaggio a Marta."
 
 
@@ -188,7 +188,7 @@ def test_a_note_and_a_message_in_the_same_turn_the_message_waits():
         shown = page(live.state())
         steps = shown["exchanges"][-1]["steps"]
         assert [s["text"] for s in steps][:1] == ["Ha salvato una nota"]
-        assert shown["pending"]["name"] == "Marta Rossi"
+        assert shown["pending"]["yes"] == "Invia a Marta"
         assert not shown["exchanges"][-1]["ended"]
         live.decide(state.id, shown["pending"]["number"], approve=True)
         while not live.state().exchanges[-1].ended:

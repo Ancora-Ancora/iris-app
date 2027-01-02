@@ -60,7 +60,7 @@ def seen(live):
 
 
 def without_numbers(exchanges):
-    return [{**e, "messages": [{**m, "number": 0} for m in e["messages"]]} for e in exchanges]
+    return [{**e, "asked": [{**m, "number": 0} for m in e["asked"]]} for e in exchanges]
 
 
 @pytest.mark.parametrize("approve", [True, False])
@@ -99,7 +99,10 @@ def test_questions_on_files_are_found_again(path, tmp_path):
     assert all(isinstance(a.shown, Shown) for a in asked)
     record = kept_in(Database(path)).states.read(again.state().id, 1000).record
     assert "SEGRETO" not in record and str(tmp_path) not in record
-    assert [e["messages"] for e in seen(last)["exchanges"]] == [[], []]
+    assert [[(a["title"], a["facts"], a["file"]) for a in e["asked"]] for e in seen(last)["exchanges"]] == [
+        [("File sostituito", [{"label": "File", "value": "appunti.md"}], None)],
+        [("File non toccato", [{"label": "File", "value": "vecchio.md"}], None)],
+    ]
 
 
 def test_going_on_with_a_saved_one(path):
@@ -126,7 +129,7 @@ def test_numbers_of_the_messages_are_new(path):
     ask(again, "Avvisa anche tu")
     again.restart(again.state().id, first.state().id)
     ask(again, "Ancora")
-    numbers = [m["number"] for e in seen(again)["exchanges"] for m in e["messages"]]
+    numbers = [m["number"] for e in seen(again)["exchanges"] for m in e["asked"]]
     assert len(set(numbers)) == 2 and 1 not in numbers
 
 

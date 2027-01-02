@@ -356,8 +356,8 @@ a text of its own (`crea_documento`) and, before a task of more than two actions
   with its full path and what was done to it (`created`, `replaced`, `changed`, `deleted`), and the chat also says it
   as soon as it is done (`[file created: ...]`).
 - A new file is written without asking, and `edit_file` changes one passage without asking. **Replacing or deleting a
-  file asks you first**, showing which file and, for a replacement, the new text; `--nega` denies. The page does not show
-  questions about files yet: there the Run waits and the file stays as it is, until a new conversation or Ctrl-C ends it.
+  file asks you first**, showing which file and, for a replacement, the new text; `--nega` denies. The page asks in the
+  thread, where `Scarica` gives the file as it is now: `Sostituisci <file>` or `Cancella <file>`, or `Lascia com'è`.
 - **A yes holds for one call, and for the file as it was shown**: if the file changed, was removed or replaced while
   you were deciding, it is left as it is. Between that last comparison and the replacement or deletion there is still
   an instant: what another program writes right then is lost, for no lock would hold a program that does not ask for it.
@@ -578,9 +578,10 @@ provider and its key, as the chat does.
 - `Tema` goes from the system's theme to the light one and to the dark one. The theme and the closed
   menu are the only things the browser keeps.
 - Critical calls are asked in the page: before `send_message` the page shows the recipient and the
-  whole text, and IRIS waits, with no limit of time, for `Invia a <name>` or `Non inviare`. Each
-  answer holds for that message only. A new conversation or Ctrl-C while a message waits is a no;
-  closing or reloading the page is not an answer. The other calls of the same Turn are carried out;
+  whole text, and IRIS waits, with no limit of time, for `Invia a <name>` or `Non inviare`. Before a
+  file is replaced or deleted it shows the path, size and date of the file, that the content is lost
+  and the whole new text, and waits the same way. Each answer holds for that call only. A new
+  conversation or Ctrl-C while one waits is a no; closing or reloading the page is not an answer. The other calls of the same Turn are carried out;
   after a denial IRIS answers without doing anything else.
 - Who can use the page: any program and any user of this computer, with no password. No other
   device can: the command listens only on `127.0.0.1`, no option changes that, and requests that
