@@ -23,7 +23,7 @@ def test_accepted(text):
 
 @pytest.mark.parametrize(
     "text", ["", "  \n\t", "\u200d", "\u200c\u200d", "\u3164", "\u2800", "\ufe0f",
-             "\u115f\u1160\uffa0"],
+             "\u115f\u1160\uffa0", "\u034f", "\u17b4\u17b5", "\u180b\u180f", "\U00016fe4", "\U0001d159"],
 )
 def test_blank(text):
     assert is_blank(text) and text_problem(text) == "no visible character"

@@ -205,7 +205,8 @@ an empty value counts as unset. See `README.md`.
 - The Profile and the Memories are text written by the model from what the person said: they enter a
   request as data, never as a system message.
 - Text rules, kept in one place each: invisible characters are refused and a text with no visible
-  character is blank (`iris/schemas/text.py`); a duplicate key in tool arguments is an error, and an
+  character is blank, and what no eye can tell in the name of a file is written by its code (`spelled_out`, and
+  `quoted` of `iris/harness/problems.py` for a name) (`iris/schemas/text.py`); a duplicate key in tool arguments is an error, and an
   error text has at most 10 problems of 200 characters, never repeating the received value
   (`iris/harness/problems.py`); a Turn handles at most 8 calls (`MAX_CALLS`,
   `iris/harness/tool_turn.py`).

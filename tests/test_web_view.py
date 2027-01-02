@@ -988,6 +988,11 @@ NAMES = {
     '"a\\nb.md"': '"\\"a\\\\nb.md\\""',
     " \\n": '" \\\\n"',  # a backslash between the quotes of a name with a space: not a line break
     " \n": '" \\n"',
+    "caffè.md": "caffè.md",
+    "caffe\u0300.md": '"caffe\\u0300.md"',
+    "ab.md": "ab.md",
+    "a\ufe0fb.md": '"a\\ufe0fb.md"',
+    "a\u3164b.md": '"a\\u3164b.md"',
 }
 
 

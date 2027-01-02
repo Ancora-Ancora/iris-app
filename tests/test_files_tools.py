@@ -2,6 +2,7 @@
 
 import json
 import os
+import unicodedata
 from datetime import datetime, timezone
 
 import pytest
@@ -717,6 +718,18 @@ def test_the_question_keeps_a_name_on_one_line_and_as_it_is(ws, name):
     assert len(said.splitlines()) == 2
     shown = name if name.isprintable() else json.dumps(name)
     assert said.startswith(f"delete_file deletes {shown} (")
+
+
+def test_two_names_never_read_the_same_in_the_question(ws):
+    names = ["caffè.md", "caffe\u0300.md", "a.md", "a\ufe0f.md", "a\u3164.md", "a.md ", "a\nb.md", '"a.md "']
+    for name in names:
+        put(ws, name, "x")
+    asked = [_question(ws, "delete_file", path=name).splitlines() for name in names]
+    assert asked[0][0].startswith("delete_file deletes caffè.md (")
+    assert asked[1][0].startswith('delete_file deletes "caffe\\u0300.md" (')
+    for line in (0, 1):  # the name, then the full path
+        seen = {"".join(c for c in unicodedata.normalize("NFC", said[line]) if c not in "\ufe0f\u3164").strip() for said in asked}
+        assert len(seen) == len(names)
 
 
 def test_a_name_no_call_can_give_is_on_one_line_in_the_question_too(ws):

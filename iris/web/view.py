@@ -29,7 +29,7 @@ from iris.schemas.context import BUDGET_EXCEEDED
 from iris.schemas.llm import ToolCall
 from iris.schemas.media import ExtractMode
 from iris.schemas.run import AgentRun, StopReason, Turn
-from iris.schemas.text import is_blank, visible_only
+from iris.schemas.text import is_blank, spelled_out, visible_only
 from iris.schemas.tools import ToolError
 from iris.tools import documents, load_skill
 from iris.verification.goal import without_marker
@@ -158,22 +158,13 @@ def _one_line(text: str) -> str:
     return visible_only(text).replace("\n", " ")
 
 
-def _named(path: str) -> str:
-    """A file's name as the page says it: no two names read the same.
-
-    As on the terminal, and quoted also with a space at an end, which the page would not show, or with
-    a quote at the start, which would read as one of the quoted names.
-    """
-    return quoted(path, always=path != path.strip() or path.startswith('"'))
-
-
 def _words(asked: Asked) -> texts.Words:
     action, facts = asked.shown.action, dict(asked.shown.facts)
     name, path = facts.get("name"), facts.get("path")
     return texts.asking(
         _one_line(action),
         name=_one_line(name) if name else None,
-        path=_named(path) if path else None,
+        path=quoted(path) if path else None,
     )
 
 
@@ -238,7 +229,7 @@ def _read(turn: int, position: int, outcome: Outcome, exchange: Exchange) -> Ste
         asked_text = asked.shown.text if asked else None
     if status != "done":  # these are as the model wrote them, and nothing bounds them
         file, query, skill = (None if given is None else shortened(given) for given in (file, query, skill))
-    named = None if file is None else _named(file)
+    named = None if file is None else quoted(file)
     text = texts.step_text(call.name, status, query=query, name=name, file=named, skill=skill, what=what)
     if status == "done":
         detail = _detail(call.name, outcome.result.content)
@@ -358,7 +349,7 @@ def _facts(asked: Asked, waiting: bool, now: datetime) -> list[dict]:
         shown += [(texts.PLACE_LABEL, ", ".join(place))] if place else []
     elif action in _ON_FILES:
         path = facts.pop("path", None)
-        file = [] if path is None else [{"label": texts.FACT_LABELS["path"], "value": _named(path)}]
+        file = [] if path is None else [{"label": texts.FACT_LABELS["path"], "value": quoted(path)}]
         # Once decided it is told by its path alone: the rest was of the file as it was then.
         if now_there := _size_and_date(facts, now):
             shown.append((texts.NOW_LABEL, now_there))
@@ -417,7 +408,7 @@ def _asked(asked: Asked, step: Step | None, there: Callable[[str], bool], now: d
         "why": why,
         "facts": _facts(asked, waiting, now),
         # `path` is for the address, never to be shown.
-        "file": {"path": path, "name": _named(path), "there": there(path)} if waiting and path is not None else None,
+        "file": {"path": path, "name": quoted(path), "there": there(path)} if waiting and path is not None else None,
         "lost": words.lost if waiting else None,
         "text": text,
         "text_label": text_label,
@@ -450,7 +441,7 @@ def _documents(steps: tuple[Step, ...], there: Callable[[str], bool]) -> list[di
             paths.pop(path, None)
         else:
             paths[path] = None
-    return [{"name": _named(path), "path": path, "there": there(path)} for path in paths]
+    return [{"name": quoted(path), "path": path, "there": there(path)} for path in paths]
 
 
 def _plan(steps: tuple[Step, ...]) -> dict | None:
@@ -668,6 +659,12 @@ def _runs(known: Known | None) -> dict:
     }
 
 
+def _recorded(call: ToolCall, text: str) -> str:
+    """Word for word: a call that writes names its file here too, and no two names may read the same."""
+    writes = call.name in _WRITING or call.name == documents.NAME
+    return spelled_out(text, keep="\n\t") if writes else visible_only(text)
+
+
 def trace(run: AgentRun) -> dict:
     """A recorded Run Turn by Turn, as the page shows it when opened."""
     return {
@@ -678,9 +675,9 @@ def trace(run: AgentRun) -> dict:
                 "calls": [
                     {
                         "name": visible_only(call.name),
-                        "arguments": visible_only(call.arguments),
+                        "arguments": _recorded(call, call.arguments),
                         "status": texts.STATUS_LINES[outcome.status] if outcome else None,
-                        "outcome": visible_only(outcome.message["content"]) if outcome else None,
+                        "outcome": _recorded(call, outcome.message["content"]) if outcome else None,
                     }
                     for call, outcome in _with_outcomes(turn)
                 ],
