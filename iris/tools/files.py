@@ -358,7 +358,8 @@ def make(
             given.append(f"{number}\t{line}")
         end = offset + len(given)
         span = f"line {end}" if len(given) == 1 else f"lines {offset + 1} to {end}"
-        goes_on = f"to go on, offset={end}" if end < len(every) else "the file ends there"
+        # Which Tool and after which line: in an Excerpt the lines before that one are still to be read.
+        goes_on = f"after line {end}, go on with read_file, offset={end}" if end < len(every) else "the file ends there"
         return "\n".join([f"{span} of {len(every)}{cut}; {goes_on}", WARNING, *given])
 
     return [

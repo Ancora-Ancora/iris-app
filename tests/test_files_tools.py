@@ -252,7 +252,7 @@ def test_a_thousand_lines_read_to_the_end(ws):
     put(ws, "a.txt", "".join(f"riga {n}\n" for n in range(1, 1001)))
 
     first = lines(ws, "read_file", path="a.txt")
-    assert first[0] == "lines 1 to 200 of 1000; to go on, offset=200"
+    assert first[0] == "lines 1 to 200 of 1000; after line 200, go on with read_file, offset=200"
     assert first[1] == WARNING
     assert first[2:] == [f"{n}\triga {n}" for n in range(1, 201)]
 
@@ -272,7 +272,7 @@ def test_long_lines(ws):
     put(ws, "una.txt", "y" * 60_000)
 
     said = lines(ws, "read_file", path="dieci.txt")
-    assert said[0] == "lines 1 to 2 of 10; to go on, offset=2"
+    assert said[0] == "lines 1 to 2 of 10; after line 2, go on with read_file, offset=2"
     assert len("".join(said[2:])) < 50_000
 
     said = lines(ws, "read_file", path="una.txt")
@@ -367,7 +367,7 @@ def test_offset_and_limit(ws):
 
     said = lines(ws, "read_file", path="a.md", offset=5, limit=3)
 
-    assert said == ["lines 6 to 8 of 20; to go on, offset=8", WARNING, "6\tr5", "7\tr6", "8\tr7"]
+    assert said == ["lines 6 to 8 of 20; after line 8, go on with read_file, offset=8", WARNING, "6\tr5", "7\tr6", "8\tr7"]
 
 
 # Writing: every call goes through `handle_calls`, with a gate that approves, denies or asks nobody.
